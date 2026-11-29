@@ -1,110 +1,252 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { GET } from '~/pages/api/resume-approve';
-
-function makeBinaryKv(pdfs: Partial<Record<string, ArrayBuffer>>, storedRequests: Record<string, unknown> = {}) {
-  return {
-    get: vi.fn(async (k: string, type?: string) => {
-      if (type === 'arrayBuffer') {
-        return pdfs[k] ?? null;
-      }
-      const r = storedRequests[k];
-      return r === undefined ? null : JSON.stringify(r);
-    }),
-    put: vi.fn(),
-    delete: vi.fn(),
-  };
-}
-
-function makeContext(id: string | null, kv: ReturnType<typeof makeBinaryKv>) {
-  const url = id === null
-    ? 'https://thesuperhuman.us/api/resume-approve'
-    : `https://thesuperhuman.us/api/resume-approve?id=${id}`;
-  return {
-    request: new Request(url, { method: 'GET' }),
-    url: new URL(url),
-    locals: {
-      runtime: {
-        env: {
-          RESEND_API_KEY: 'key',
-          CONTACT_FROM_EMAIL: 'noreply@thesuperhuman.us',
-          RATE_LIMIT: kv,
-          RESUME_STORE: kv,
-        },
-      },
-    },
-  } as any;
-}
-
-beforeEach(() => {
-  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
-    if (url.includes('resend.com')) {
-      return { ok: true, json: async () => ({ id: 'em_1' }) } as unknown as Response;
-    }
-    return { ok: false, json: async () => ({}) } as unknown as Response;
-  }));
-});
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import type { APIContext } from "astro";
+import {
+	GET as legacyGet,
+	HEAD as legacyHead,
+	POST as legacyPost,
+} from "~/pages/api/resume-approve";
+import {
+	GET as ownerGet,
+	HEAD as ownerHead,
+	POST as ownerPost,
+} from "~/pages/owner/resume-approve";
+import { double, partial, fakeKv } from "../helpers/doubles";
+import type { TestRuntime } from "../helpers/runtime";
 
 const sampleRequest = {
-  name: 'Jane Doe',
-  email: 'jane@example.com',
-  company: 'Acme',
-  audience: 'dod' as const,
-  note: '',
-  ts: 1700000000000,
+	name: "Jane Doe",
+	email: "jane@example.com",
+	company: "Acme",
+	audience: "dod" as const,
+	note: "",
+	ts: 1700000000000,
 };
 
-describe('GET /api/resume-approve', () => {
-  it('returns 400 HTML when id is missing', async () => {
-    const kv = makeBinaryKv({});
-    const res = await GET(makeContext(null, kv));
-    expect(res.status).toBe(400);
-    expect(res.headers.get('content-type')).toContain('text/html');
-  });
+function makeBinaryKv(
+	pdfs: Partial<Record<string, ArrayBuffer>>,
+	storedRequests: Partial<Record<string, typeof sampleRequest>> = {},
+) {
+	return fakeKv({
+		get: vi.fn(async (key: string, type?: string) => {
+			if (type === "arrayBuffer") return pdfs[key] ?? null;
+			const request = storedRequests[key];
 
-  it('returns 404 HTML when id is not in KV', async () => {
-    const kv = makeBinaryKv({});
-    const res = await GET(makeContext('does-not-exist', kv));
-    expect(res.status).toBe(404);
-    const text = await res.text();
-    expect(text).toMatch(/already processed|expired|not found/i);
-  });
+			return request === undefined ? null : JSON.stringify(request);
+		}),
+		put: vi.fn(),
+		delete: vi.fn(),
+	});
+}
 
-  it('returns 500 HTML when the PDF is missing from KV', async () => {
-    const kv = makeBinaryKv({}, { 'req:abc': sampleRequest });
-    const res = await GET(makeContext('abc', kv));
-    expect(res.status).toBe(500);
-    // Request should NOT be deleted on failure, so operator can retry after fixing.
-    expect(kv.delete).not.toHaveBeenCalled();
-  });
+function makeContext(
+	kv: ReturnType<typeof makeBinaryKv>,
+	method: "GET" | "HEAD" | "POST",
+	options: {
+		id?: string;
+		origin?: string;
+		path?: string;
+		owner?: boolean;
+		malformed?: boolean;
+	} = {},
+) {
+	const origin = "https://thesuperhuman.us";
+	const path = options.path ?? "/owner/resume-approve";
+	const url = `${origin}${path}${options.id === undefined ? "?id=abc" : `?id=${encodeURIComponent(options.id)}`}`;
+	const headers = new Headers();
+	let body: string | undefined;
 
-  it('still fulfills a stored legacy DoD request and consumes it only after delivery', async () => {
-    const pdf = new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d]).buffer; // "%PDF-"
-    const kv = makeBinaryKv({ 'pdf:dod': pdf }, { 'req:abc': sampleRequest });
-    const res = await GET(makeContext('abc', kv));
-    expect(res.status).toBe(200);
-    expect(res.headers.get('content-type')).toContain('text/html');
+	if (method === "POST") {
+		headers.set("content-type", "application/x-www-form-urlencoded");
 
-    const text = await res.text();
-    expect(text).toContain('jane@example.com');
-    expect(text).toMatch(/sent/i);
+		if (options.origin !== undefined) headers.set("origin", options.origin);
+		body = options.malformed
+			? "%"
+			: new URLSearchParams({ id: options.id ?? "abc" }).toString();
+	}
 
-    expect(kv.delete).toHaveBeenCalledWith('req:abc');
+	const request = new Request(url, { method, headers, body });
 
-    const fetchMock = fetch as unknown as ReturnType<typeof vi.fn>;
-    const resendCall = fetchMock.mock.calls.find(c => typeof c[0] === 'string' && c[0].includes('resend.com'));
-    expect(resendCall).toBeTruthy();
-    const body = JSON.parse((resendCall![1] as RequestInit).body as string);
-    expect(body.to).toEqual(['jane@example.com']);
-    expect(body.attachments).toHaveLength(1);
-    expect(body.attachments[0].filename).toBe('kazon-wilson-resume-dod.pdf');
-  });
+	const locals = partial<APIContext["locals"]>({
+		runtime: partial<TestRuntime>({
+			env: partial<TestRuntime["env"]>({
+				RESEND_API_KEY: "key",
+				CONTACT_FROM_EMAIL: "noreply@thesuperhuman.us",
+				RATE_LIMIT: kv,
+				RESUME_STORE: kv,
+			}),
+		}),
+	});
 
-  it('does not delete the request when send fails', async () => {
-    const pdf = new ArrayBuffer(4);
-    const kv = makeBinaryKv({ 'pdf:dod': pdf }, { 'req:abc': sampleRequest });
-    (fetch as any).mockResolvedValue({ ok: false, status: 500, json: async () => ({}) });
-    const res = await GET(makeContext('abc', kv));
-    expect(res.status).toBe(500);
-    expect(kv.delete).not.toHaveBeenCalled();
-  });
+	if (options.owner) locals.owner = { email: "owner@example.test" };
+
+	return partial<APIContext>({ request, url: new URL(url), locals });
+}
+
+let fetchMock: ReturnType<typeof vi.fn<typeof fetch>>;
+
+beforeEach(() => {
+	fetchMock = vi.fn<typeof fetch>(async (url) => {
+		if (String(url).includes("resend.com"))
+			return double<Response>({ ok: true, json: async () => ({ id: "em_1" }) });
+
+		return double<Response>({ ok: false, json: async () => ({}) });
+	});
+	vi.stubGlobal("fetch", fetchMock);
+});
+
+function expectPrivateResponse(
+	response: Response,
+	formAction: "self" | "none" = "self",
+) {
+	expect(response.headers.get("cache-control")).toBe("private, no-store");
+	expect(response.headers.get("referrer-policy")).toBe("strict-origin");
+	expect(response.headers.get("x-robots-tag")).toContain("noindex");
+	expect(response.headers.get("content-security-policy")).toContain(
+		"form-action '" + formAction + "'",
+	);
+}
+
+describe("legacy /api/resume-approve", () => {
+	it("preserves outstanding GET links by redirecting into the protected owner page", async () => {
+		const kv = makeBinaryKv({});
+
+		const response = await legacyGet(
+			makeContext(kv, "GET", { path: "/api/resume-approve" }),
+		);
+
+		expect(response.status).toBe(303);
+		expect(response.headers.get("location")).toBe(
+			"/owner/resume-approve?id=abc",
+		);
+		expect(kv.get).not.toHaveBeenCalled();
+		expect(fetchMock).not.toHaveBeenCalled();
+		expectPrivateResponse(response, "none");
+	});
+
+	it("keeps HEAD non-mutating and makes the legacy POST incapable of delivery", async () => {
+		const kv = makeBinaryKv({});
+
+		const head = await legacyHead(
+			makeContext(kv, "HEAD", { path: "/api/resume-approve" }),
+		);
+
+		const post = await legacyPost(
+			makeContext(kv, "POST", {
+				path: "/api/resume-approve",
+				origin: "https://thesuperhuman.us",
+			}),
+		);
+
+		expect(head.status).toBe(303);
+		expect(post.status).toBe(405);
+		expect(post.headers.get("allow")).toBe("GET, HEAD");
+		expect(kv.get).not.toHaveBeenCalled();
+		expect(kv.delete).not.toHaveBeenCalled();
+		expect(fetchMock).not.toHaveBeenCalled();
+		expectPrivateResponse(head, "none");
+		expectPrivateResponse(post, "none");
+	});
+});
+
+describe("owner resume approval", () => {
+	it("refuses unauthenticated GET and POST without reading or delivering", async () => {
+		const kv = makeBinaryKv({});
+		const get = await ownerGet(makeContext(kv, "GET"));
+
+		const post = await ownerPost(
+			makeContext(kv, "POST", { origin: "https://thesuperhuman.us" }),
+		);
+
+		expect(get.status).toBe(403);
+		expect(post.status).toBe(403);
+		expect(kv.get).not.toHaveBeenCalled();
+		expect(kv.delete).not.toHaveBeenCalled();
+		expect(fetchMock).not.toHaveBeenCalled();
+		expectPrivateResponse(get);
+		expectPrivateResponse(post);
+	});
+
+	it("authenticated GET renders one explicit confirmation and performs no delivery", async () => {
+		const kv = makeBinaryKv({});
+		const response = await ownerGet(makeContext(kv, "GET", { owner: true }));
+		const text = await response.text();
+		expect(response.status).toBe(200);
+		expect(text).toContain('method="post"');
+		expect(text).toContain('name="id" value="abc"');
+		expect(text).toContain("Approve and send resume");
+		expect(text).not.toContain("jane@example.com");
+		expect(text).not.toContain("https://fonts.");
+		expect(kv.get).not.toHaveBeenCalled();
+		expect(fetchMock).not.toHaveBeenCalled();
+		expectPrivateResponse(response);
+	});
+
+	it("authenticated HEAD never reads or delivers", async () => {
+		const kv = makeBinaryKv({});
+		const response = await ownerHead(makeContext(kv, "HEAD", { owner: true }));
+		expect(response.status).toBe(200);
+		expect(await response.text()).toBe("");
+		expect(kv.get).not.toHaveBeenCalled();
+		expect(fetchMock).not.toHaveBeenCalled();
+		expectPrivateResponse(response);
+	});
+
+	it("same-origin authenticated POST delivers only to the stored requester", async () => {
+		const pdf = new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d]).buffer;
+		const kv = makeBinaryKv({ "pdf:dod": pdf }, { "req:abc": sampleRequest });
+
+		const response = await ownerPost(
+			makeContext(kv, "POST", {
+				owner: true,
+				origin: "https://thesuperhuman.us",
+			}),
+		);
+
+		expect(response.status).toBe(200);
+		expect(await response.text()).toContain("Resume sent");
+		expect(kv.delete).toHaveBeenCalledWith("req:abc");
+
+		const resend = fetchMock.mock.calls.find(([input]) =>
+			String(input).includes("resend.com"),
+		);
+
+		expect(resend).toBeTruthy();
+		expect(JSON.parse(String(resend?.[1]?.body)).to).toEqual([
+			"jane@example.com",
+		]);
+		expectPrivateResponse(response);
+	});
+
+	it("rejects cross-origin POST before reading or delivering", async () => {
+		const kv = makeBinaryKv({});
+
+		const response = await ownerPost(
+			makeContext(kv, "POST", {
+				owner: true,
+				origin: "https://attacker.example",
+			}),
+		);
+
+		expect(response.status).toBe(403);
+		expect(kv.get).not.toHaveBeenCalled();
+		expect(fetchMock).not.toHaveBeenCalled();
+		expectPrivateResponse(response);
+	});
+
+	it("keeps expired capabilities safe and retryable without delivering", async () => {
+		const pdf = new ArrayBuffer(4);
+		const kv = makeBinaryKv({ "pdf:dod": pdf });
+
+		const response = await ownerPost(
+			makeContext(kv, "POST", {
+				owner: true,
+				origin: "https://thesuperhuman.us",
+			}),
+		);
+
+		expect(response.status).toBe(404);
+		expect(kv.delete).not.toHaveBeenCalled();
+		expect(fetchMock).not.toHaveBeenCalled();
+		expectPrivateResponse(response);
+	});
 });

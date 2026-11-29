@@ -14,13 +14,17 @@ Personal site for Kazon Wilson · software engineer building useful software · 
 
 ## Development
 
+Use the Node version in `.nvmrc` and the pnpm version in `package.json`'s `packageManager` field.
+
 ```bash
-npm install
-npm run dev       # local Astro dev server on http://localhost:4321
-npm test          # run Vitest unit tests
-npm run check     # Astro type-check
-npm run build     # production build into dist/
-npm run preview   # serve the built Worker locally after npm run build
+pnpm install
+pnpm run dev       # local Astro dev server on http://localhost:4321
+pnpm test          # run Vitest unit tests
+pnpm run check     # Astro type-check
+pnpm run lint      # Oxlint with the anti-slop rules; must report no findings
+pnpm run format:check  # Biome format check on src, scripts, tests and root config (not CSS or docs)
+pnpm run build     # production build into dist/
+pnpm run preview   # serve the built Worker locally after pnpm run build
 ```
 
 Local env vars live in `.dev.vars` (not committed). See `src/env.d.ts` for the full list.
@@ -60,7 +64,7 @@ Apply `migrations/music/0003_audio_payments.sql` and `migrations/music/0004_stri
 
 Apply `migrations/music/0005_audio_projects.sql` before deploying portal code. It creates one provisional project and audit entry with each new audio-service request, and backfills open service requests. The project references the existing request email instead of storing another copy. This migration alone adds no client access or file-delivery route. The [portal design](docs/superpowers/specs/2026-09-21-audio-client-portal-design.md) defines the later communication, authentication, and delivery gates.
 
-The email-code access slice also requires `migrations/music/0006_audio_client_access.sql` and the `AUDIO_CLIENT_CODE_KEY` secret. Codes expire after 10 minutes and are single-use; client sessions expire after 14 days. The access routes never expose whether an email has a project.
+The email-code access slice also requires `migrations/music/0006_audio_client_access.sql` and the `AUDIO_CLIENT_CODE_KEY` secret. Codes expire after 10 minutes and are single-use; client sessions expire after 14 days. The access routes never expose whether an email has a project. A code works only in the browser that asked for it (see "Sign-in codes migration" below).
 
 The private message-thread slice requires `migrations/music/0007_audio_project_messages.sql` after 0006. It stores one immutable owner/client conversation per project, including who sent each message and when the other side read it. Clients can clarify files before approval and both sides can reply until the project is complete. Messages accept plain text and HTTPS links; the site never fetches or previews those links. Routine client messages appear in the owner request view without sending email.
 
@@ -122,14 +126,14 @@ mkdir -p /secure/private/resume-backups
 BACKUP_DIR="$(mktemp -d /secure/private/resume-backups/resume.XXXXXX)"
 
 # Preserve the bytes currently served before overwriting the canonical key.
-npx wrangler kv key get pdf:general --binding=RESUME_STORE --remote > "$BACKUP_DIR/pdf-general.before.pdf"
+pnpm exec wrangler kv key get pdf:general --binding=RESUME_STORE --remote > "$BACKUP_DIR/pdf-general.before.pdf"
 # Wrangler may exit successfully when a key is missing; require a PDF backup.
 test "$(head -c 5 "$BACKUP_DIR/pdf-general.before.pdf")" = "%PDF-"
 shasum -a 256 "$BACKUP_DIR/pdf-general.before.pdf"
 
 # Upload the candidate, download the stored bytes, and require an exact match.
-npx wrangler kv key put pdf:general --binding=RESUME_STORE --remote --path "/path/to/resume.pdf"
-npx wrangler kv key get pdf:general --binding=RESUME_STORE --remote > "$BACKUP_DIR/pdf-general.after.pdf"
+pnpm exec wrangler kv key put pdf:general --binding=RESUME_STORE --remote --path "/path/to/resume.pdf"
+pnpm exec wrangler kv key get pdf:general --binding=RESUME_STORE --remote > "$BACKUP_DIR/pdf-general.after.pdf"
 cmp "/path/to/resume.pdf" "$BACKUP_DIR/pdf-general.after.pdf"
 shasum -a 256 "/path/to/resume.pdf" "$BACKUP_DIR/pdf-general.after.pdf"
 ```
@@ -139,8 +143,8 @@ If it does not match, restore the saved `*.before.pdf` to the same key, read it
 back again, and confirm the restored bytes with `cmp`:
 
 ```bash
-npx wrangler kv key put pdf:general --binding=RESUME_STORE --remote --path "$BACKUP_DIR/pdf-general.before.pdf"
-npx wrangler kv key get pdf:general --binding=RESUME_STORE --remote > "$BACKUP_DIR/pdf-general.restored.pdf"
+pnpm exec wrangler kv key put pdf:general --binding=RESUME_STORE --remote --path "$BACKUP_DIR/pdf-general.before.pdf"
+pnpm exec wrangler kv key get pdf:general --binding=RESUME_STORE --remote > "$BACKUP_DIR/pdf-general.restored.pdf"
 cmp "$BACKUP_DIR/pdf-general.before.pdf" "$BACKUP_DIR/pdf-general.restored.pdf"
 ```
 
@@ -170,9 +174,10 @@ Cloudflare applies `_headers` to static assets, so `src/middleware.ts` adds the 
 ## Resume request flow
 
 1. A visitor requests the general resume via the form on `/about` (name/email/company/note + Turnstile). New requests always use the general audience; stored legacy approvals retain their original audience.
-2. `POST /api/resume-request` validates, rate-limits, and stores a single-use token in KV (`req:<uuid>`, 7-day TTL). It emails the operator (`CONTACT_TO_EMAIL`) with the request details and a one-click approval link.
-3. The operator clicks the approval link. `GET /api/resume-approve?id=<uuid>` looks up the token, reads the matching PDF from KV (`pdf:<audience>`), emails it to the requester as an attachment, and deletes the token. Single-use; the link can't be replayed.
+2. `POST /api/resume-request` validates, rate-limits, and stores a single-use token in KV (`req:<uuid>`, 7-day TTL). It emails the operator (`CONTACT_TO_EMAIL`) with the request details and an approval link to `/owner/resume-approve`.
+3. Opening `/owner/resume-approve?id=<uuid>` requires the existing owner Cloudflare Access check and only renders a confirmation form. The owner must submit it; the same-origin `POST /owner/resume-approve` looks up the token, reads the matching PDF from KV (`pdf:<audience>`), emails it to the requester as an attachment, and deletes the token after successful delivery. GET and HEAD never read or consume the request. Existing `/api/resume-approve` GET links redirect safely to the owner page; its POST is disabled.
 4. The approval link's "credential" is the UUID itself (~122 bits of entropy). Because delivery is bound to the requester's email stored in KV (not the URL), a leaked or intercepted link cannot redirect delivery elsewhere.
+5. The owner-only Today page also lists pending requests from the existing `RESUME_STORE` `req:` records. It reads at most two 50-key pages and shows when the list is incomplete; missing or failed storage is reported as unavailable, not as an empty queue. Review opens the same explicit confirmation route as the email shortcut.
 
 ## Audio site
 
@@ -183,13 +188,13 @@ Audio is part of the personal site at `/audio/`. `audio.thesuperhuman.us` remain
 Audio files are stored in the `superhuman-audio` R2 bucket, bound to the Worker as `AUDIO`. Create the bucket once:
 
 ```bash
-npx wrangler r2 bucket create superhuman-audio
+pnpm exec wrangler r2 bucket create superhuman-audio
 ```
 
 Upload a track (stores it at `tracks/<basename>` in the bucket):
 
 ```bash
-npm run audio:upload path/to/track.mp3
+pnpm run audio:upload path/to/track.mp3
 ```
 
 ### Audio tracks content collection
@@ -225,7 +230,7 @@ node scripts/og-video/render.mjs --sheet --at=0,2500 services  # also saves thos
 
 Rendering needs ffmpeg with libx264 and Chromium (set `CHROMIUM_PATH` if Playwright's own build is missing). The renderer pauses every animation, steps one clock at 30 fps and renders each scene in its own Chromium with the switches of Chromium's deterministic mode, so each frame finishes drawing before its screenshot and frames and posters repeat from run to run, even on a busy machine. MP4 bytes also depend on the ffmpeg build and the CPU, so a scene whose frames and encoder settings have not changed keeps its committed video. Chromium very rarely anti-aliases a few pixels differently, so when a scene's files and the encoder settings are unchanged but its frames differ, it is captured once more before its video is replaced. Render only the scenes you changed. Each manifest entry records the local files its scene loaded and a hash of them, and `tests/lib/og-media.test.ts` fails when a scene, the kit or an image changes without a new render. `tests/scripts/og-video-copy.test.ts` fails when any line of two or more words in a scene (statuses included), or a price in a scene or its alt text, no longer matches the site; a short list of composite labels in that test is exempt. The renderer refuses a scene whose fonts did not load, whose content overflows the frame, whose unwrapped text is wider than its box, or whose last frame does not match its first (the loop would jump), and it keeps videos under 2.5 MB and posters under 600 KB. Posters are PNG; a photographic scene sets `data-poster="jpeg"` on `<html>` for a JPEG poster instead. Files are named by content hash (`public/og/<scene>-<hash>.png` or `.jpg`, and `public/og/raw/<scene>-<hash>.mp4`), which lets caches keep them for a year; the hashed names are recorded in `src/data/og-media.json` and stale files are deleted.
 
-Static assets ignore `Range` requests and Safari's media stack expects them, so `/og/<scene>-<hash>.mp4` is served by `src/pages/og/[name].mp4.ts`, which reads the bytes from `/og/raw/` and answers 200, 206 or 416. Every rendered poster and video needs a review record in `docs/asset-reviews/` (`npm run assets:check` fails otherwise; see `docs/generated-image-qa.md`), so inspect each new render's frames and update the record with its hashes.
+Static assets ignore `Range` requests and Safari's media stack expects them, so `/og/<scene>-<hash>.mp4` is served by `src/pages/og/[name].mp4.ts`, which reads the bytes from `/og/raw/` and answers 200, 206 or 416. Every rendered poster and video needs a review record in `docs/asset-reviews/` (`pnpm run assets:check` fails otherwise; see `docs/generated-image-qa.md`), so inspect each new render's frames and update the record with its hashes.
 
 After deploying, check the video from outside: `curl -sI https://thesuperhuman.us/og/<file>.mp4` should give 200, `video/mp4` and `accept-ranges: bytes`, and `curl -s -o /dev/null -D - -H 'Range: bytes=0-1' https://thesuperhuman.us/og/<file>.mp4` should give 206 with `content-range: bytes 0-1/<size>`. (A HEAD request ignores `Range`, so the second check needs GET.) Then send a link in Messages on an iPhone and a Mac, and paste one into Discord's embed debugger and the Facebook Sharing Debugger.
 
@@ -270,7 +275,7 @@ Apply music migration `0020_software_offers.sql` before deploying code that uses
 
 Apply music migration `0021_software_projects.sql` after 0020 and before deploying code that uses software projects. This code requires 0021. Deploying it before the migration breaks studio sign-in (audio too) and the owner Today page. It stores project term snapshots, private updates, messages and audit records. Do not edit previously applied migrations.
 
-Apply music migration `0022_software_invoices.sql` after 0021 and before deploying code that uses software invoices. It pins invoice records to requests and immutable offers, including deposits before project start, and preserves existing software audit ids and notes. It has not been applied in production. Signed software invoice events reuse the existing Stripe event de-duplication table; audio tables are unchanged.
+Apply music migration `0022_software_invoices.sql` after 0021 and before deploying code that uses software invoices. It pins invoice records to requests and immutable offers, including deposits before project start, and preserves existing software audit ids and notes. It was applied in production (the migration ledger, listed read-only on 2026-11-13, shows no earlier migration pending). Signed software invoice events reuse the existing Stripe event de-duplication table; audio tables are unchanged.
 
 ### Software agreement signing
 
@@ -296,13 +301,25 @@ selections or the extended review-window field. It snapshots the planned items
 included in each shared delivery while acceptance remains tied to the complete
 agreed milestone. It also stores executed-agreement review windows longer than
 30 business days without changing the earlier column constraint. Both
-migrations remain pending production approval; do not deploy this code before
-the required schema is applied.
+migrations are applied in production (the migration ledger, listed read-only on
+2026-11-13, shows only 0027 pending); do not deploy code that reads a migration's
+schema before that migration is applied.
 
 ### Agreement template labels
 
-Apply music migration `0026_agreement_template_labels.sql` after `0025_brief_suggestion_budget.sql` and before deploying code that reads template version labels. It is additive only: it adds nullable `version_label` and `source_revision` columns to `software_agreement_templates` and a partial unique index on `(kind, version_label)`. Existing template rows keep NULL values and show a `v` plus published-date fallback label. Deploying this code first breaks the owner request page for any request with an offer (even with signing off), the owner Agreements page, the client signing page after email verification and template publishing. `npm run owner:health -- --remote` reports `software_agreement_templates.version_label (migration 0026)` as missing until the migration is applied. Do not edit previously applied migrations.
+Apply music migration `0026_agreement_template_labels.sql` after `0025_brief_suggestion_budget.sql` and before deploying code that reads template version labels. It is additive only: it adds nullable `version_label` and `source_revision` columns to `software_agreement_templates` and a partial unique index on `(kind, version_label)`. Existing template rows keep NULL values and show a `v` plus published-date fallback label. Deploying this code first breaks the owner request page for any request with an offer (even with signing off), the owner Agreements page, the client signing page after email verification and template publishing. `pnpm run owner:health --remote` reports `software_agreement_templates.version_label (migration 0026)` as missing until the migration is applied. Do not edit previously applied migrations.
+
+### Sign-in codes migration
+
+Apply music migration `0027_audio_client_signin_codes.sql` after `0026_agreement_template_labels.sql` and **before** deploying code that reads it; deploying first breaks studio sign-in (every code request and sign-in answers 500, logged once through `logUnexpected`). Nothing in this repository applies migrations (no deploy script, no workflow step); the owner applies them by hand and then deploys (`wrangler.jsonc` names `migrations/music` as the migrations directory for `MUSIC_DB`). How the Workers Builds deploy is configured is not in the repository. The command is `pnpm exec wrangler d1 migrations list MUSIC_DB --remote` to see what is pending, then `pnpm exec wrangler d1 migrations apply MUSIC_DB --remote` (this README names no `MUSIC_DB` command for the earlier migrations; these are the same Wrangler commands `docs/publication-deployment.md` uses for `PUBLICATION_DB`). `apply` runs every pending migration in order, so read the `list` output first. The production ledger, listed read-only on 2026-11-13, showed exactly one pending migration, `0027_audio_client_signin_codes.sql`; the earlier warning that 0022 to 0024 might still be pending is out of date. The migration only adds a table and leaves `audio_client_codes` alone, so the code running before the deploy keeps working on the migrated database. Codes pending when the new code goes live stop working (they expire within 10 minutes anyway); the client asks for a new one, and sessions are not affected. After the deploy is live, a later migration (tracked in [issue 271](https://github.com/kwilson21/thesuperhuman.us/issues/271), not in this change, and not yet numbered) drops `audio_client_codes`; it is not part of 0027 because applying both together would break the code still running. Until then retention, owner health and access closure still clear it, and a database without it is fine.
+
+A code request sets a pending sign-in cookie (HttpOnly, SameSite=Lax, 10 minutes; over https `__Host-studio_pending` with Path `/` and Secure, on plain-http localhost `studio_pending` with Path `/api/studio`) and a code is accepted only with that cookie, so it must be entered in the browser that asked for it. Each code is its own row (keyed by a hash of the cookie value and the address, so a request for one address reads and changes only that address's rows) with its own five attempts; at most six live codes exist per address; a browser can hold codes for several addresses and the cookie is not cleared when it signs in (it expires after its 10 minutes); the expired rows of an address are deleted when a new code is issued for it; closing a client's access deletes every code for the address.
+
+### Update image size migration
+
+Apply music migration `0028_software_update_visual_size.sql` after `0027_audio_client_signin_codes.sql` and **before** deploying the code that reads it. It adds two nullable columns, `visual_width` and `visual_height`, to `software_project_updates`, so the code running before the deploy keeps working on the migrated database. Deploying the code first breaks every place that names the new columns, which are `sharedSoftwareUpdates` (the client project page `/studio/software/[id]`, the owner update page `/owner/requests/[id]/update`, and the project panel on `/owner/requests/[id]` for a software request that has a project) and the UPDATE in the owner image upload (`PUT /api/owner/requests/[id]/updates/[updateId]/visual`): each fails on the missing column, so those pages error and an image upload does not save. Reads that use `SELECT *` or name other columns keep working. `pnpm run owner:health` reports the missing columns as a schema attention. A new upload stores the image's pixel size in them (read from the file's headers by `imageSize` in `src/lib/image-structure.ts`), and the page then renders the image with `width` and `height` so the space is reserved before it loads. Images uploaded before this change keep NULL and render as before, with no backfill; so does an image whose size cannot be known for certain (for example a rotated PNG or WebP). Before 0028 is applied, an image upload answers 409 with "The draft changed. The visual was not replaced." even though the draft did not change: the update batch fails on the unknown column, the catch deletes the new object from storage and answers that 409. Applying the migration is done by hand, as for 0027 above.
 
 ## Credits
 
-- **[Hallmark](https://github.com/nutlope/hallmark)**, the design standard this site is checked against, is made by Together AI and the Hallmark contributors and published under the MIT license. It is vendored unmodified at `.agents/skills/hallmark/` from commit `13ac0ec7e148655948100b6396439e481361d690` (August 6, 2026), with its `LICENSE` and a `VENDORED.md`. The site's own system, which overrides Hallmark's defaults, is in [design.md](design.md); [docs/design-standard.md](docs/design-standard.md) says how it is used. `npm run design:check`, part of `prebuild`, runs a few of its gates on `src/`.
+- **[Hallmark](https://github.com/nutlope/hallmark)**, the design standard this site is checked against, is made by Together AI and the Hallmark contributors and published under the MIT license. It is vendored unmodified at `.agents/skills/hallmark/` from commit `13ac0ec7e148655948100b6396439e481361d690` (August 6, 2026), with its `LICENSE` and a `VENDORED.md`. The site's own system, which overrides Hallmark's defaults, is in [design.md](design.md); [docs/design-standard.md](docs/design-standard.md) says how it is used. `pnpm run design:check`, part of `prebuild`, runs a few of its gates on `src/`.
+- **[anti-slop](https://github.com/dmmulroy/anti-slop)** by dmmulroy is published under the MIT license. Its Oxlint rules are vendored at `tools/oxlint/anti-slop/` from commit `13909c9e07590f5a85d93c62712259fe14a883f7` (October 13, 2026), with its `LICENSE` and an `UPSTREAM.md` that records the changes made here (none). The rules include code from [eslint-stylistic](https://github.com/eslint-stylistic/eslint-stylistic), published under the MIT license by the OpenJS Foundation and other contributors, vendored at `tools/oxlint/anti-slop/vendor/eslint-stylistic/` with its `LICENSE` and an `UPSTREAM.md` that lists the local adaptations. They are registered in `oxlint.config.ts`.

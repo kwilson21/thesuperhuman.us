@@ -22,9 +22,9 @@ do not rerun the SQL file directly against production.
 `PUBLICATION_TOKEN` is provisioned as an encrypted Worker secret, outside Git.
 
 For future migrations, authenticate Wrangler to the production account, inspect
-`npx wrangler d1 migrations list PUBLICATION_DB --remote`, and apply only the
+`pnpm exec wrangler d1 migrations list PUBLICATION_DB --remote`, and apply only the
 reviewed pending migrations with
-`npx wrangler d1 migrations apply PUBLICATION_DB --remote`. The initial migration
+`pnpm exec wrangler d1 migrations apply PUBLICATION_DB --remote`. The initial migration
 must not appear as pending. Stop and compare `sqlite_master` with the checked-in
 migration if the ledger is unexpectedly missing; never mark an unverified schema
 as migrated. Fresh databases should use `migrations apply` from the start, which
@@ -33,8 +33,9 @@ executes the schema and records each filename together.
 The working agent prepares audience-safe prose after normal durable reconciliation.
 POST the version-1 publication envelope to `/api/work-feed` with Bearer authorization.
 Persist the receipt on 200. On 409, reconcile current project state; never blindly
-increment and overwrite. On 410, honor withdrawal. On 503, retain the exact envelope
-and retry at the next work or shutdown boundary. GET `/api/work-feed?project=ID`
+increment and overwrite. On 410, honor withdrawal. On 500 or 503, retain the exact envelope
+and retry the same event (same event ID, same content) at the next work or shutdown boundary; a retry is safe because an event
+that was stored answers duplicate with its receipt. GET `/api/work-feed?project=ID`
 returns the public current view and up to 100 recent historical entries.
 
 All responses disable caching. Public allowlisting governs both writes and reads;
