@@ -2405,6 +2405,17 @@ export const readPacketDocuments = (
 	});
 
 /**
+ * Plain read, the send's preflight (today's `preflightAgreementPacket`, src/lib/agreement-pdf.ts): the original MSA an
+ * offer reuses, every column, whatever its status; null when there is no such row. `preflightOriginal` judges whether
+ * it is executed with its archive open, which today's read filtered in SQL; the preflight renders it in place of the MSA
+ * the templates would make.
+ */
+export const readPreflightMsa = (id: string) =>
+	readAll(PacketDocumentRow, (db) =>
+		db.prepare("SELECT * FROM software_agreements WHERE id=?").bind(id),
+	).pipe(Effect.map((rows): PacketDocument | null => rows[0] ?? null));
+
+/**
  * The certificate reads, which today's code makes inside the certificates' `Promise.all` (artifacts.ts:192-226): the
  * packet flow makes them through the store for each document of the packet, in the documents' order (its template's
  * source revision, its template's label, its signatures), and `AgreementPacket` builds the certificates from them,
