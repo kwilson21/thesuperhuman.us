@@ -4,6 +4,10 @@
 // `deliverAgreementNotifications` in src/lib/agreement-artifacts.ts, and the two reset statements of the retry-copy
 // action in src/pages/api/owner/requests/[id]/agreement.ts). Whether a status may move is the machine's answer (`MESSAGE_MOVES`,
 // src/server/machines/agreement-message.ts). Nothing is refused: a row that cannot move is skipped, as today.
+// - `copyPacketReady`, then `copyPacketIntact`: the gates before any party's copy (today's `deliverAgreementCopies`
+//   returns before its loop): the agreement has a ready packet that names an object, and the mail and the bucket are
+//   configured; then the object is there, at most 25 MiB, and its bytes have the packet's digest. Nothing is re-checked
+//   at write time: each claim below re-checks its own row.
 // - `copySigned`, then `copyClaimable`: a party with no signature is skipped before an attempt is drawn, as today; then
 //   the copy is claimed only when it is pending (CLAIM) and its agreement is executed with its archive open. Re-checked
 //   at write time by the claim's compare-and-set (A18), which re-checks the copy and its agreement, not the signature
@@ -89,6 +93,83 @@ const claimed = (given: ClaimGiven): MessageClaim => ({
 
 const notClaimable = (text: string) =>
 	term(text, (given: ClaimGiven) => !given.claimable);
+
+/** The ready packet a copy attaches, as read (software_agreement_artifacts, only while ready); null when none is ready. */
+export type ReadyPacketRow = {
+	readonly pdf_key: string | null;
+	readonly pdf_sha256: string | null;
+};
+
+/** The packet's object and digest a copy attaches. */
+export type CopyPacket = {
+	readonly pdf_key: string;
+	readonly pdf_sha256: string | null;
+};
+
+type PacketReadyGiven = {
+	readonly packet: ReadyPacketRow | null;
+	readonly configured: boolean;
+};
+
+/**
+ * Gate 1 of the copies: today's delivery returns, before reading the object, when the agreement has no ready packet that
+ * names an object, or the mail (a Resend key and a sender) or the bucket is not configured (`configured`).
+ */
+export const copyPacketReady = rule({
+	name: "send copies only of a ready packet, with the mail and the bucket configured",
+	given: (
+		request: { readonly configured: boolean },
+		facts: ReadyPacketRow | null,
+	): PacketReadyGiven => ({ packet: facts, configured: request.configured }),
+	nothingToDoIf: term(
+		"there is no ready packet naming an object, or the mail or the bucket is not configured",
+		(given: PacketReadyGiven) => !given.packet?.pdf_key || !given.configured,
+	),
+	refusals: [],
+	// SAFETY: `writes` runs only when `nothingToDoIf` did not hold, which ruled out a missing packet or object key.
+	writes: (given): CopyPacket => ({
+		pdf_key: given.packet?.pdf_key as string,
+		pdf_sha256: given.packet?.pdf_sha256 ?? null,
+	}),
+	writesText: "nothing: the flow reads the packet's object next",
+});
+
+/** The largest packet a copy attaches, as today's delivery checks it. */
+export const COPY_PACKET_LIMIT = 25 * 1024 * 1024;
+
+/** The packet's object as read from the bucket: its size, then the digest of its bytes (read only when the size passes). */
+export type CopyObjectFacts = {
+	readonly size: number;
+	readonly sha256?: string;
+} | null;
+
+type PacketIntactGiven = {
+	readonly object: CopyObjectFacts;
+	readonly expected: string | null;
+};
+
+/**
+ * Gate 2 of the copies, staged as today's delivery reads: the object is there and at most 25 MiB (decided before its
+ * bytes are read, `sha256` absent), then its bytes have the packet's digest (decided once more with `sha256`).
+ */
+export const copyPacketIntact = rule({
+	name: "attach the packet only when its object is there, within the limit, and unchanged",
+	given: (
+		request: { readonly expected: string | null },
+		facts: CopyObjectFacts,
+	): PacketIntactGiven => ({ object: facts, expected: request.expected }),
+	nothingToDoIf: term(
+		"the object is gone, over 25 MiB, or its bytes do not have the packet's digest",
+		(given: PacketIntactGiven) =>
+			given.object === null ||
+			given.object.size > COPY_PACKET_LIMIT ||
+			(given.object.sha256 !== undefined &&
+				given.object.sha256 !== given.expected),
+	),
+	refusals: [],
+	writes: () => ({}),
+	writesText: "nothing: the flow reads the bytes, or sends each party's copy",
+});
 
 /** What one party's copy is decided on: the party's signature, the copy, and its agreement. */
 export type CopyClaimFacts = {
@@ -285,6 +366,20 @@ export const messagesToReset = alwaysWrites({
 	writesText:
 		"each failed row, and each row sending past the cutoff once the owner confirmed it, back to pending",
 });
+
+/** The two parties' copies, in the order today's delivery takes them. */
+export const COPY_ROLES = ["client", "contractor"] as const;
+
+/**
+ * A party's copy of the signed agreement, as today's delivery writes it (`deliverAgreementCopies`): the subject and the
+ * text, with the archive's link on the site's `origin` and the party's receipt.
+ */
+export function copyMessage(receiptId: string, origin: string) {
+	return {
+		subject: "Your signed agreement",
+		text: `Both signatures are saved. A complete signed PDF is attached. Keep this copy. Your agreement archive: ${new URL("/agreements", origin).href}\nReceipt: ${receiptId}\nEmail acceptance is not proof of inbox receipt.`,
+	};
+}
 
 /** The two signing notices, in the order today's delivery takes them. */
 export const NOTICE_KINDS = [

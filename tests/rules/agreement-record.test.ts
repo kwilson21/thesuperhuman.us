@@ -8,6 +8,7 @@ import { AGREEMENT_MOVES } from "../../src/server/machines/agreement-document";
 import { CHANGED_OR_FAILED } from "../../src/server/rules/agreement-countersign";
 import {
 	afterRefusedEnd,
+	agreementOfRequest,
 	type EndFacts,
 	type EndRequest,
 	endAgreement,
@@ -87,6 +88,24 @@ const IN_USE = {
 
 const NO_SUCH_DAY = { refused: "DateDoesNotExist", say: CHANGED_OR_FAILED };
 const CLOSED = { refused: "ArchiveClosed", say: CHANGED_OR_FAILED };
+
+describe("the retries' agreement", () => {
+	it("is any agreement of the request, whatever its status or archive, and refused without one", () => {
+		expect(said(agreementOfRequest.decide(null, { agreement: null }))).toEqual({
+			refused: "AgreementNotFound",
+			say: "",
+		});
+
+		for (const status of ["review", "client_signed", "executed", "abandoned"])
+			expect(
+				said(
+					agreementOfRequest.decide(null, {
+						agreement: row({ status, archive_closed_at: "2026-11-01" }),
+					}),
+				),
+			).toEqual({ wrote: {} });
+	});
+});
 
 describe("New York days", () => {
 	it("reads the day of a time in New York, across midnight and summer time", () => {

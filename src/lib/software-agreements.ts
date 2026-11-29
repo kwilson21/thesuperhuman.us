@@ -76,6 +76,14 @@ export type Agreement = {
 	terminated_at: string | null;
 };
 
+/**
+ * An agreement as its signed packet reads it: every column of `Agreement`, but an offer id that may be null (an MSA
+ * reused by later offers keeps its own), as the store reads the packet's documents.
+ */
+export type PacketAgreement = Omit<Agreement, "offer_id"> & {
+	offer_id: string | null;
+};
+
 export async function offerAgreements(db: D1Database, id: string) {
 	return (
 		await db

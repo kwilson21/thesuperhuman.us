@@ -1378,18 +1378,24 @@ describe("the SQL, against the golden corpora", () => {
 		for (const text of changed) expect(texts.has(text), text).toBe(true);
 	});
 
-	it("replaces recorded texts with ones the same hook patterns pick, less the ones PR 4 re-points", () => {
+	it("replaces today's texts with ones the same hook patterns pick, less the ones PR 4 re-points", () => {
 		expect(patterns.length).toBeGreaterThan(30);
 
-		for (const { text, old, repoint } of CHANGED) {
+		for (const { text, old, repoint, to } of CHANGED) {
 			const kept = matching(old).filter(
 				(pattern) => !repoint.some((repointed) => repointed === pattern),
 			);
 
-			expect(recordedTexts.has(old), old).toBe(true);
-			expect(recordedTexts.has(text), text).toBe(false);
+			// Each corpus re-points its hook as its action is converted, so the new pattern picks the new text too.
+			const repointed = to === undefined ? [] : [String(to)];
+
 			expect(matching(old), old).toEqual(expect.arrayContaining([...repoint]));
-			expect(matching(text), text).toEqual(kept);
+			expect(matching(text).sort(), text).toEqual(
+				[
+					...kept,
+					...repointed.filter((pattern) => patterns.includes(pattern)),
+				].sort(),
+			);
 		}
 	});
 
@@ -1405,8 +1411,11 @@ describe("the SQL, against the golden corpora", () => {
 			if (to === undefined) continue;
 
 			expect(to.test(text), String(to)).toBe(true);
+			// The corpora of the converted actions record the new read itself, once re-recorded.
 			expect(
-				[...recordedTexts].filter((recordedText) => to.test(recordedText)),
+				[...recordedTexts].filter(
+					(recordedText) => recordedText !== text && to.test(recordedText),
+				),
 				String(to),
 			).toEqual([]);
 			expect(
