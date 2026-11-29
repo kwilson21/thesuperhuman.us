@@ -22,7 +22,6 @@ import {
 	readClientAgreement,
 } from "~/lib/agreement-client-fields";
 import {
-	countersignAgreements,
 	offerAgreements,
 	executedOfferAgreement,
 } from "~/lib/software-agreements";
@@ -33,12 +32,7 @@ import {
 import { redeemLinkPage } from "~/server/redeem-page";
 import { POST as signingLinkRoute } from "~/pages/api/offer/[token]/link";
 import { canonicalAgreementRequest } from "~/lib/agreement-host";
-import {
-	prepareAgreementArtifact,
-	deliverAgreementCopies,
-	hashBytes,
-	type SigningCertificate,
-} from "~/lib/agreement-artifacts";
+import { hashBytes, type SigningCertificate } from "~/lib/agreement-artifacts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import { agreementDownload } from "~/lib/agreement-download";
@@ -71,7 +65,13 @@ import { double, partial, fakeD1 } from "../helpers/doubles";
 import type { TestRuntime } from "../helpers/runtime";
 import { readJson } from "../helpers/json";
 import { fakeR2Bucket } from "../helpers/r2";
-import { deliverNoticesOf, recoverAttemptOf } from "../helpers/agreement-flows";
+import {
+	countersignOf,
+	deliverCopiesOf,
+	deliverNoticesOf,
+	preparePacketOf,
+	recoverAttemptOf,
+} from "../helpers/agreement-flows";
 import { sqliteD1 } from "../helpers/sqlite-d1";
 
 type TestEnv = TestRuntime["env"];
@@ -490,19 +490,15 @@ const offer = () =>
 		.prepare("SELECT * FROM software_offers WHERE id='o'")
 		.first<SoftwareOffer>();
 
-/** The certificates prepareAgreementArtifact hands its PDF renderer for agreement `id`, one per document. */
+/** The certificates the packet flow hands its PDF renderer for agreement `id`, one per document. */
 async function renderedCertificates(id: string): Promise<SigningCertificate[]> {
 	let certificates: SigningCertificate[] = [];
 
-	await prepareAgreementArtifact(
-		env,
-		id,
-		async (_env, _documents, received) => {
-			certificates = received;
+	await preparePacketOf(env, id, async (_env, _documents, received) => {
+		certificates = received;
 
-			return new TextEncoder().encode("%PDF-synthetic");
-		},
-	);
+		return new TextEncoder().encode("%PDF-synthetic");
+	});
 
 	return certificates;
 }
@@ -1062,7 +1058,7 @@ it("does not sign a regenerated preview from another session", async () => {
 it("countersigns identical hashes atomically and blocks start until artifact and two copies", async () => {
 	const result = await signed();
 
-	const id = await countersignAgreements(
+	const id = await countersignOf(
 		db,
 		(await offer())!,
 		result.documents,
@@ -1098,11 +1094,11 @@ it("countersigns identical hashes atomically and blocks start until artifact and
 	]);
 	expect(await executedOfferAgreement(db, "o")).toBeNull();
 	const render = vi.fn(async () => new TextEncoder().encode("%PDF-synthetic"));
-	await prepareAgreementArtifact(env, id, render);
+	await preparePacketOf(env, id, render);
 	expect(render).toHaveBeenCalledOnce();
-	await prepareAgreementArtifact(env, id, render);
+	await preparePacketOf(env, id, render);
 	expect(render).toHaveBeenCalledOnce();
-	await deliverAgreementCopies(env, id);
+	await deliverCopiesOf(env, id);
 	expect(await executedOfferAgreement(db, "o")).toMatchObject({ id });
 	expect(vi.mocked(fetch).mock.calls).toHaveLength(2);
 	expect(
@@ -1133,7 +1129,7 @@ it("countersigns identical hashes atomically and blocks start until artifact and
 
 it("retains signatures after artifact failure and copy provider uncertainty", async () => {
 	const result = await signed(),
-		id = await countersignAgreements(
+		id = await countersignOf(
 			db,
 			(await offer())!,
 			result.documents,
@@ -1143,7 +1139,7 @@ it("retains signatures after artifact failure and copy provider uncertainty", as
 		);
 
 	const log = vi.spyOn(console, "error").mockImplementation(() => {});
-	await prepareAgreementArtifact(env, id, async () => {
+	await preparePacketOf(env, id, async () => {
 		throw new Error("render failed");
 	});
 	expect(log).toHaveBeenLastCalledWith(
@@ -1151,7 +1147,7 @@ it("retains signatures after artifact failure and copy provider uncertainty", as
 		"Error",
 		"render failed",
 	);
-	await prepareAgreementArtifact(env, id, async () => {
+	await preparePacketOf(env, id, async () => {
 		throw new SyntaxError("Invalid JSON containing private signer text");
 	});
 	expect(log).toHaveBeenLastCalledWith(
@@ -1170,11 +1166,11 @@ it("retains signatures after artifact failure and copy provider uncertainty", as
 	expect(
 		sql.prepare("SELECT count(*) n FROM software_agreement_signatures").get().n,
 	).toBe(4);
-	await prepareAgreementArtifact(env, id, async () =>
+	await preparePacketOf(env, id, async () =>
 		new TextEncoder().encode("%PDF-synthetic"),
 	);
 	vi.mocked(fetch).mockRejectedValue(new Error("timeout"));
-	await deliverAgreementCopies(env, id);
+	await deliverCopiesOf(env, id);
 	expect(
 		sql
 			.prepare("SELECT status FROM software_agreement_deliveries")
@@ -1271,7 +1267,7 @@ it("rejects expired links without creating a session", async () => {
 
 it("keeps archive access after project cleanup and disabling signing", async () => {
 	const result = await signed(),
-		id = await countersignAgreements(
+		id = await countersignOf(
 			db,
 			(await offer())!,
 			result.documents,
@@ -1280,7 +1276,7 @@ it("keeps archive access after project cleanup and disabling signing", async () 
 			request(),
 		);
 
-	await prepareAgreementArtifact(env, id, async () =>
+	await preparePacketOf(env, id, async () =>
 		new TextEncoder().encode("%PDF-synthetic"),
 	);
 	sql.exec(
@@ -1371,7 +1367,7 @@ it("logs a throwing bucket read once through logUnexpected and still answers the
 	const { GET } = await import("~/pages/api/agreements/[id]/file");
 	const result = await signed();
 
-	const id = await countersignAgreements(
+	const id = await countersignOf(
 		db,
 		(await offer())!,
 		result.documents,
@@ -1380,7 +1376,7 @@ it("logs a throwing bucket read once through logUnexpected and still answers the
 		request(),
 	);
 
-	await prepareAgreementArtifact(env, id, async () =>
+	await preparePacketOf(env, id, async () =>
 		new TextEncoder().encode("%PDF-synthetic"),
 	);
 	sql.exec(
@@ -1427,7 +1423,7 @@ it("logs a throwing bucket read once through logUnexpected and still answers the
 it("refuses to serve a retained signed PDF whose bytes no longer match its digest", async () => {
 	const result = await signed();
 
-	const id = await countersignAgreements(
+	const id = await countersignOf(
 		db,
 		(await offer())!,
 		result.documents,
@@ -1436,7 +1432,7 @@ it("refuses to serve a retained signed PDF whose bytes no longer match its diges
 		request(),
 	);
 
-	await prepareAgreementArtifact(env, id, async () =>
+	await preparePacketOf(env, id, async () =>
 		new TextEncoder().encode("%PDF-original"),
 	);
 
@@ -1517,7 +1513,7 @@ it("runs private source templates through one, two and three milestones in both 
 
 it("recovers only an owner-confirmed stale artifact attempt", async () => {
 	const result = await signed(),
-		id = await countersignAgreements(
+		id = await countersignOf(
 			db,
 			(await offer())!,
 			result.documents,
@@ -1535,7 +1531,7 @@ it("recovers only an owner-confirmed stale artifact attempt", async () => {
 	expect(await recoverAttemptOf(db, id, attempt, false)).toBe(false);
 	expect(await recoverAttemptOf(db, id, "wrong", true)).toBe(false);
 	expect(await recoverAttemptOf(db, id, attempt, true)).toBe(true);
-	await prepareAgreementArtifact(env, id, async () =>
+	await preparePacketOf(env, id, async () =>
 		new TextEncoder().encode("%PDF-recovered"),
 	);
 	expect(
@@ -1583,7 +1579,7 @@ it("excludes open, held and in-use MSAs from the separate retention preview", as
 	);
 
 	const result = await signed(),
-		id = await countersignAgreements(
+		id = await countersignOf(
 			db,
 			(await offer())!,
 			result.documents,
@@ -1620,7 +1616,7 @@ it("binds exact archive retention to storage and protects held records from stal
 	);
 
 	const result = await signed(),
-		id = await countersignAgreements(
+		id = await countersignOf(
 			db,
 			(await offer())!,
 			result.documents,
@@ -1634,7 +1630,7 @@ it("binds exact archive retention to storage and protects held records from stal
 			"UPDATE software_agreements SET ended_at='2000-01-01',retain_until='2010-01-01' WHERE id=?",
 		)
 		.run(id);
-	await prepareAgreementArtifact(env, id, async () =>
+	await preparePacketOf(env, id, async () =>
 		new TextEncoder().encode("%PDF-retired"),
 	);
 
@@ -1662,7 +1658,7 @@ it("deletes only the reviewed retired packet, closes archive access and keeps a 
 	);
 
 	const result = await signed(),
-		id = await countersignAgreements(
+		id = await countersignOf(
 			db,
 			(await offer())!,
 			result.documents,
@@ -1676,7 +1672,7 @@ it("deletes only the reviewed retired packet, closes archive access and keeps a 
 			"UPDATE software_agreements SET ended_at='2000-01-01',retain_until='2010-01-01' WHERE id=?",
 		)
 		.run(id);
-	await prepareAgreementArtifact(env, id, async () =>
+	await preparePacketOf(env, id, async () =>
 		new TextEncoder().encode("%PDF-retired"),
 	);
 	bucketData.set("software/unrelated/visual.png", new Uint8Array([1]));
@@ -1705,7 +1701,7 @@ it("expires an ended SOW once its project content has been deleted", async () =>
 	);
 
 	const result = await signed(),
-		id = await countersignAgreements(
+		id = await countersignOf(
 			db,
 			(await offer())!,
 			result.documents,
@@ -1776,7 +1772,7 @@ it("removes expired access data while retaining signature verification evidence"
 
 it("does not reconcile a pre-existing packet whose stored digest is missing or corrupt", async () => {
 	const result = await signed(),
-		id = await countersignAgreements(
+		id = await countersignOf(
 			db,
 			(await offer())!,
 			result.documents,
@@ -1785,7 +1781,7 @@ it("does not reconcile a pre-existing packet whose stored digest is missing or c
 			request(),
 		);
 
-	await prepareAgreementArtifact(env, id, async () =>
+	await preparePacketOf(env, id, async () =>
 		new TextEncoder().encode("%PDF-synthetic"),
 	);
 	sql
@@ -1793,7 +1789,7 @@ it("does not reconcile a pre-existing packet whose stored digest is missing or c
 			"UPDATE software_agreement_artifacts SET status='failed' WHERE agreement_id=?",
 		)
 		.run(id);
-	await prepareAgreementArtifact(env, id, async () => {
+	await preparePacketOf(env, id, async () => {
 		throw new Error("must not render over existing object");
 	});
 	expect(
@@ -1914,7 +1910,7 @@ it("queues signature receipts atomically and keeps uncertain notifications visib
 it("rejects unsupported countersigner names before execution and losslessly renders browser evidence", async () => {
 	const result = await signed();
 	await expect(
-		countersignAgreements(
+		countersignOf(
 			db,
 			(await offer())!,
 			result.documents,
@@ -1922,7 +1918,7 @@ it("rejects unsupported countersigner names before execution and losslessly rend
 			"owner",
 			request(),
 		),
-	).rejects.toThrow("Unsupported character");
+	).rejects.toThrow("NameNotPrintable");
 	expect(
 		sql
 			.prepare(
@@ -1983,7 +1979,7 @@ it.each(["client-signed", "pdf-failed", "copies-pending"])(
 		const result = await signed();
 
 		if (state !== "client-signed") {
-			const id = await countersignAgreements(
+			const id = await countersignOf(
 				db,
 				(await offer())!,
 				result.documents,
@@ -1999,7 +1995,7 @@ it.each(["client-signed", "pdf-failed", "copies-pending"])(
 					)
 					.run(id);
 			else
-				await prepareAgreementArtifact(env, id, async () =>
+				await preparePacketOf(env, id, async () =>
 					new TextEncoder().encode("%PDF-pending-copies"),
 				);
 		}
@@ -2057,7 +2053,7 @@ it.each(["client-signed", "pdf-failed", "copies-pending"])(
 
 it("attributes owner verification to the Access account rather than the configured notice mailbox", async () => {
 	const result = await signed();
-	await countersignAgreements(
+	await countersignOf(
 		db,
 		(await offer())!,
 		result.documents,
@@ -2156,7 +2152,7 @@ it.each(["executed", "abandoned"])(
 		let id = result.documents.find((d) => d.kind === "sow")!.id;
 
 		if (state === "executed")
-			id = await countersignAgreements(
+			id = await countersignOf(
 				db,
 				(await offer())!,
 				result.documents,
@@ -2236,7 +2232,7 @@ it("fences archive cleanup against active work and rejects artifact claims after
 
 	const result = await signed();
 
-	const id = await countersignAgreements(
+	const id = await countersignOf(
 		db,
 		(await offer())!,
 		result.documents,
@@ -2287,9 +2283,9 @@ it("fences archive cleanup against active work and rejects artifact claims after
 		)
 		.run(id);
 	const render = vi.fn(async () => new Uint8Array([1]));
-	await prepareAgreementArtifact(env, id, render);
+	await preparePacketOf(env, id, render);
 	expect(render).not.toHaveBeenCalled();
-	await deliverAgreementCopies(env, id);
+	await deliverCopiesOf(env, id);
 	expect(
 		sql
 			.prepare(
@@ -2394,7 +2390,7 @@ it("rejects expired sessions, wrong recipients, studio cookies and archive purpo
 it("prepares a real signed PDF through the API renderer module without font asset access", async () => {
 	const result = await signed();
 
-	const id = await countersignAgreements(
+	const id = await countersignOf(
 		db,
 		(await offer())!,
 		result.documents,
@@ -2409,7 +2405,7 @@ it("prepares a real signed PDF through the API renderer module without font asse
 			throw new Error("Font asset access is unavailable.");
 		},
 	});
-	await prepareAgreementArtifact(env, id, renderAgreementPacket);
+	await preparePacketOf(env, id, renderAgreementPacket);
 	expect(
 		sql
 			.prepare(
@@ -2463,7 +2459,7 @@ it("reuses an MSA across two offers without importing the first SOW attachments"
 		.prepare("UPDATE software_offers SET agreement_details_json=? WHERE id='o'")
 		.run(JSON.stringify({ ...details, attachments: [first] }));
 	const result = await signed();
-	await countersignAgreements(
+	await countersignOf(
 		db,
 		(await offer())!,
 		result.documents,
@@ -2472,7 +2468,7 @@ it("reuses an MSA across two offers without importing the first SOW attachments"
 		request(),
 	);
 	const msa = (await offerAgreements(db, "o")).find((a) => a.kind === "msa")!;
-	await prepareAgreementArtifact(env, msa.id, async () =>
+	await preparePacketOf(env, msa.id, async () =>
 		new TextEncoder().encode("%PDF-synthetic"),
 	);
 	sql
@@ -2544,7 +2540,7 @@ it("reuses an MSA across two offers without importing the first SOW attachments"
 		reviewed.documents.map((d) => ({ id: d.id, hash: d.hash })),
 		request(),
 	);
-	await countersignAgreements(
+	await countersignOf(
 		db,
 		nextOffer,
 		reviewed.documents.map((d) => ({ id: d.id, hash: d.hash })),
@@ -3646,7 +3642,7 @@ it("retains both verbatim statements and verification method in signatures and c
 
 	const result = await signed();
 
-	const id = await countersignAgreements(
+	const id = await countersignOf(
 		db,
 		(await offer())!,
 		result.documents,
@@ -3677,7 +3673,7 @@ it("retains both verbatim statements and verification method in signatures and c
 		);
 	}
 
-	await prepareAgreementArtifact(env, id, async (_env, _docs, certificates) => {
+	await preparePacketOf(env, id, async (_env, _docs, certificates) => {
 		const json = JSON.stringify(certificates);
 		expect(json).toContain(consentText(client.legal_name));
 		expect(json).toContain(intentText());
@@ -3687,7 +3683,7 @@ it("retains both verbatim statements and verification method in signatures and c
 
 		return new TextEncoder().encode("%PDF-synthetic");
 	});
-	// prepareAgreementArtifact catches render errors, so a failed assertion above only shows here.
+	// The packet flow catches render errors, so a failed assertion above only shows here.
 	expect(
 		sql
 			.prepare(
@@ -4341,7 +4337,7 @@ it.each(["draft", "sent"])(
 	"refuses MSA termination while a live %s offer reuses it",
 	async (status) => {
 		const result = await signed();
-		await countersignAgreements(
+		await countersignOf(
 			db,
 			(await offer())!,
 			result.documents,
@@ -5074,7 +5070,7 @@ it.each(["agreement", "archive"])(
 
 it("emails archive access with signed-document copy and the canonical link", async () => {
 	const result = await signed();
-	await countersignAgreements(
+	await countersignOf(
 		db,
 		(await offer())!,
 		result.documents,
@@ -5285,7 +5281,7 @@ it("retries an executed copy instead of the failed waiting receipt", async () =>
 	const { POST } = await import("~/pages/api/owner/requests/[id]/agreement");
 	const result = await signed();
 
-	const id = await countersignAgreements(
+	const id = await countersignOf(
 		db,
 		(await offer())!,
 		result.documents,
@@ -5294,7 +5290,7 @@ it("retries an executed copy instead of the failed waiting receipt", async () =>
 		request(),
 	);
 
-	await prepareAgreementArtifact(env, id, async () =>
+	await preparePacketOf(env, id, async () =>
 		new TextEncoder().encode("%PDF-retry"),
 	);
 	sql.exec(
@@ -5420,7 +5416,7 @@ it.each(["executed", "abandoned"])(
 		).toBe(2);
 
 		if (status === "executed") {
-			await countersignAgreements(
+			await countersignOf(
 				db,
 				(await offer())!,
 				result.documents,
@@ -5428,7 +5424,7 @@ it.each(["executed", "abandoned"])(
 				"owner@example.com",
 				request(),
 			);
-			await prepareAgreementArtifact(env, id, async () =>
+			await preparePacketOf(env, id, async () =>
 				new TextEncoder().encode("%PDF-settled"),
 			);
 		} else {
@@ -5522,7 +5518,7 @@ it.each(["executed", "abandoned"])(
 		expect(fetch).not.toHaveBeenCalled();
 
 		if (status === "executed") {
-			await deliverAgreementCopies(env, id);
+			await deliverCopiesOf(env, id);
 			expect(
 				sql
 					.prepare(
@@ -5593,7 +5589,7 @@ it("stores each pinned version label and the source revision on the agreement va
 
 it("keeps the reused MSA label on a new SOW when the offer pins a newer MSA template", async () => {
 	const result = await signed();
-	await countersignAgreements(
+	await countersignOf(
 		db,
 		(await offer())!,
 		result.documents,
@@ -5602,7 +5598,7 @@ it("keeps the reused MSA label on a new SOW when the offer pins a newer MSA temp
 		request(),
 	);
 	const msa = (await offerAgreements(db, "o")).find((a) => a.kind === "msa")!;
-	await prepareAgreementArtifact(env, msa.id, async () =>
+	await preparePacketOf(env, msa.id, async () =>
 		new TextEncoder().encode("%PDF-synthetic"),
 	);
 
@@ -5675,7 +5671,7 @@ it("certificates carry each document's own version label when the MSA and SOW la
 		.run(later.id);
 	const result = await signed();
 
-	const id = await countersignAgreements(
+	const id = await countersignOf(
 		db,
 		(await offer())!,
 		result.documents,
@@ -5720,7 +5716,7 @@ it("certificates carry each document's own source revision, not the MSA's", asyn
 		.run(msa.id, sow.id);
 	const result = await signed();
 
-	const id = await countersignAgreements(
+	const id = await countersignOf(
 		db,
 		(await offer())!,
 		result.documents,
@@ -5777,7 +5773,7 @@ it("certificates read older stored values from the template rows, and blank sour
 		request(),
 	);
 
-	const id = await countersignAgreements(
+	const id = await countersignOf(
 		db,
 		(await offer())!,
 		reviewed.documents,
@@ -5820,7 +5816,7 @@ it("keeps a returning client on the executed MSA after a newer MSA is published,
 		.prepare("UPDATE software_offers SET msa_template_id=? WHERE id='o'")
 		.run(executed.id);
 	const result = await signed();
-	await countersignAgreements(
+	await countersignOf(
 		db,
 		(await offer())!,
 		result.documents,
@@ -5829,7 +5825,7 @@ it("keeps a returning client on the executed MSA after a newer MSA is published,
 		request(),
 	);
 	const msa = (await offerAgreements(db, "o")).find((a) => a.kind === "msa")!;
-	await prepareAgreementArtifact(env, msa.id, async () =>
+	await preparePacketOf(env, msa.id, async () =>
 		new TextEncoder().encode("%PDF-synthetic"),
 	);
 
@@ -5915,7 +5911,7 @@ it("gives a different client with no executed MSA the current MSA, and leaves th
 		.prepare("UPDATE software_offers SET msa_template_id=? WHERE id='o'")
 		.run(executed.id);
 	const first = await signed();
-	await countersignAgreements(
+	await countersignOf(
 		db,
 		(await offer())!,
 		first.documents,
@@ -5928,7 +5924,7 @@ it("gives a different client with no executed MSA the current MSA, and leaves th
 		(a) => a.kind === "msa",
 	)!;
 
-	await prepareAgreementArtifact(env, firstMsa.id, async () =>
+	await preparePacketOf(env, firstMsa.id, async () =>
 		new TextEncoder().encode("%PDF-synthetic"),
 	);
 

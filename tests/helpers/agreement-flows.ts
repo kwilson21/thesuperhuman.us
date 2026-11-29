@@ -2,16 +2,19 @@
 // way the owner route runs them, against a test env: the database, the bucket when the env has one, the mail when the
 // env has a Resend key and a sender, and the packet service with the renderer a test hands in (pdf-lib's when none).
 // They stand where today's `prepareAgreementArtifact`, `deliverAgreementCopies` and `deliverAgreementNotifications`
-// stood in the older tests (src/lib/agreement-artifacts.ts), with the same arguments.
+// (src/lib/agreement-artifacts.ts) and `countersignAgreements` (src/lib/software-agreements.ts) stood in the older tests,
+// with the same arguments.
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import type { SigningCertificate } from "~/lib/agreement-artifacts";
 import { siteOrigin } from "~/lib/site-origin.mjs";
 import type { PacketAgreement } from "~/lib/software-agreements";
+import type { SoftwareOffer } from "~/lib/software-offers";
 import {
 	liveAgreementMail,
 	liveAgreementPacket,
 } from "~/server/agreement-services";
+import { countersignAndStore } from "~/server/flows/agreement-countersign";
 import {
 	deliverCopies,
 	deliverNotices,
@@ -20,6 +23,10 @@ import {
 	preparePacket,
 	recoverStaleAttempt,
 } from "~/server/flows/agreement-packet";
+import type {
+	NamedDocument,
+	RequestOfferRow,
+} from "~/server/rules/agreement-countersign";
 import { AudioBucket, MusicDb } from "~/server/services";
 
 /** A renderer as the packet service calls it. */
@@ -103,3 +110,44 @@ export const recoverAttemptOf = (
 			Effect.provideService(MusicDb, db),
 		),
 	);
+
+/**
+ * The owner's countersignature proper (`countersignAndStore`), on an offer the test says is sent with signing on, as
+ * today's `countersignAgreements` took it from the route: answers the SOW's id, or rejects with an Error naming the
+ * refusal (a defect rejects as itself). Nothing is prepared or sent.
+ */
+export const countersignOf = (
+	db: D1Database,
+	offer: Pick<
+		SoftwareOffer,
+		| "id"
+		| "request_id"
+		| "contractor_snapshot_json"
+		| "recipient_email_snapshot"
+		| "reused_msa_id"
+	>,
+	documents: readonly NamedDocument[],
+	typedName: string,
+	actor: string,
+	request: Request,
+) => {
+	const sent: RequestOfferRow = {
+		id: offer.id,
+		request_id: offer.request_id,
+		contractor_snapshot_json: offer.contractor_snapshot_json ?? null,
+		recipient_email_snapshot: offer.recipient_email_snapshot ?? null,
+		reused_msa_id: offer.reused_msa_id ?? null,
+		status: "sent",
+	};
+
+	return Effect.runPromise(
+		countersignAndStore(
+			{ documents, typedName, actor, request, ...clock },
+			{ offers: [sent], signingEnabled: 1 },
+			sent,
+		).pipe(
+			Effect.mapError((refusal) => new Error(refusal._tag)),
+			Effect.provideService(MusicDb, db),
+		),
+	);
+};

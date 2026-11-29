@@ -1787,9 +1787,14 @@ const ownerBatch = (
 		});
 	});
 
-/** Countersign's refusals: a guard or a trigger (`refusedBatch`), or a signature, packet or copy row written first. */
+/**
+ * Countersign's refusals: a guard or a trigger (`refusedBatch`), a signature, packet or copy row written first, or a
+ * FOREIGN KEY failure: a row the batch refers to (an agreement, the offer) deleted since it was read, which the route has
+ * always answered as a lost race (golden countersign "the agreements are deleted first").
+ */
 const countersignRefused = (cause: unknown) =>
-	cause instanceof Error && chainMatches(cause, COUNTERSIGN_ROW_TAKEN)
+	(cause instanceof Error && chainMatches(cause, COUNTERSIGN_ROW_TAKEN)) ||
+	foreignKeyFailed(cause)
 		? new GuardRefused()
 		: refusedBatch(cause);
 

@@ -159,7 +159,7 @@ const interleaved = (on: RegExp, sql: string) => ({
 
 describe("POST /api/owner/requests/[id]/agreement", () => {
 	it.each([
-		["countersign", pending, countersign, OFFER_LOOKUP],
+		["countersign", pending, countersign, OFFERS_READ],
 		["abandon", pending, abandon, OFFER_LOOKUP],
 		["hold", executed, hold, OFFER_LOOKUP],
 		["retry-copy", executed, signing.forAgreement("retry-copy"), OFFERS_READ],

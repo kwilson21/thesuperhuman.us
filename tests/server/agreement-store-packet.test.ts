@@ -1362,15 +1362,9 @@ describe("the statements, against today's code and the golden corpora", () => {
 		expect(MESSAGE_SQL.copyOutcome("FAIL")).toBe(TODAY.copyOutcome);
 		expect(MESSAGE_SQL.noticeOutcome("FAIL")).toBe(TODAY.noticeOutcome);
 
-		// The texts the corpora do not run (no case has a document whose values lack a label or a source revision) are
-		// today's source text as written.
-		const artifacts = readFileSync(
-			new URL("src/lib/agreement-artifacts.ts", root),
-			"utf8",
-		);
-
-		expect(artifacts).toContain(`"${TODAY.sourceRevision}"`);
-		expect(artifacts).toContain(`"${TODAY.label}"`);
+		// The texts the corpora do not run (no case has a document whose values lack a label or a source revision) were
+		// today's source text as written (`prepareAgreementArtifact`, src/lib/agreement-artifacts.ts, deleted once both
+		// owner routes ran on the packet flow); the constants above keep them.
 	});
 
 	it("runs only texts the corpora recorded (but the two template reads no case reaches), the added reads among them", async () => {
