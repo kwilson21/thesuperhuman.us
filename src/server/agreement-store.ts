@@ -1787,13 +1787,22 @@ const ownerBatch = (
 		});
 	});
 
-/** Countersign's refusals: a guard or a trigger (`refusedBatch`), or a signature, packet or copy row written first. */
+/**
+ * Countersign's refusals: a guard or a trigger (`refusedBatch`), a signature, packet or copy row written first, or a
+ * FOREIGN KEY failure: a row the batch refers to (an agreement, the offer) deleted since it was read, which the route has
+ * always answered as a lost race (golden countersign "the agreements are deleted first").
+ */
 const countersignRefused = (cause: unknown) =>
-	cause instanceof Error && chainMatches(cause, COUNTERSIGN_ROW_TAKEN)
+	(cause instanceof Error && chainMatches(cause, COUNTERSIGN_ROW_TAKEN)) ||
+	foreignKeyFailed(cause)
 		? new GuardRefused()
 		: refusedBatch(cause);
 
-/** A hold's or a copy record's refusals: the cleanup lock (`refusedBatch`), or the agreement deleted since the read. */
+/**
+ * An abandon's, a hold's or a copy record's refusals: a guard or the cleanup lock (`refusedBatch`), or a row the batch
+ * refers to deleted since the read (golden abandon "the agreements are deleted before the batch", hold and record-copy
+ * "the agreement is deleted before the batch"), which the route has always answered as a lost race.
+ */
 const recordRefused = (cause: unknown) =>
 	foreignKeyFailed(cause) ? new GuardRefused() : refusedBatch(cause);
 
@@ -2054,7 +2063,7 @@ export const abandonBatch = (write: AbandonWrite, ids: readonly AbandonIds[]) =>
 					.prepare("DELETE FROM software_agreement_drafts WHERE offer_id=?")
 					.bind(write.offerId),
 			],
-			refusedBatch,
+			recordRefused,
 		);
 	});
 
@@ -2394,6 +2403,17 @@ export const readPacketDocuments = (
 			? { missing: "Missing MSA." }
 			: { documents: [msa, agreement] };
 	});
+
+/**
+ * Plain read, the send's preflight (today's `preflightAgreementPacket`, src/lib/agreement-pdf.ts): the original MSA an
+ * offer reuses, every column, whatever its status; null when there is no such row. `preflightOriginal` judges whether
+ * it is executed with its archive open, which today's read filtered in SQL; the preflight renders it in place of the MSA
+ * the templates would make.
+ */
+export const readPreflightMsa = (id: string) =>
+	readAll(PacketDocumentRow, (db) =>
+		db.prepare("SELECT * FROM software_agreements WHERE id=?").bind(id),
+	).pipe(Effect.map((rows): PacketDocument | null => rows[0] ?? null));
 
 /**
  * The certificate reads, which today's code makes inside the certificates' `Promise.all` (artifacts.ts:192-226): the
@@ -3381,6 +3401,18 @@ export const readUnattachedRow = (id: string) =>
 			.bind(id),
 	).pipe(Effect.map((rows): RetainedAttachment | null => rows[0] ?? null));
 
+/**
+ * A retention batch's refusal, as the owner agreements route has always sorted it (its catch, `classifyFailure`): a raised
+ * JSON guard (A25, or stored JSON a guard's `json_each` cannot read) or a UNIQUE failure (another apply's receipt or event
+ * written first) is GuardRefused, 409 "The agreement could not be saved."; anything else, a raise-only trigger included,
+ * is AgreementStoreFailed, the logged 500 (#421, retention's 409s).
+ */
+const retentionRefused = (cause: unknown) =>
+	cause instanceof Error &&
+	(raisedByJsonGuard(cause) || isUniqueViolation(cause))
+		? new GuardRefused()
+		: new AgreementStoreFailed({ failure: cause });
+
 /** A reviewed agreement as the apply's batches guard it. */
 export type ClosingAgreement = {
 	readonly id: string;
@@ -3444,7 +3476,7 @@ export const closeRetiringArchive = (item: ClosingAgreement, at: string) =>
 						)
 						.bind(at, item.id),
 				]),
-			catch: refusedBatch,
+			catch: retentionRefused,
 		});
 	});
 
@@ -3569,7 +3601,7 @@ export const retireAgreementRows = (
 							null,
 						),
 				]),
-			catch: refusedBatch,
+			catch: retentionRefused,
 		});
 	});
 
@@ -3626,7 +3658,7 @@ export const deleteUnattachedRow = (
         AND NOT EXISTS(${retentionOfferPin()})`)
 						.bind(...binds),
 				]),
-			catch: refusedBatch,
+			catch: retentionRefused,
 		});
 	});
 
@@ -3676,6 +3708,6 @@ export const reserveOrphan = (key: string) =>
 						[key, key, key],
 					),
 				]),
-			catch: refusedBatch,
+			catch: retentionRefused,
 		});
 	});

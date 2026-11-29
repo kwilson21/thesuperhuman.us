@@ -2,7 +2,8 @@
 
 Date: November 29, 2026
 Repository: `kwilson21/thesuperhuman.us`
-Pull request: the landing PR `claude/signing-landing-2` into `main`, with the `conversion` label. It holds part 3 of
+Pull request: [#429](https://github.com/kwilson21/thesuperhuman.us/pull/429), `claude/signing-landing-2` into `main`,
+with the `conversion` label, merged at 22:15:40 UTC as `0085e26c` (head `f4ffaa5c`). It holds part 3 of
 the signing area's conversion to Effect (`docs/plans/2026-11-signing-conversion.md`, section 8), built as five small
 pull requests (#424 to #428) that each merged into it after their own review. Merge facts: recorded after the merge, in
 the next pull request.
@@ -56,7 +57,7 @@ offer's session (`sessionOfOffer`) before that offer's live read, and the clock 
 today's `agreementSession` did. A fresh Claude Code review of the fix found the same gap on the signing link route
 (#424's flow called `visitorSession` without the offer), fixed in `6942cd1e9` on #428's branch.
 `tests/api/signing-session-read.test.ts` pins both on every route (14 cases); it passes on the pre-conversion code and
-fails without the fixes. Non-blocking notes go to the follow-up issue.
+fails without the fixes. Non-blocking notes are in #437.
 
 One difference is kept, documented in #428 and #395 item 1: the sign flow draws every id before the sign rule decides,
 where today fewer are drawn on four refusals. Ids are random, those refusals write nothing and answer as before, and the
@@ -93,9 +94,13 @@ On the top of the stack (`claude/signing-client-05` at `6942cd1e9`):
 ### 7. Release and final QA
 
 - **PASS · Checks and reviews.** Above.
-- **UNVERIFIED · CI on the merge revision, production revision and live check.** After merge: the Workers build, and a
-  live check that `https://thesuperhuman.us/` answers 200 and that `POST /api/offer/<an unknown token>/link` answers
-  its recorded refusal.
+- **PASS · CI before merge.** On #429's head `f4ffaa5c`, all 23 check runs succeeded, the golden neutrality workflow
+  among them; Codex's code and security reviews of the whole landing found nothing.
+- **PASS · CI on the merge revision.** All 21 check runs on `0085e26c` succeeded; `validate` at 22:21:01 UTC.
+- **PASS · Production revision and live check.** The Workers build of `0085e26c` succeeded at 22:35:58 UTC. Live check
+  at 23:05:32 UTC: `https://thesuperhuman.us/` answered 200, and `POST /api/offer/<an unknown token>/link` answered
+  404 `{"ok":false,"error":"Website signing is off."}`, the answer recorded before the conversion while website signing
+  is off.
 - **N/A · Bindings, migrations.** None.
 
 ### 8. Private owner center
@@ -109,7 +114,6 @@ On the top of the stack (`claude/signing-client-05` at `6942cd1e9`):
 
 ## Remaining work
 
-- After the merge: its facts, CI on the merge revision, the Workers build and the live check, recorded in landing 3's
-  pull request.
+- Done: the merge facts and live check above, recorded in landing 3's pull request.
 - Landing 3: the owner agreement routes.
-- The non-blocking notes in #410, #421 and the follow-up issue for this landing.
+- The non-blocking notes in #410, #421 and #437.

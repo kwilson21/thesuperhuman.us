@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Result from "effect/Result";
 import {
 	afterAll,
 	beforeAll,
@@ -10,7 +11,8 @@ import {
 	it,
 	vi,
 } from "vitest";
-import { recoverAgreementRendering } from "../../src/lib/agreement-artifacts";
+import { PACKET_SQL } from "../../src/server/agreement-store";
+import { AGREEMENT_STATUSES } from "../../src/server/machines/agreement-document";
 import {
 	agreementPacket,
 	PACKET_STATUSES,
@@ -20,6 +22,7 @@ import { next } from "../../src/server/machines/next";
 import {
 	PACKET_STALE_MS,
 	packetClaimable,
+	preflightOriginal,
 	packetRecoverable,
 	type StoredPacket,
 	type StoredPacketAttempt,
@@ -28,8 +31,29 @@ import { DatabaseSync, sqliteD1 } from "../helpers/sqlite-d1";
 
 // The packet rules as stories (the claim and the owner's recovery of a stale attempt), and the guards that re-check them
 // at write time held to them on sqlite: the claim (A15) and the outcome written by attempt (A16), whose SQL is copied
-// below from `prepareAgreementArtifact` (src/lib/agreement-artifacts.ts), and the recovery (A17), run through today's
-// exported `recoverAgreementRendering` itself. The packet table is the migration's own CREATE statement.
+// below from `prepareAgreementArtifact` (src/lib/agreement-artifacts.ts), and the recovery (A17), run through a copy of
+// today's `recoverAgreementRendering` (deleted once the owner's retry ran on the packet flow), whose statement the
+// store keeps text for text. The packet table is the migration's own CREATE statement.
+
+/** Today's `recoverAgreementRendering` (src/lib/agreement-artifacts.ts before the packet flow), as it was. */
+async function recoverAgreementRendering(
+	db: D1Database,
+	id: string,
+	expectedAttempt: string,
+	confirmed: boolean,
+) {
+	if (!confirmed) return false;
+
+	return Boolean(
+		await db
+			.prepare(TODAY_RECOVER)
+			.bind(id, expectedAttempt, new Date(Date.now() - 60000).toISOString())
+			.first(),
+	);
+}
+
+const TODAY_RECOVER =
+	"UPDATE software_agreement_artifacts SET status='failed',error_code='render' WHERE agreement_id=? AND status='rendering' AND attempt_id=? AND attempted_at<=? RETURNING agreement_id";
 
 type Said =
 	| { refused: string; say: string }
@@ -451,6 +475,10 @@ describe("the recovery (A17) and its rule", () => {
 		expect(recovered).toBe(2);
 	});
 
+	it("keep today's recovery statement in the store", () => {
+		expect(PACKET_SQL.recover).toBe(TODAY_RECOVER);
+	});
+
 	it("agree that a recovery of no packet changes nothing", async () => {
 		store(null, null);
 
@@ -472,5 +500,57 @@ describe("the claim's moves", () => {
 			expect("wrote" in claim(packet({ status }))).toBe(
 				packetAllows(status, "CLAIM"),
 			);
+	});
+});
+
+describe("the preflight's original MSA and today's filtered read", () => {
+	// Today's `preflightAgreementPacket` (src/lib/agreement-pdf.ts before the packet flow) read the reused MSA only while
+	// it was executed with its archive open; the store now reads it by id whatever its status, and the rule judges it.
+	const TODAY_ORIGINAL =
+		"SELECT * FROM software_agreements WHERE id=? AND status='executed' AND archive_closed_at IS NULL";
+
+	const PLAIN = "SELECT * FROM software_agreements WHERE id=?";
+
+	it("uses the original exactly when today's read found it, for every status with the archive open or closed", async () => {
+		const memory = new DatabaseSync(":memory:");
+		const sqlite = sqliteD1(memory);
+
+		memory.exec(
+			"CREATE TABLE software_agreements (id TEXT PRIMARY KEY, status TEXT NOT NULL, archive_closed_at TEXT)",
+		);
+
+		const ids = AGREEMENT_STATUSES.flatMap((status) =>
+			[null, AT].map((closed) => {
+				const id = `${status}-${closed ? "closed" : "open"}`;
+
+				memory
+					.prepare("INSERT INTO software_agreements VALUES (?,?,?)")
+					.run(id, status, closed);
+
+				return id;
+			}),
+		);
+
+		const used: string[] = [];
+
+		for (const id of [...ids, "nope"]) {
+			const original = await sqlite
+				.prepare(PLAIN)
+				.bind(id)
+				.first<{ status: string; archive_closed_at: string | null }>();
+
+			const decided = Effect.runSync(
+				Effect.result(preflightOriginal.decide(null, { original })),
+			);
+
+			const today = await sqlite.prepare(TODAY_ORIGINAL).bind(id).first();
+
+			expect(Result.isSuccess(decided), id).toBe(today !== null);
+
+			if (Result.isSuccess(decided)) used.push(id);
+			else expect(decided.failure.say, id).toBe("Original MSA unavailable.");
+		}
+
+		expect(used).toEqual(["executed-open"]);
 	});
 });

@@ -762,7 +762,7 @@ const cases: Case[] = [
 		...with1(),
 		failures: [
 			{
-				on: /SELECT a\.\* FROM software_agreements a/,
+				on: /^SELECT id,kind,offer_id,msa_id,/,
 				nth: 2,
 				message: "d1 down",
 			},

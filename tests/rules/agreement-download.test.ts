@@ -2,7 +2,6 @@ import { readFileSync } from "node:fs";
 import * as Effect from "effect/Effect";
 import { describe, expect, it } from "vitest";
 import { hashBytes } from "../../src/lib/agreement-artifacts";
-import { agreementDownload } from "../../src/lib/agreement-download";
 import {
 	decideDownload,
 	intactSignedCopy,
@@ -15,6 +14,8 @@ import {
 	type StoredSignedCopy,
 	type StudioProject,
 } from "../../src/server/rules/agreement-download";
+import { ownerCopyOf } from "../helpers/agreement-flows";
+import type { TestRuntime } from "../helpers/runtime";
 import { double, partial } from "../helpers/doubles";
 import { DatabaseSync, sqliteD1 } from "../helpers/sqlite-d1";
 
@@ -422,7 +423,8 @@ describe("the owner's download", () => {
 	});
 });
 
-// Today's owner download (`agreementDownload`, src/lib/agreement-download.ts, run itself) on sqlite and a bucket, held
+// The owner's download, through its route (which ran today's `agreementDownload`, src/lib/agreement-download.ts, until it
+// ran on the flow; the owner-agreement-file golden corpus holds the flow to it), on sqlite and a bucket, held
 // to `ownerCopy` driven in the same order over the store's reads: the agreement with its client (the visitor's read,
 // src/server/agreement-store.ts, whatever its status), then the copy row (whatever its status), then the object's bytes.
 
@@ -536,7 +538,7 @@ async function todaysAnswer(response: Response) {
 describe("today's owner download and ownerCopy", () => {
 	it("agree on every agreement, copy row and object", async () => {
 		const digest = await hashBytes(BYTES);
-		const env = partial<Env>({ MUSIC_DB: db, AUDIO: bucket });
+		const env = partial<TestRuntime["env"]>({ MUSIC_DB: db, AUDIO: bucket });
 		const answers = new Map<string, number>();
 
 		const agreements = [
@@ -599,9 +601,7 @@ describe("today's owner download and ownerCopy", () => {
 
 					if (stored && copy?.pdf_key) objects.set(copy.pdf_key, BYTES);
 
-					const today = await todaysAnswer(
-						await agreementDownload(env, ID, { unexpected: () => {} }),
-					);
+					const today = await todaysAnswer(await ownerCopyOf(env, ID));
 
 					const decided = await ownerDecision();
 

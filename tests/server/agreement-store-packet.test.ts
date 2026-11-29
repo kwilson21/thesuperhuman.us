@@ -1362,47 +1362,27 @@ describe("the statements, against today's code and the golden corpora", () => {
 		expect(MESSAGE_SQL.copyOutcome("FAIL")).toBe(TODAY.copyOutcome);
 		expect(MESSAGE_SQL.noticeOutcome("FAIL")).toBe(TODAY.noticeOutcome);
 
-		// The texts the corpora do not run (no case has a document whose values lack a label or a source revision) are
-		// today's source text as written.
-		const artifacts = readFileSync(
-			new URL("src/lib/agreement-artifacts.ts", root),
-			"utf8",
-		);
-
-		expect(artifacts).toContain(`"${TODAY.sourceRevision}"`);
-		expect(artifacts).toContain(`"${TODAY.label}"`);
+		// The texts the corpora do not run (no case has a document whose values lack a label or a source revision) were
+		// today's source text as written (`prepareAgreementArtifact`, src/lib/agreement-artifacts.ts, deleted once both
+		// owner routes ran on the packet flow); the constants above keep them.
 	});
 
-	it("runs only today's texts, each recorded by the corpora (but the two template reads no case reaches), and the added reads", async () => {
+	it("runs only texts the corpora recorded (but the two template reads no case reaches), the added reads among them", async () => {
 		const { texts } = recorded();
 		const { texts: ran } = await tour();
 		const unrecorded = [TODAY.sourceRevision, TODAY.label];
 
-		// The signing notices' two added reads, which the converted sign route runs (src/server/flows/agreement-messages.ts):
-		// the offer-sign corpus records them once re-recorded, so they are left out of both checks.
-		const signNotices: readonly string[] = [
-			MESSAGE_SQL.notice,
-			MESSAGE_SQL.messageAgreement,
-		];
-
-		expect(
-			[...ran]
-				.filter((text) => !texts.has(text) && !signNotices.includes(text))
-				.sort(),
-		).toEqual(
-			[
-				...ADDED.filter((added) => !signNotices.includes(added)),
-				...unrecorded,
-			].sort(),
+		// The added reads left part 2 unrecorded; the converted routes run them (the owner's retries, and the sign route's
+		// notices, src/server/flows/agreement-messages.ts and agreement-packet.ts), so the re-recorded corpora hold them.
+		expect([...ran].filter((text) => !texts.has(text)).sort()).toEqual(
+			[...unrecorded].sort(),
 		);
 
 		for (const today of Object.values(TODAY))
 			if (!unrecorded.includes(today))
 				expect(texts.has(today), today).toBe(true);
 
-		for (const added of ADDED)
-			if (!signNotices.includes(added))
-				expect(texts.has(added), added).toBe(false);
+		for (const added of ADDED) expect(texts.has(added), added).toBe(true);
 	});
 
 	it("runs each of today's batches in the order the corpora recorded it", async () => {

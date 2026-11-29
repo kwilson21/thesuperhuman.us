@@ -3,7 +3,6 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { beforeEach, describe, expect, it } from "vitest";
 import { currentSigningNotification } from "../../src/lib/agreement-artifacts";
-import { closeObsoleteAgreementNotifications } from "../../src/lib/software-agreements";
 import type { MailOutcome } from "../../src/server/agreement-services";
 import {
 	agreementMessage,
@@ -13,8 +12,12 @@ import {
 } from "../../src/server/machines/agreement-message";
 import { next } from "../../src/server/machines/next";
 import {
+	COPY_PACKET_LIMIT,
 	type CopyClaimFacts,
 	copyClaimable,
+	copyMessage,
+	copyPacketIntact,
+	copyPacketReady,
 	copySigned,
 	MESSAGE_STALE_MS,
 	type MessageAgreement,
@@ -34,8 +37,38 @@ import { DatabaseSync, sqliteD1 } from "../helpers/sqlite-d1";
 // outcome (A19), the two reset statements (A20) and the obsolete notices (A21). The SQL of A18, A19's outcome and A20 is
 // copied below from `deliverAgreementCopies` and `deliverAgreementNotifications` (src/lib/agreement-artifacts.ts) and from
 // the retry-copy action (src/pages/api/owner/requests/[id]/agreement.ts); A19's claim and the notices' reset join it with
-// today's exported `currentSigningNotification`; A21 runs today's exported `closeObsoleteAgreementNotifications`. The
+// today's exported `currentSigningNotification`; A21 runs a copy of today's `closeObsoleteAgreementNotifications` (deleted once
+// the owner route ran on its flows; the store's `obsoleteNotices` builds the same two statements). The
 // three message tables and the events are the migration's own CREATE statements.
+
+/** Today's `closeObsoleteAgreementNotifications` (src/lib/software-agreements.ts before the owner route's flows), as it was. */
+function closeObsoleteAgreementNotifications(
+	db: D1Database,
+	agreementId: string,
+	state: "executed" | "abandoned",
+	actor: string,
+	at: string,
+) {
+	return [
+		db
+			.prepare(
+				"INSERT INTO software_agreement_events(id,agreement_id,action,actor,occurred_at,reason) SELECT ?,?,'delivery-failed',?,?,? WHERE EXISTS(SELECT 1 FROM software_agreement_notifications WHERE agreement_id=? AND status='sending')",
+			)
+			.bind(
+				crypto.randomUUID(),
+				agreementId,
+				actor,
+				at,
+				`obsolete-signing-notice:${state}`,
+				agreementId,
+			),
+		db
+			.prepare(
+				"UPDATE software_agreement_notifications SET status='failed' WHERE agreement_id=? AND status='sending'",
+			)
+			.bind(agreementId),
+	];
+}
 
 type Said = { nothing: true } | { wrote: unknown };
 
@@ -196,6 +229,52 @@ describe("claiming a signing notice", () => {
 			}),
 		).toEqual({ nothing: true });
 		expect(claimNotice({ agreement: null })).toEqual({ nothing: true });
+	});
+});
+
+describe("the packet a copy attaches", () => {
+	const ready = { pdf_key: "agreements/a/p.pdf", pdf_sha256: "f".repeat(64) };
+
+	it("sends nothing without a ready packet naming an object, or without the mail and the bucket", () => {
+		expect(said(copyPacketReady.decide({ configured: true }, null))).toEqual({
+			nothing: true,
+		});
+		expect(
+			said(
+				copyPacketReady.decide(
+					{ configured: true },
+					{ ...ready, pdf_key: null },
+				),
+			),
+		).toEqual({ nothing: true });
+		expect(said(copyPacketReady.decide({ configured: false }, ready))).toEqual({
+			nothing: true,
+		});
+		expect(said(copyPacketReady.decide({ configured: true }, ready))).toEqual({
+			wrote: ready,
+		});
+	});
+
+	it("attaches the object only when it is there, within 25 MiB, with the packet's digest", () => {
+		const expected = ready.pdf_sha256;
+
+		const decide = (facts: Parameters<typeof copyPacketIntact.decide>[1]) =>
+			said(copyPacketIntact.decide({ expected }, facts));
+
+		expect(decide(null)).toEqual({ nothing: true });
+		expect(decide({ size: COPY_PACKET_LIMIT + 1 })).toEqual({ nothing: true });
+		expect(decide({ size: COPY_PACKET_LIMIT })).toEqual({ wrote: {} });
+		expect(decide({ size: 10, sha256: "0".repeat(64) })).toEqual({
+			nothing: true,
+		});
+		expect(decide({ size: 10, sha256: expected })).toEqual({ wrote: {} });
+	});
+
+	it("writes today's words, with the archive's link and the receipt", () => {
+		expect(copyMessage("receipt-1", "https://example.com")).toEqual({
+			subject: "Your signed agreement",
+			text: "Both signatures are saved. A complete signed PDF is attached. Keep this copy. Your agreement archive: https://example.com/agreements\nReceipt: receipt-1\nEmail acceptance is not proof of inbox receipt.",
+		});
 	});
 });
 

@@ -22,9 +22,9 @@ import type { StoredAgreementValues } from "../lib/agreement-fields";
 import { templateVersionLabel } from "../lib/agreement-version-label";
 import { sendAudioMessage } from "../lib/audio-resend";
 import { codeKeyUsable, keyedHash } from "../lib/client-portal";
-import type { Agreement } from "../lib/software-agreements";
+import type { PacketAgreement } from "../lib/software-agreements";
 import { hashOfferToken } from "../lib/software-offers";
-import { isText } from "../lib/type-guards";
+import { isObject, isText } from "../lib/type-guards";
 import type { CountedUse } from "./rules/signing-link";
 import { allowanceTimes, takeAllowance } from "./rules/studio-allowance";
 import { MusicDb } from "./services";
@@ -276,7 +276,7 @@ export class AgreementPacket extends Context.Service<
 		 */
 		readonly certify: (
 			id: string,
-			documents: readonly Agreement[],
+			documents: readonly PacketAgreement[],
 			reads: readonly CertificateReads[],
 		) => Effect.Effect<CertifiedPacket, PacketNotRendered>;
 		/**
@@ -284,15 +284,52 @@ export class AgreementPacket extends Context.Service<
 		 * the renderer's, then its size check, its hash and its manifest, as today. Nothing is written.
 		 */
 		readonly render: (
-			documents: readonly Agreement[],
+			documents: readonly PacketAgreement[],
 			certified: CertifiedPacket,
 			stored: StoredPacketBytes | null,
 		) => Effect.Effect<RenderedPacket, PacketNotRendered>;
 	}
 >()("site/AgreementPacket") {}
 
+/**
+ * Which template rows a document's certificate reads, as today's code reads them: its source revision only for a SOW
+ * whose stored values lack one, its label only where the stored values lack it. Stored values that are not JSON, not an
+ * object, or with no contractor need neither: today's certificate throws on them (the contractor's `config_version` is
+ * read first) before either read, and the certificate still throws there.
+ */
+export type CertificateReadsNeeded = {
+	readonly sourceRevision: boolean;
+	readonly label: boolean;
+};
+
+export function certificateReadsNeeded(
+	document: PacketAgreement,
+): CertificateReadsNeeded {
+	let values: (StoredAgreementValues & { contractor?: unknown }) | null;
+
+	try {
+		values = JSON.parse(document.values_json);
+	} catch {
+		values = null;
+	}
+
+	if (!isObject(values) || values.contractor == null)
+		return { sourceRevision: false, label: false };
+
+	const own = document.kind === "msa" ? values.msa : values.sow;
+
+	return {
+		sourceRevision:
+			document.kind !== "msa" && !isText(values.sow?.source_revision),
+		label: !own?.version_label,
+	};
+}
+
 /** Each document's own label. Older stored values lack it, so the pinned template row the flow read supplies it (today's code). */
-async function documentVersionLabel(d: Agreement, read: CertificateReads) {
+async function documentVersionLabel(
+	d: PacketAgreement,
+	read: CertificateReads,
+) {
 	// SAFETY: agreementValues (agreement-fields.ts) writes values_json with msa and sow objects that include version_label for rows new enough to have one.
 	const values: StoredAgreementValues = JSON.parse(d.values_json);
 
@@ -305,7 +342,10 @@ async function documentVersionLabel(d: Agreement, read: CertificateReads) {
 }
 
 /** Each document's template source revision. Older stored SOW values lack it, so the pinned template row the flow read supplies it (today's code). */
-async function documentSourceRevision(d: Agreement, read: CertificateReads) {
+async function documentSourceRevision(
+	d: PacketAgreement,
+	read: CertificateReads,
+) {
 	// SAFETY: agreementValues (agreement-fields.ts) also stores source_revision on those msa and sow objects, for rows new enough to have one.
 	const values: StoredAgreementValues = JSON.parse(d.values_json);
 
@@ -327,7 +367,7 @@ async function documentSourceRevision(d: Agreement, read: CertificateReads) {
  */
 async function certifyPacket(
 	id: string,
-	documents: readonly Agreement[],
+	documents: readonly PacketAgreement[],
 	reads: readonly CertificateReads[],
 ): Promise<CertifiedPacket> {
 	const certificates = await Promise.all(
@@ -390,7 +430,7 @@ async function certifyPacket(
 async function renderPacket(
 	env: Env,
 	renderer: PacketModule,
-	documents: readonly Agreement[],
+	documents: readonly PacketAgreement[],
 	certified: CertifiedPacket,
 	stored: StoredPacketBytes | null,
 ): Promise<RenderedPacket> {
@@ -449,6 +489,100 @@ export const liveAgreementPacket = (
 				try: async () =>
 					renderPacket(env, await loaded(), documents, certified, stored),
 				catch: (cause) => new PacketNotRendered({ failure: cause }),
+			}),
+	});
+};
+
+// ---- the send's preflight of a packet ----
+
+/** The preflight's module: loaded only when a send preflights a packet, as the offers route has always loaded it. */
+export type PreflightModule = Pick<
+	typeof import("../lib/agreement-pdf"),
+	"preflightDocuments" | "renderPreflightPacket" | "PreflightReadFailed"
+>;
+
+/** The preflight's module could not be imported: the packet is not ready (the offers route's answer, as today). */
+export class PreflightNotLoaded extends Data.TaggedError(
+	"PreflightNotLoaded",
+) {}
+
+/**
+ * A read the renderer makes while it preflights (the reused MSA's artifact record or signed copy, an attachment) rejected:
+ * the store failed, which says nothing about the details. `failure` is the rejection, for the offers route's log.
+ */
+export class PreflightReadRejected extends Data.TaggedError(
+	"PreflightReadRejected",
+)<{ readonly failure: unknown }> {}
+
+/** What a preflight renders: the offer's terms, details and contractor, and the two templates the send pins. */
+export type PreflightInputs = {
+	readonly terms: Parameters<PreflightModule["preflightDocuments"]>[0];
+	readonly details: Parameters<PreflightModule["preflightDocuments"]>[1];
+	readonly contractor: Parameters<PreflightModule["preflightDocuments"]>[2];
+	readonly templates: Parameters<PreflightModule["preflightDocuments"]>[3];
+};
+
+export class PacketPreflight extends Context.Service<
+	PacketPreflight,
+	{
+		/** Imports the preflight's module, where the offers route imports it today. */
+		readonly load: Effect.Effect<void, PreflightNotLoaded>;
+		/** The sample MSA and SOW the templates make (today's code); a value they cannot render is PacketNotRendered. */
+		readonly documents: (
+			inputs: PreflightInputs,
+		) => Effect.Effect<PacketAgreement[], PacketNotRendered>;
+		/**
+		 * The sample packet rendered with the widest certificates, the renderer's reads marked: a read that rejected is
+		 * PreflightReadRejected, anything else the renderer threw PacketNotRendered.
+		 */
+		readonly render: (
+			documents: readonly PacketAgreement[],
+		) => Effect.Effect<Uint8Array, PacketNotRendered | PreflightReadRejected>;
+	}
+>()("site/PacketPreflight") {}
+
+/** The preflight with the request's env, which the renderer reads the reused MSA's copy and the attachments through. */
+export const livePacketPreflight = (
+	env: Env,
+	load: () => Promise<PreflightModule> = () => import("../lib/agreement-pdf"),
+) => {
+	let imported: Promise<PreflightModule> | undefined;
+	const loaded = () => (imported ??= load());
+
+	return Context.make(PacketPreflight, {
+		load: Effect.tryPromise({
+			try: loaded,
+			catch: () => new PreflightNotLoaded(),
+		}).pipe(Effect.asVoid),
+		documents: (inputs) =>
+			Effect.tryPromise({
+				try: async () =>
+					(await loaded()).preflightDocuments(
+						inputs.terms,
+						inputs.details,
+						inputs.contractor,
+						inputs.templates,
+					),
+				catch: (cause) => new PacketNotRendered({ failure: cause }),
+			}),
+		render: (documents) =>
+			Effect.tryPromise({
+				try: async () => {
+					const pdf = await loaded();
+
+					try {
+						return await pdf.renderPreflightPacket(env, documents);
+					} catch (error) {
+						throw error instanceof pdf.PreflightReadFailed
+							? new PreflightReadRejected({ failure: error.failure })
+							: new PacketNotRendered({ failure: error });
+					}
+				},
+				catch: (cause) =>
+					cause instanceof PreflightReadRejected ||
+					cause instanceof PacketNotRendered
+						? cause
+						: new PacketNotRendered({ failure: cause }),
 			}),
 	});
 };

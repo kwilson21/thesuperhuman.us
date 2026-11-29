@@ -5,13 +5,13 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import { PDFDocument } from "pdf-lib";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import {
-	prepareAgreementArtifact,
-	type SigningCertificate,
-} from "../../src/lib/agreement-artifacts";
+import type { SigningCertificate } from "../../src/lib/agreement-artifacts";
 import { sendAudioMessage } from "../../src/lib/audio-resend";
 import { keyedHash } from "../../src/lib/client-portal";
-import type { Agreement } from "../../src/lib/software-agreements";
+import type {
+	Agreement,
+	PacketAgreement,
+} from "../../src/lib/software-agreements";
 import {
 	AgreementAllowance,
 	AgreementAllowanceFailed,
@@ -40,12 +40,13 @@ import { MusicDb } from "../../src/server/services";
 import { CodeKeyUnusable } from "../../src/server/signin-services";
 import { freshMusicDb, seed } from "../golden/harness/db";
 import * as rows from "../golden/harness/rows";
+import { preparePacketOf } from "../helpers/agreement-flows";
 import { double, partial } from "../helpers/doubles";
 import { sqliteD1 } from "../helpers/sqlite-d1";
 
 // The agreement area's services (src/server/agreement-services.ts) with fake bindings: the mail as Resend is asked
 // (each request body byte for byte what the old code sent, its idempotency key, each outcome), the allowance on the real
-// schema (the use it counted, a code key under 32 characters), the packet against today's prepareAgreementArtifact on
+// schema (the use it counted, a code key under 32 characters), the packet against the packet flow (once today's prepareAgreementArtifact) on
 // twin databases (built from the store's certificate reads: the same certificates, keys and bytes, and the same error
 // for what it throws, so the same log line), and the PDF check with pdf-lib.
 
@@ -548,7 +549,7 @@ function packetWorld(world: PacketWorld = {}) {
 /** A renderer that records what it was handed and answers fixed bytes. */
 function recordingRenderer(bytes = new TextEncoder().encode("%PDF-packet")) {
 	const calls: {
-		documents: Agreement[];
+		documents: readonly PacketAgreement[];
 		certificates: SigningCertificate[];
 	}[] = [];
 
@@ -629,15 +630,12 @@ const loggedLine = (error: Error) => [
 
 describe("AgreementPacket", () => {
 	it("builds today's certificates from the store's reads, hands the renderer what today's code did and answers today's keys, bytes and manifest", async () => {
-		// Today: prepareAgreementArtifact claims, reads the SOW and its MSA, then makes the certificate reads and renders.
+		// The packet flow, as the route runs it: claims, reads the SOW and its MSA, then makes the certificate reads and
+		// renders, as today's prepareAgreementArtifact did.
 		const today = packetWorld();
 		const old = recordingRenderer();
 
-		await prepareAgreementArtifact(
-			today.env,
-			"a2",
-			old.renderer.renderAgreementPacket,
-		);
+		await preparePacketOf(today.env, "a2", old.renderer.renderAgreementPacket);
 
 		const converted = packetWorld();
 		const now = recordingRenderer();
@@ -673,7 +671,8 @@ describe("AgreementPacket", () => {
 
 		const firstPut = today.log.findIndex((entry) => entry.startsWith("r2 put"));
 
-		for (const entry of today.log.slice(3, firstPut))
+		// The packet row's read and the claim, then the two documents, then what the converted run read.
+		for (const entry of today.log.slice(4, firstPut))
 			expect(converted.log).toContain(entry);
 
 		// What today put in R2 is what the services answer for the flow to put.
@@ -759,7 +758,7 @@ describe("AgreementPacket", () => {
 
 			const logged = vi.spyOn(console, "error").mockImplementation(() => {});
 
-			await prepareAgreementArtifact(
+			await preparePacketOf(
 				today.env,
 				"a2",
 				recordingRenderer().renderer.renderAgreementPacket,

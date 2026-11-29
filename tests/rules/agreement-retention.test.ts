@@ -1011,6 +1011,15 @@ describe("stage 1 of the apply: a usable manifest", () => {
 			expect(usable(manifest), JSON.stringify(manifest)).toEqual(STALE);
 	});
 
+	it("checks the list of agreements before it reads created_at, as today's apply did", () => {
+		// JSON can send a created_at that Date.parse cannot convert to text (its toString is not a function): reading it
+		// throws. Today's apply checked the list first, so with no list it answered stale; with a list, it threw.
+		const unprintable = JSON.parse('{"toString":1}');
+
+		expect(usable({ agreements: "x", created_at: unprintable })).toEqual(STALE);
+		expect(() => usable(reviewed({ created_at: unprintable }))).toThrow();
+	});
+
 	it("refuses another version, another binding, a created_at that is not a date, in the future or over 24 hours old", () => {
 		for (const manifest of [
 			reviewed({ version: 2 }),

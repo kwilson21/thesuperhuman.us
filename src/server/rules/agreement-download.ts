@@ -3,10 +3,12 @@
 // is the visitor's own, or the visitor's signing offer is the agreement's offer or reuses it, or the visitor's studio
 // project is the agreement's project or is linked to it. Anything else is the same refusal as an unknown id, so the
 // rules answer one refusal for every case a visitor can probe. Pure: the flow reads the plain columns and acts on the
-// answer; no statement decides anything. The owner's download (`ownerCopy`) needs no visitor check: the owner route is
-// behind sign-in, so it decides only whether the agreement's signed copy is ready and intact.
+// answer; no statement decides anything. The owner's downloads (`ownerCopy`, `ownerAttachmentFound`) need no visitor
+// check: the owner routes are behind sign-in, so they decide only whether the agreement's signed copy is ready and intact,
+// and whether the request has the attachment named.
 import * as Data from "effect/Data";
 import { alwaysWrites, term, unless } from "../terms";
+import { AttachmentNotFound } from "./agreement-attachment";
 
 /** The agreement a download may name, as read (any status; the rule decides which may be downloaded). */
 export type DownloadAgreement = {
@@ -318,4 +320,26 @@ export const ownerCopy = alwaysWrites({
 	writes: ownerCopyStep,
 	writesText:
 		"the next fact to read (the copy row, then its object's bytes), or the bytes handed over",
+});
+
+/** An attachment of a request, as the owner's download reads it by its id and the request's id: the object it names. */
+export type OwnerAttachmentRow = { readonly object_key: string };
+
+/** The owner's download of an agreement attachment: the request has one with this id (404 "Not found" otherwise). */
+export const ownerAttachmentFound = alwaysWrites({
+	name: "let the owner download an attachment of the request",
+	given: (_request: null, facts: OwnerAttachmentRow | null) => ({ row: facts }),
+	refusals: [
+		unless(
+			term(
+				"the request has an attachment with this id",
+				(given: { readonly row: OwnerAttachmentRow | null }) =>
+					given.row !== null,
+			),
+			() => new AttachmentNotFound(),
+		),
+	],
+	// SAFETY: `writes` runs only once the refusal above passed, which ruled out a missing row.
+	writes: (given) => given.row as OwnerAttachmentRow,
+	writesText: "nothing: the attachment's object is read next",
 });

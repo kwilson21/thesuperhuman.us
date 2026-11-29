@@ -8,9 +8,6 @@ import {
 	renderAgreement,
 	sampleAgreementValues,
 	templateFields,
-	publishTemplate,
-	templateVersion,
-	compareWithPrevious,
 	templateVersionLabel,
 } from "~/lib/agreement-templates";
 import {
@@ -22,7 +19,6 @@ import {
 	readClientAgreement,
 } from "~/lib/agreement-client-fields";
 import {
-	countersignAgreements,
 	offerAgreements,
 	executedOfferAgreement,
 } from "~/lib/software-agreements";
@@ -33,21 +29,16 @@ import {
 import { redeemLinkPage } from "~/server/redeem-page";
 import { POST as signingLinkRoute } from "~/pages/api/offer/[token]/link";
 import { canonicalAgreementRequest } from "~/lib/agreement-host";
-import {
-	prepareAgreementArtifact,
-	deliverAgreementCopies,
-	hashBytes,
-	type SigningCertificate,
-} from "~/lib/agreement-artifacts";
+import { hashBytes, type SigningCertificate } from "~/lib/agreement-artifacts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
-import { agreementDownload } from "~/lib/agreement-download";
 import {
 	liveAgreementAllowance,
 	liveAgreementMail,
 } from "~/server/agreement-services";
 import { downloadSignedCopy } from "~/server/flows/agreement-download";
 import { requestArchiveLink } from "~/server/flows/agreement-link";
+import { readTemplateVersionOf } from "~/server/flows/agreement-templates";
 import { storeDraft } from "~/server/flows/signing-draft";
 import { DraftRefused } from "~/server/rules/signing-draft";
 import { reviewAndStore } from "~/server/flows/signing-review";
@@ -67,10 +58,23 @@ import {
 } from "~/lib/agreement-draft";
 import type { OwnerRequest } from "~/lib/owner-model";
 import type { APIContext } from "astro";
+import { boundQuery } from "../helpers/d1";
 import { double, partial, fakeD1 } from "../helpers/doubles";
 import type { TestRuntime } from "../helpers/runtime";
 import { readJson } from "../helpers/json";
 import { fakeR2Bucket } from "../helpers/r2";
+import {
+	cleanupAccessOf,
+	applyRetentionOf,
+	countersignOf,
+	deliverCopiesOf,
+	deliverNoticesOf,
+	ownerCopyOf,
+	preparePacketOf,
+	previewRetentionOf,
+	publishTemplateOf,
+	recoverAttemptOf,
+} from "../helpers/agreement-flows";
 import { sqliteD1 } from "../helpers/sqlite-d1";
 
 type TestEnv = TestRuntime["env"];
@@ -165,6 +169,10 @@ const failure = (promise: Promise<unknown>) =>
 		(error: Error) => error.message,
 	);
 
+/** Whether a batch writes: any of its statements is not a plain read (a guard is a SELECT, so it needs another statement). */
+const writes = (statements: D1PreparedStatement[]) =>
+	statements.some((statement) => !/^SELECT /.test(boundQuery(statement) ?? ""));
+
 const isText = (value: string | Uint8Array): value is string =>
 	typeof value === "string";
 
@@ -185,7 +193,7 @@ beforeEach(async () => {
 		"UPDATE software_signing_settings SET software_signing_enabled=1; INSERT INTO owner_requests(id,kind,name,email,summary,status,created_at,updated_at) VALUES('r','software','Example','client@example.com','Tool','reviewed','now','now');",
 	);
 
-	const msa = await publishTemplate(
+	const msa = await publishTemplateOf(
 			db,
 			"msa",
 			synthetic("msa"),
@@ -193,7 +201,7 @@ beforeEach(async () => {
 			"owner@example.com",
 			{ versionLabel: "v1" },
 		),
-		sow = await publishTemplate(
+		sow = await publishTemplateOf(
 			db,
 			"sow",
 			synthetic("sow"),
@@ -489,19 +497,15 @@ const offer = () =>
 		.prepare("SELECT * FROM software_offers WHERE id='o'")
 		.first<SoftwareOffer>();
 
-/** The certificates prepareAgreementArtifact hands its PDF renderer for agreement `id`, one per document. */
+/** The certificates the packet flow hands its PDF renderer for agreement `id`, one per document. */
 async function renderedCertificates(id: string): Promise<SigningCertificate[]> {
 	let certificates: SigningCertificate[] = [];
 
-	await prepareAgreementArtifact(
-		env,
-		id,
-		async (_env, _documents, received) => {
-			certificates = received;
+	await preparePacketOf(env, id, async (_env, _documents, received) => {
+		certificates = received;
 
-			return new TextEncoder().encode("%PDF-synthetic");
-		},
-	);
+		return new TextEncoder().encode("%PDF-synthetic");
+	});
 
 	return certificates;
 }
@@ -721,12 +725,12 @@ it("enforces dates, milestone counts, invoice duration and owner default semanti
 
 it("pins immutable templates with publication CAS", async () => {
 	await expect(
-		publishTemplate(db, "msa", revised("msa"), 0, "owner", {
+		publishTemplateOf(db, "msa", revised("msa"), 0, "owner", {
 			versionLabel: "v2",
 		}),
 	).rejects.toThrow();
 	const original = (await offer())!.msa_template_id;
-	await publishTemplate(db, "msa", revised("msa"), 1, "owner", {
+	await publishTemplateOf(db, "msa", revised("msa"), 1, "owner", {
 		versionLabel: "v2",
 	});
 	expect((await offer())!.msa_template_id).toBe(original);
@@ -738,7 +742,7 @@ it("pins immutable templates with publication CAS", async () => {
 });
 
 it("stores the version label and a trimmed source revision, and an empty revision as NULL", async () => {
-	const first = await publishTemplate(
+	const first = await publishTemplateOf(
 		db,
 		"msa",
 		revised("msa"),
@@ -766,7 +770,7 @@ it("stores the version label and a trimmed source revision, and an empty revisio
 		version_label: "2.0.1-rc",
 		source_revision: "synthetic-revision",
 	});
-	await publishTemplate(
+	await publishTemplateOf(
 		db,
 		"msa",
 		`${revised("msa")}\nSecond revision.`,
@@ -790,21 +794,28 @@ it("accepts dotted, dashed and dated labels and refuses missing, spaced, slashed
 	for (const versionLabel of ["", "v 1", "v1/2", "a".repeat(41)])
 		expect(
 			await failure(
-				publishTemplate(db, "msa", revised("msa"), 1, "owner@example.com", {
+				publishTemplateOf(db, "msa", revised("msa"), 1, "owner@example.com", {
 					versionLabel,
 				}),
 			),
 		).toBe(labelRefusal);
 	expect(
 		(
-			await publishTemplate(db, "msa", revised("msa"), 1, "owner@example.com", {
-				versionLabel: "v2026-09-30",
-			})
+			await publishTemplateOf(
+				db,
+				"msa",
+				revised("msa"),
+				1,
+				"owner@example.com",
+				{
+					versionLabel: "v2026-09-30",
+				},
+			)
 		).versionLabel,
 	).toBe("v2026-09-30");
 	expect(
 		(
-			await publishTemplate(
+			await publishTemplateOf(
 				db,
 				"msa",
 				`${revised("msa")}\nSecond revision.`,
@@ -819,21 +830,21 @@ it("accepts dotted, dashed and dated labels and refuses missing, spaced, slashed
 it("refuses identical text before duplicate labels, and refuses a label already used within one kind", async () => {
 	expect(
 		await failure(
-			publishTemplate(db, "msa", synthetic("msa"), 1, "owner@example.com", {
+			publishTemplateOf(db, "msa", synthetic("msa"), 1, "owner@example.com", {
 				versionLabel: "v1",
 			}),
 		),
 	).toBe("This text matches v1. Nothing to publish.");
 	expect(
 		await failure(
-			publishTemplate(db, "msa", revised("msa"), 1, "owner@example.com", {
+			publishTemplateOf(db, "msa", revised("msa"), 1, "owner@example.com", {
 				versionLabel: "v1",
 			}),
 		),
 	).toBe("v1 is already used for the MSA. Choose another label.");
 	expect(
 		await failure(
-			publishTemplate(db, "sow", revised("sow"), 1, "owner@example.com", {
+			publishTemplateOf(db, "sow", revised("sow"), 1, "owner@example.com", {
 				versionLabel: "v1",
 			}),
 		),
@@ -843,7 +854,7 @@ it("refuses identical text before duplicate labels, and refuses a label already 
 it("refuses text that matches the current version once line endings are normalized", async () => {
 	expect(
 		await failure(
-			publishTemplate(
+			publishTemplateOf(
 				db,
 				"msa",
 				synthetic("msa").replace(/\n/g, "\r\n"),
@@ -857,12 +868,12 @@ it("refuses text that matches the current version once line endings are normaliz
 
 it("allows the same label on both kinds", async () => {
 	await expect(
-		publishTemplate(db, "msa", revised("msa"), 1, "owner@example.com", {
+		publishTemplateOf(db, "msa", revised("msa"), 1, "owner@example.com", {
 			versionLabel: "v2",
 		}),
 	).resolves.toMatchObject({ version: 2, versionLabel: "v2" });
 	await expect(
-		publishTemplate(db, "sow", revised("sow"), 1, "owner@example.com", {
+		publishTemplateOf(db, "sow", revised("sow"), 1, "owner@example.com", {
 			versionLabel: "v2",
 		}),
 	).resolves.toMatchObject({ version: 2, versionLabel: "v2" });
@@ -880,7 +891,7 @@ it("reports a label race caught by the unique index with the same refusal", asyn
 
 	expect(
 		await failure(
-			publishTemplate(raced, "msa", revised("msa"), 1, "owner@example.com", {
+			publishTemplateOf(raced, "msa", revised("msa"), 1, "owner@example.com", {
 				versionLabel: "v2",
 			}),
 		),
@@ -903,22 +914,33 @@ it("labels an unlabeled template with the first ten characters of its publicatio
 });
 
 it("returns a version by number and compares it only with the version before it", async () => {
-	await publishTemplate(db, "msa", revised("msa"), 1, "owner@example.com", {
+	await publishTemplateOf(db, "msa", revised("msa"), 1, "owner@example.com", {
 		versionLabel: "v2",
 	});
 
-	const first = await templateVersion(db, "msa", 1),
-		second = await templateVersion(db, "msa", 2);
+	const version = (number: number) =>
+		Effect.runPromise(
+			readTemplateVersionOf({ kind: "msa", version: number }).pipe(
+				Effect.match({
+					onFailure: (refusal) => refusal._tag,
+					onSuccess: (answer) => answer,
+				}),
+				Effect.provideService(MusicDb, db),
+			),
+		);
+
+	const first = await version(1),
+		second = await version(2);
 
 	expect(first).toMatchObject({
 		version: 1,
-		version_label: "v1",
+		label: "v1",
 		text: synthetic("msa"),
+		compare: null,
 	});
-	expect(await templateVersion(db, "msa", 3)).toBeNull();
-	expect(await compareWithPrevious(db, first!)).toBeNull();
+	expect(await version(3)).toBe("VersionNotFound");
 	const lines = synthetic("msa").split("\n");
-	expect(await compareWithPrevious(db, second!)).toEqual({
+	expect(second).toHaveProperty("compare", {
 		label: "v1",
 		rows: [
 			{ kind: "removed", text: lines[0] },
@@ -1061,7 +1083,7 @@ it("does not sign a regenerated preview from another session", async () => {
 it("countersigns identical hashes atomically and blocks start until artifact and two copies", async () => {
 	const result = await signed();
 
-	const id = await countersignAgreements(
+	const id = await countersignOf(
 		db,
 		(await offer())!,
 		result.documents,
@@ -1097,11 +1119,11 @@ it("countersigns identical hashes atomically and blocks start until artifact and
 	]);
 	expect(await executedOfferAgreement(db, "o")).toBeNull();
 	const render = vi.fn(async () => new TextEncoder().encode("%PDF-synthetic"));
-	await prepareAgreementArtifact(env, id, render);
+	await preparePacketOf(env, id, render);
 	expect(render).toHaveBeenCalledOnce();
-	await prepareAgreementArtifact(env, id, render);
+	await preparePacketOf(env, id, render);
 	expect(render).toHaveBeenCalledOnce();
-	await deliverAgreementCopies(env, id);
+	await deliverCopiesOf(env, id);
 	expect(await executedOfferAgreement(db, "o")).toMatchObject({ id });
 	expect(vi.mocked(fetch).mock.calls).toHaveLength(2);
 	expect(
@@ -1123,8 +1145,8 @@ it("countersigns identical hashes atomically and blocks start until artifact and
 		expect(payload.text).not.toContain(`Receipt: ${id}\n`);
 	}
 
-	const unexpected = vi.fn();
-	const ownerCopy = await agreementDownload(env, id, { unexpected });
+	const unexpected = vi.spyOn(console, "error");
+	const ownerCopy = await ownerCopyOf(env, id);
 	expect(ownerCopy.status).toBe(200);
 	expect(unexpected).not.toHaveBeenCalled();
 	expect(await visitorDownload(id)).toEqual({ refused: "SignInFirst" });
@@ -1132,7 +1154,7 @@ it("countersigns identical hashes atomically and blocks start until artifact and
 
 it("retains signatures after artifact failure and copy provider uncertainty", async () => {
 	const result = await signed(),
-		id = await countersignAgreements(
+		id = await countersignOf(
 			db,
 			(await offer())!,
 			result.documents,
@@ -1142,7 +1164,7 @@ it("retains signatures after artifact failure and copy provider uncertainty", as
 		);
 
 	const log = vi.spyOn(console, "error").mockImplementation(() => {});
-	await prepareAgreementArtifact(env, id, async () => {
+	await preparePacketOf(env, id, async () => {
 		throw new Error("render failed");
 	});
 	expect(log).toHaveBeenLastCalledWith(
@@ -1150,7 +1172,7 @@ it("retains signatures after artifact failure and copy provider uncertainty", as
 		"Error",
 		"render failed",
 	);
-	await prepareAgreementArtifact(env, id, async () => {
+	await preparePacketOf(env, id, async () => {
 		throw new SyntaxError("Invalid JSON containing private signer text");
 	});
 	expect(log).toHaveBeenLastCalledWith(
@@ -1169,11 +1191,11 @@ it("retains signatures after artifact failure and copy provider uncertainty", as
 	expect(
 		sql.prepare("SELECT count(*) n FROM software_agreement_signatures").get().n,
 	).toBe(4);
-	await prepareAgreementArtifact(env, id, async () =>
+	await preparePacketOf(env, id, async () =>
 		new TextEncoder().encode("%PDF-synthetic"),
 	);
 	vi.mocked(fetch).mockRejectedValue(new Error("timeout"));
-	await deliverAgreementCopies(env, id);
+	await deliverCopiesOf(env, id);
 	expect(
 		sql
 			.prepare("SELECT status FROM software_agreement_deliveries")
@@ -1270,7 +1292,7 @@ it("rejects expired links without creating a session", async () => {
 
 it("keeps archive access after project cleanup and disabling signing", async () => {
 	const result = await signed(),
-		id = await countersignAgreements(
+		id = await countersignOf(
 			db,
 			(await offer())!,
 			result.documents,
@@ -1279,7 +1301,7 @@ it("keeps archive access after project cleanup and disabling signing", async () 
 			request(),
 		);
 
-	await prepareAgreementArtifact(env, id, async () =>
+	await preparePacketOf(env, id, async () =>
 		new TextEncoder().encode("%PDF-synthetic"),
 	);
 	sql.exec(
@@ -1370,7 +1392,7 @@ it("logs a throwing bucket read once through logUnexpected and still answers the
 	const { GET } = await import("~/pages/api/agreements/[id]/file");
 	const result = await signed();
 
-	const id = await countersignAgreements(
+	const id = await countersignOf(
 		db,
 		(await offer())!,
 		result.documents,
@@ -1379,7 +1401,7 @@ it("logs a throwing bucket read once through logUnexpected and still answers the
 		request(),
 	);
 
-	await prepareAgreementArtifact(env, id, async () =>
+	await preparePacketOf(env, id, async () =>
 		new TextEncoder().encode("%PDF-synthetic"),
 	);
 	sql.exec(
@@ -1426,7 +1448,7 @@ it("logs a throwing bucket read once through logUnexpected and still answers the
 it("refuses to serve a retained signed PDF whose bytes no longer match its digest", async () => {
 	const result = await signed();
 
-	const id = await countersignAgreements(
+	const id = await countersignOf(
 		db,
 		(await offer())!,
 		result.documents,
@@ -1435,7 +1457,7 @@ it("refuses to serve a retained signed PDF whose bytes no longer match its diges
 		request(),
 	);
 
-	await prepareAgreementArtifact(env, id, async () =>
+	await preparePacketOf(env, id, async () =>
 		new TextEncoder().encode("%PDF-original"),
 	);
 
@@ -1447,8 +1469,8 @@ it("refuses to serve a retained signed PDF whose bytes no longer match its diges
 
 	if (!artifact.pdf_key) throw new Error("The agreement has no stored PDF.");
 	bucketData.set(artifact.pdf_key, new TextEncoder().encode("%PDF-changed"));
-	const unexpected = vi.fn();
-	const response = await agreementDownload(env, id, { unexpected });
+	const unexpected = vi.spyOn(console, "error");
+	const response = await ownerCopyOf(env, id);
 	expect(response.status).toBe(503);
 	expect(await response.text()).toMatch(/integrity check/i);
 	expect(unexpected).not.toHaveBeenCalled();
@@ -1515,12 +1537,8 @@ it("runs private source templates through one, two and three milestones in both 
 });
 
 it("recovers only an owner-confirmed stale artifact attempt", async () => {
-	const { recoverAgreementRendering } = await import(
-		"~/lib/agreement-artifacts"
-	);
-
 	const result = await signed(),
-		id = await countersignAgreements(
+		id = await countersignOf(
 			db,
 			(await offer())!,
 			result.documents,
@@ -1535,10 +1553,10 @@ it("recovers only an owner-confirmed stale artifact attempt", async () => {
 			"UPDATE software_agreement_artifacts SET status='rendering',attempt_id=?,attempted_at='2020-01-01' WHERE agreement_id=?",
 		)
 		.run(attempt, id);
-	expect(await recoverAgreementRendering(db, id, attempt, false)).toBe(false);
-	expect(await recoverAgreementRendering(db, id, "wrong", true)).toBe(false);
-	expect(await recoverAgreementRendering(db, id, attempt, true)).toBe(true);
-	await prepareAgreementArtifact(env, id, async () =>
+	expect(await recoverAttemptOf(db, id, attempt, false)).toBe(false);
+	expect(await recoverAttemptOf(db, id, "wrong", true)).toBe(false);
+	expect(await recoverAttemptOf(db, id, attempt, true)).toBe(true);
+	await preparePacketOf(env, id, async () =>
 		new TextEncoder().encode("%PDF-recovered"),
 	);
 	expect(
@@ -1581,12 +1599,8 @@ it("normalizes native Turnstile form submissions and enforces Origin", async () 
 });
 
 it("excludes open, held and in-use MSAs from the separate retention preview", async () => {
-	const { previewAgreementRetention } = await import(
-		"~/lib/agreement-retention"
-	);
-
 	const result = await signed(),
-		id = await countersignAgreements(
+		id = await countersignOf(
 			db,
 			(await offer())!,
 			result.documents,
@@ -1596,7 +1610,7 @@ it("excludes open, held and in-use MSAs from the separate retention preview", as
 		);
 
 	expect(
-		(await previewAgreementRetention(db, env.AUDIO, "test-storage")).agreements,
+		(await previewRetentionOf(db, env.AUDIO, "test-storage")).agreements,
 	).toEqual([]);
 	sql
 		.prepare(
@@ -1604,26 +1618,18 @@ it("excludes open, held and in-use MSAs from the separate retention preview", as
 		)
 		.run(id);
 	expect(
-		(await previewAgreementRetention(db, env.AUDIO, "test-storage")).agreements,
+		(await previewRetentionOf(db, env.AUDIO, "test-storage")).agreements,
 	).toEqual([]);
 	sql.prepare("UPDATE software_agreements SET legal_hold=0 WHERE id=?").run(id);
 
-	const manifest = await previewAgreementRetention(
-		db,
-		env.AUDIO,
-		"test-storage",
-	);
+	const manifest = await previewRetentionOf(db, env.AUDIO, "test-storage");
 
 	expect(manifest.agreements.map((a) => a.id)).toEqual([id]);
 });
 
 it("binds exact archive retention to storage and protects held records from stale review", async () => {
-	const { previewAgreementRetention, applyAgreementRetention } = await import(
-		"~/lib/agreement-retention"
-	);
-
 	const result = await signed(),
-		id = await countersignAgreements(
+		id = await countersignOf(
 			db,
 			(await offer())!,
 			result.documents,
@@ -1637,22 +1643,18 @@ it("binds exact archive retention to storage and protects held records from stal
 			"UPDATE software_agreements SET ended_at='2000-01-01',retain_until='2010-01-01' WHERE id=?",
 		)
 		.run(id);
-	await prepareAgreementArtifact(env, id, async () =>
+	await preparePacketOf(env, id, async () =>
 		new TextEncoder().encode("%PDF-retired"),
 	);
 
-	const manifest = await previewAgreementRetention(
-		db,
-		env.AUDIO,
-		"test-storage",
-	);
+	const manifest = await previewRetentionOf(db, env.AUDIO, "test-storage");
 
 	await expect(
-		applyAgreementRetention(db, env.AUDIO, "different", manifest),
+		applyRetentionOf(db, env.AUDIO, "different", manifest),
 	).rejects.toThrow();
 	sql.prepare("UPDATE software_agreements SET legal_hold=1 WHERE id=?").run(id);
 	await expect(
-		applyAgreementRetention(db, env.AUDIO, "test-storage", manifest),
+		applyRetentionOf(db, env.AUDIO, "test-storage", manifest),
 	).rejects.toThrow();
 	expect(
 		sql.prepare("SELECT id FROM software_agreements WHERE id=?").get(id),
@@ -1660,12 +1662,8 @@ it("binds exact archive retention to storage and protects held records from stal
 });
 
 it("deletes only the reviewed retired packet, closes archive access and keeps a safe receipt", async () => {
-	const { previewAgreementRetention, applyAgreementRetention } = await import(
-		"~/lib/agreement-retention"
-	);
-
 	const result = await signed(),
-		id = await countersignAgreements(
+		id = await countersignOf(
 			db,
 			(await offer())!,
 			result.documents,
@@ -1679,18 +1677,14 @@ it("deletes only the reviewed retired packet, closes archive access and keeps a 
 			"UPDATE software_agreements SET ended_at='2000-01-01',retain_until='2010-01-01' WHERE id=?",
 		)
 		.run(id);
-	await prepareAgreementArtifact(env, id, async () =>
+	await preparePacketOf(env, id, async () =>
 		new TextEncoder().encode("%PDF-retired"),
 	);
 	bucketData.set("software/unrelated/visual.png", new Uint8Array([1]));
 
-	const manifest = await previewAgreementRetention(
-		db,
-		env.AUDIO,
-		"test-storage",
-	);
+	const manifest = await previewRetentionOf(db, env.AUDIO, "test-storage");
 
-	await applyAgreementRetention(db, env.AUDIO, "test-storage", manifest);
+	await applyRetentionOf(db, env.AUDIO, "test-storage", manifest);
 	expect(
 		sql.prepare("SELECT id FROM software_agreements WHERE id=?").get(id),
 	).toBeUndefined();
@@ -1703,12 +1697,8 @@ it("deletes only the reviewed retired packet, closes archive access and keeps a 
 });
 
 it("expires an ended SOW once its project content has been deleted", async () => {
-	const { previewAgreementRetention, applyAgreementRetention } = await import(
-		"~/lib/agreement-retention"
-	);
-
 	const result = await signed(),
-		id = await countersignAgreements(
+		id = await countersignOf(
 			db,
 			(await offer())!,
 			result.documents,
@@ -1728,14 +1718,10 @@ it("expires an ended SOW once its project content has been deleted", async () =>
 		)
 		.run(id);
 
-	const manifest = await previewAgreementRetention(
-		db,
-		env.AUDIO,
-		"test-storage",
-	);
+	const manifest = await previewRetentionOf(db, env.AUDIO, "test-storage");
 
 	expect(manifest.agreements.map((a) => a.id)).toContain(id);
-	await applyAgreementRetention(db, env.AUDIO, "test-storage", manifest);
+	await applyRetentionOf(db, env.AUDIO, "test-storage", manifest);
 	expect(
 		sql
 			.prepare(
@@ -1753,12 +1739,11 @@ it("records business authority in the single explicit consent statement", () => 
 });
 
 it("removes expired access data while retaining signature verification evidence", async () => {
-	const { cleanupAgreementAccess } = await import("~/lib/agreement-access");
 	await signed();
 	sql.exec(
 		"UPDATE software_agreement_sessions SET expires_at='2020-01-01';UPDATE software_agreement_links SET expires_at='2020-01-01';",
 	);
-	await cleanupAgreementAccess(db);
+	await cleanupAccessOf(db);
 	expect(
 		sql.prepare("SELECT count(*) n FROM software_agreement_sessions").get().n,
 	).toBe(0);
@@ -1779,7 +1764,7 @@ it("removes expired access data while retaining signature verification evidence"
 
 it("does not reconcile a pre-existing packet whose stored digest is missing or corrupt", async () => {
 	const result = await signed(),
-		id = await countersignAgreements(
+		id = await countersignOf(
 			db,
 			(await offer())!,
 			result.documents,
@@ -1788,7 +1773,7 @@ it("does not reconcile a pre-existing packet whose stored digest is missing or c
 			request(),
 		);
 
-	await prepareAgreementArtifact(env, id, async () =>
+	await preparePacketOf(env, id, async () =>
 		new TextEncoder().encode("%PDF-synthetic"),
 	);
 	sql
@@ -1796,7 +1781,7 @@ it("does not reconcile a pre-existing packet whose stored digest is missing or c
 			"UPDATE software_agreement_artifacts SET status='failed' WHERE agreement_id=?",
 		)
 		.run(id);
-	await prepareAgreementArtifact(env, id, async () => {
+	await preparePacketOf(env, id, async () => {
 		throw new Error("must not render over existing object");
 	});
 	expect(
@@ -1889,10 +1874,6 @@ it("records changed notice details separately from the immutable party snapshot"
 });
 
 it("queues signature receipts atomically and keeps uncertain notifications visible without repeating them", async () => {
-	const { deliverAgreementNotifications } = await import(
-		"~/lib/agreement-artifacts"
-	);
-
 	await signed();
 	const id = (await offerAgreements(db, "o")).find((d) => d.kind === "sow")!.id;
 	expect(
@@ -1905,7 +1886,7 @@ it("queues signature receipts atomically and keeps uncertain notifications visib
 			throw new Error("unknown provider outcome");
 		}),
 	);
-	await deliverAgreementNotifications(env, id);
+	await deliverNoticesOf(env, id);
 	expect(
 		sql
 			.prepare(
@@ -1914,14 +1895,14 @@ it("queues signature receipts atomically and keeps uncertain notifications visib
 			.get().n,
 	).toBe(2);
 	const count = vi.mocked(fetch).mock.calls.length;
-	await deliverAgreementNotifications(env, id);
+	await deliverNoticesOf(env, id);
 	expect(vi.mocked(fetch).mock.calls.length).toBe(count);
 });
 
 it("rejects unsupported countersigner names before execution and losslessly renders browser evidence", async () => {
 	const result = await signed();
 	await expect(
-		countersignAgreements(
+		countersignOf(
 			db,
 			(await offer())!,
 			result.documents,
@@ -1929,7 +1910,7 @@ it("rejects unsupported countersigner names before execution and losslessly rend
 			"owner",
 			request(),
 		),
-	).rejects.toThrow("Unsupported character");
+	).rejects.toThrow("NameNotPrintable");
 	expect(
 		sql
 			.prepare(
@@ -1969,16 +1950,12 @@ it("retires unsigned snapshots on link changes without blocking the next MSA rev
 		),
 	).toBe(true);
 
-	const { previewAgreementRetention, applyAgreementRetention } = await import(
-		"~/lib/agreement-retention"
-	);
-
-	let manifest = await previewAgreementRetention(db, env.AUDIO, "test-storage");
+	let manifest = await previewRetentionOf(db, env.AUDIO, "test-storage");
 	expect(manifest.agreements.map((a) => a.id)).toEqual([
 		old.documents.find((d) => d.kind === "sow")!.id,
 	]);
-	await applyAgreementRetention(db, env.AUDIO, "test-storage", manifest);
-	manifest = await previewAgreementRetention(db, env.AUDIO, "test-storage");
+	await applyRetentionOf(db, env.AUDIO, "test-storage", manifest);
+	manifest = await previewRetentionOf(db, env.AUDIO, "test-storage");
 	expect(manifest.agreements.map((a) => a.id)).toEqual([
 		old.documents.find((d) => d.kind === "msa")!.id,
 	]);
@@ -1990,7 +1967,7 @@ it.each(["client-signed", "pdf-failed", "copies-pending"])(
 		const result = await signed();
 
 		if (state !== "client-signed") {
-			const id = await countersignAgreements(
+			const id = await countersignOf(
 				db,
 				(await offer())!,
 				result.documents,
@@ -2006,7 +1983,7 @@ it.each(["client-signed", "pdf-failed", "copies-pending"])(
 					)
 					.run(id);
 			else
-				await prepareAgreementArtifact(env, id, async () =>
+				await preparePacketOf(env, id, async () =>
 					new TextEncoder().encode("%PDF-pending-copies"),
 				);
 		}
@@ -2064,7 +2041,7 @@ it.each(["client-signed", "pdf-failed", "copies-pending"])(
 
 it("attributes owner verification to the Access account rather than the configured notice mailbox", async () => {
 	const result = await signed();
-	await countersignAgreements(
+	await countersignOf(
 		db,
 		(await offer())!,
 		result.documents,
@@ -2163,7 +2140,7 @@ it.each(["executed", "abandoned"])(
 		let id = result.documents.find((d) => d.kind === "sow")!.id;
 
 		if (state === "executed")
-			id = await countersignAgreements(
+			id = await countersignOf(
 				db,
 				(await offer())!,
 				result.documents,
@@ -2237,13 +2214,9 @@ it.each(["executed", "abandoned"])(
 );
 
 it("fences archive cleanup against active work and rejects artifact claims after closure", async () => {
-	const { previewAgreementRetention } = await import(
-		"~/lib/agreement-retention"
-	);
-
 	const result = await signed();
 
-	const id = await countersignAgreements(
+	const id = await countersignOf(
 		db,
 		(await offer())!,
 		result.documents,
@@ -2262,9 +2235,9 @@ it("fences archive cleanup against active work and rejects artifact claims after
 			"UPDATE software_agreement_artifacts SET status='rendering' WHERE agreement_id=?",
 		)
 		.run(id);
-	expect(
-		(await previewAgreementRetention(db, env.AUDIO, "test")).agreements,
-	).toEqual([]);
+	expect((await previewRetentionOf(db, env.AUDIO, "test")).agreements).toEqual(
+		[],
+	);
 	sql
 		.prepare(
 			"UPDATE software_agreement_artifacts SET status='failed' WHERE agreement_id=?",
@@ -2275,16 +2248,16 @@ it("fences archive cleanup against active work and rejects artifact claims after
 			"UPDATE software_agreement_deliveries SET status='sending' WHERE agreement_id=?",
 		)
 		.run(id);
-	expect(
-		(await previewAgreementRetention(db, env.AUDIO, "test")).agreements,
-	).toEqual([]);
+	expect((await previewRetentionOf(db, env.AUDIO, "test")).agreements).toEqual(
+		[],
+	);
 	sql
 		.prepare(
 			"UPDATE software_agreement_deliveries SET status='pending' WHERE agreement_id=?",
 		)
 		.run(id);
 	expect(
-		(await previewAgreementRetention(db, env.AUDIO, "test")).agreements.map(
+		(await previewRetentionOf(db, env.AUDIO, "test")).agreements.map(
 			(a) => a.id,
 		),
 	).toContain(id);
@@ -2294,9 +2267,9 @@ it("fences archive cleanup against active work and rejects artifact claims after
 		)
 		.run(id);
 	const render = vi.fn(async () => new Uint8Array([1]));
-	await prepareAgreementArtifact(env, id, render);
+	await preparePacketOf(env, id, render);
 	expect(render).not.toHaveBeenCalled();
-	await deliverAgreementCopies(env, id);
+	await deliverCopiesOf(env, id);
 	expect(
 		sql
 			.prepare(
@@ -2401,7 +2374,7 @@ it("rejects expired sessions, wrong recipients, studio cookies and archive purpo
 it("prepares a real signed PDF through the API renderer module without font asset access", async () => {
 	const result = await signed();
 
-	const id = await countersignAgreements(
+	const id = await countersignOf(
 		db,
 		(await offer())!,
 		result.documents,
@@ -2416,7 +2389,7 @@ it("prepares a real signed PDF through the API renderer module without font asse
 			throw new Error("Font asset access is unavailable.");
 		},
 	});
-	await prepareAgreementArtifact(env, id, renderAgreementPacket);
+	await preparePacketOf(env, id, renderAgreementPacket);
 	expect(
 		sql
 			.prepare(
@@ -2470,7 +2443,7 @@ it("reuses an MSA across two offers without importing the first SOW attachments"
 		.prepare("UPDATE software_offers SET agreement_details_json=? WHERE id='o'")
 		.run(JSON.stringify({ ...details, attachments: [first] }));
 	const result = await signed();
-	await countersignAgreements(
+	await countersignOf(
 		db,
 		(await offer())!,
 		result.documents,
@@ -2479,7 +2452,7 @@ it("reuses an MSA across two offers without importing the first SOW attachments"
 		request(),
 	);
 	const msa = (await offerAgreements(db, "o")).find((a) => a.kind === "msa")!;
-	await prepareAgreementArtifact(env, msa.id, async () =>
+	await preparePacketOf(env, msa.id, async () =>
 		new TextEncoder().encode("%PDF-synthetic"),
 	);
 	sql
@@ -2551,7 +2524,7 @@ it("reuses an MSA across two offers without importing the first SOW attachments"
 		reviewed.documents.map((d) => ({ id: d.id, hash: d.hash })),
 		request(),
 	);
-	await countersignAgreements(
+	await countersignOf(
 		db,
 		nextOffer,
 		reviewed.documents.map((d) => ({ id: d.id, hash: d.hash })),
@@ -2579,10 +2552,6 @@ it("reuses an MSA across two offers without importing the first SOW attachments"
 it.each([false, true])(
 	"cleans the last shared attachment reference while preserving a held reference (%s)",
 	async (held) => {
-		const { previewAgreementRetention, applyAgreementRetention } = await import(
-			"~/lib/agreement-retention"
-		);
-
 		await review();
 
 		const bytes = new Uint8Array([1, 2, 3]),
@@ -2623,11 +2592,7 @@ it.each([false, true])(
 				.prepare("UPDATE software_agreements SET legal_hold=1 WHERE id=?")
 				.run(ids[1]);
 
-		const manifest = await previewAgreementRetention(
-			db,
-			env.AUDIO,
-			"test-storage",
-		);
+		const manifest = await previewRetentionOf(db, env.AUDIO, "test-storage");
 
 		expect(
 			manifest.agreements
@@ -2640,7 +2605,7 @@ it.each([false, true])(
 				key,
 				sha256,
 			});
-		await applyAgreementRetention(db, env.AUDIO, "test-storage", manifest);
+		await applyRetentionOf(db, env.AUDIO, "test-storage", manifest);
 		expect(bucketData.has(key)).toBe(held);
 		expect(
 			Boolean(
@@ -2930,10 +2895,6 @@ it.each(["draft", "sent"])(
 			"~/lib/software-agreements"
 		);
 
-		const { previewAgreementRetention, applyAgreementRetention } = await import(
-			"~/lib/agreement-retention"
-		);
-
 		const bytes = new Uint8Array([1, 2, 3]),
 			key = "agreements/attachments/00000000-0000-4000-8000-000000000002.pdf",
 			sha256 = await hashBytes(bytes);
@@ -2960,24 +2921,16 @@ it.each(["draft", "sent"])(
 		]);
 		sql.prepare("UPDATE software_offers SET status=? WHERE id='o'").run(status);
 
-		const manifest = await previewAgreementRetention(
-			db,
-			env.AUDIO,
-			"test-storage",
-		);
+		const manifest = await previewRetentionOf(db, env.AUDIO, "test-storage");
 
 		expect(manifest.agreements).toHaveLength(1);
 		expect(manifest.agreements[0].objects).toEqual([]);
-		await applyAgreementRetention(db, env.AUDIO, "test-storage", manifest);
+		await applyRetentionOf(db, env.AUDIO, "test-storage", manifest);
 		expect(bucketData.has(key)).toBe(true);
 	},
 );
 
 it("refuses a stale attachment delete when a new live offer reference appears during apply", async () => {
-	const { previewAgreementRetention, applyAgreementRetention } = await import(
-		"~/lib/agreement-retention"
-	);
-
 	await review();
 
 	const bytes = new Uint8Array([1, 2, 3]),
@@ -2991,11 +2944,7 @@ it("refuses a stale attachment delete when a new live offer reference appears du
 		)
 		.run(JSON.stringify([{ key, sha256 }]));
 
-	const manifest = await previewAgreementRetention(
-		db,
-		env.AUDIO,
-		"test-storage",
-	);
+	const manifest = await previewRetentionOf(db, env.AUDIO, "test-storage");
 
 	expect(manifest.agreements[0].objects).toContainEqual({ key, sha256 });
 	const batch = db.batch.bind(db);
@@ -3024,7 +2973,7 @@ it("refuses a stale attachment delete when a new live offer reference appears du
 		return batch(statements);
 	});
 	await expect(
-		applyAgreementRetention(db, env.AUDIO, "test-storage", manifest),
+		applyRetentionOf(db, env.AUDIO, "test-storage", manifest),
 	).rejects.toThrow();
 	expect(bucketData.has(key)).toBe(true);
 	expect(
@@ -3039,10 +2988,6 @@ it("refuses a stale attachment delete when a new live offer reference appears du
 it.each(["draft-first", "retention-first"])(
 	"serializes attachment acquisition with retention reservation (%s)",
 	async (order) => {
-		const { previewAgreementRetention, applyAgreementRetention } = await import(
-			"~/lib/agreement-retention"
-		);
-
 		const { POST } = await import("~/pages/api/owner/requests/[id]/software");
 		await review();
 
@@ -3082,11 +3027,7 @@ it.each(["draft-first", "retention-first"])(
 			)
 			.run(JSON.stringify([attachment]));
 
-		const manifest = await previewAgreementRetention(
-			db,
-			env.AUDIO,
-			"test-storage",
-		);
+		const manifest = await previewRetentionOf(db, env.AUDIO, "test-storage");
 
 		const save = () =>
 			POST(
@@ -3118,13 +3059,19 @@ it.each(["draft-first", "retention-first"])(
 		if (order === "draft-first") {
 			expect((await save()).status).toBe(200);
 			await expect(
-				applyAgreementRetention(db, env.AUDIO, "test-storage", manifest),
+				applyRetentionOf(db, env.AUDIO, "test-storage", manifest),
 			).rejects.toThrow("Archive changed");
 			expect(bucketData.has(key)).toBe(true);
 		} else {
 			const batch = db.batch.bind(db);
-			vi.spyOn(db, "batch").mockImplementationOnce(async (statements) => {
+			let reserved = false;
+
+			// The apply's first batch that writes (its reads come in batches of their own): the reservation.
+			vi.spyOn(db, "batch").mockImplementation(async (statements) => {
 				const result = await batch(statements);
+
+				if (reserved || !writes(statements)) return result;
+				reserved = true;
 				expect((await save()).status).toBe(409);
 				expect(
 					sql
@@ -3134,7 +3081,7 @@ it.each(["draft-first", "retention-first"])(
 
 				return result;
 			});
-			await applyAgreementRetention(db, env.AUDIO, "test-storage", manifest);
+			await applyRetentionOf(db, env.AUDIO, "test-storage", manifest);
 			expect(bucketData.has(key)).toBe(false);
 			expect(
 				sql.prepare("SELECT id FROM software_agreement_attachments").get(),
@@ -3144,10 +3091,6 @@ it.each(["draft-first", "retention-first"])(
 );
 
 it("ignores malformed partial attachment entries in an unrelated draft during retention", async () => {
-	const { previewAgreementRetention } = await import(
-		"~/lib/agreement-retention"
-	);
-
 	await review();
 	sql
 		.prepare(
@@ -3164,21 +3107,13 @@ it("ignores malformed partial attachment entries in an unrelated draft during re
 		)
 		.run(JSON.stringify({ attachments: ["incomplete draft"] }));
 
-	const manifest = await previewAgreementRetention(
-		db,
-		env.AUDIO,
-		"test-storage",
-	);
+	const manifest = await previewRetentionOf(db, env.AUDIO, "test-storage");
 
 	expect(manifest.agreements).toHaveLength(1);
 	expect(manifest.agreements[0].objects).toHaveLength(1);
 });
 
 it("previews and removes only 30-day-old unattached uploads while preserving referenced and recent files", async () => {
-	const { previewAgreementRetention, applyAgreementRetention } = await import(
-		"~/lib/agreement-retention"
-	);
-
 	await review();
 	const now = new Date("2026-10-01T12:00:00Z");
 
@@ -3279,19 +3214,14 @@ it("previews and removes only 30-day-old unattached uploads while preserving ref
 			]),
 		);
 
-	const manifest = await previewAgreementRetention(
-		db,
-		env.AUDIO,
-		"test-storage",
-		now,
-	);
+	const manifest = await previewRetentionOf(db, env.AUDIO, "test-storage", now);
 
 	expect(manifest.unattached_attachments.map((item) => item.id)).toEqual([
 		"orphan",
 	]);
 	expect(manifest.orphan_attachments).toEqual([]);
 	expect(JSON.stringify(manifest)).not.toContain("Example");
-	await applyAgreementRetention(db, env.AUDIO, "test-storage", manifest, now);
+	await applyRetentionOf(db, env.AUDIO, "test-storage", manifest, now);
 	expect(bucketData.has("agreements/attachments/orphan.pdf")).toBe(false);
 	expect(
 		sql
@@ -3315,10 +3245,6 @@ it("previews and removes only 30-day-old unattached uploads while preserving ref
 });
 
 it("reserves an orphan attachment before storage deletion so a concurrent offer cannot lose it", async () => {
-	const { previewAgreementRetention, applyAgreementRetention } = await import(
-		"~/lib/agreement-retention"
-	);
-
 	await review();
 
 	const now = new Date("2026-10-01T12:00:00Z"),
@@ -3345,12 +3271,7 @@ it("reserves an orphan attachment before storage deletion so a concurrent offer 
 			"owner",
 		);
 
-	const manifest = await previewAgreementRetention(
-			db,
-			env.AUDIO,
-			"test-storage",
-			now,
-		),
+	const manifest = await previewRetentionOf(db, env.AUDIO, "test-storage", now),
 		batch = db.batch.bind(db);
 
 	vi.spyOn(db, "batch").mockImplementationOnce(async (statements) => {
@@ -3377,7 +3298,7 @@ it("reserves an orphan attachment before storage deletion so a concurrent offer 
 		return batch(statements);
 	});
 	await expect(
-		applyAgreementRetention(db, env.AUDIO, "test-storage", manifest, now),
+		applyRetentionOf(db, env.AUDIO, "test-storage", manifest, now),
 	).rejects.toThrow();
 	expect(bucketData.has(key)).toBe(true);
 	expect(
@@ -3390,10 +3311,6 @@ it("reserves an orphan attachment before storage deletion so a concurrent offer 
 });
 
 it("recovers an old private object after interruption between metadata removal and R2 deletion", async () => {
-	const { previewAgreementRetention, applyAgreementRetention } = await import(
-		"~/lib/agreement-retention"
-	);
-
 	await review();
 
 	const now = new Date("2026-10-01T12:00:00Z"),
@@ -3421,20 +3338,21 @@ it("recovers an old private object after interruption between metadata removal a
 			"owner",
 		);
 
-	const reviewed = await previewAgreementRetention(
-			db,
-			env.AUDIO,
-			"test-storage",
-			now,
-		),
+	const reviewed = await previewRetentionOf(db, env.AUDIO, "test-storage", now),
 		batch = db.batch.bind(db);
 
-	vi.spyOn(db, "batch").mockImplementationOnce(async (statements) => {
-		await batch(statements);
+	let interrupted = false;
+
+	// The apply's first batch that writes (its reads come in batches of their own): the metadata row's removal.
+	vi.spyOn(db, "batch").mockImplementation(async (statements) => {
+		const result = await batch(statements);
+
+		if (interrupted || !writes(statements)) return result;
+		interrupted = true;
 		throw new Error("Simulated interruption after metadata committed.");
 	});
 	await expect(
-		applyAgreementRetention(db, env.AUDIO, "test-storage", reviewed, now),
+		applyRetentionOf(db, env.AUDIO, "test-storage", reviewed, now),
 	).rejects.toThrow("Simulated interruption");
 	expect(
 		sql
@@ -3445,7 +3363,7 @@ it("recovers an old private object after interruption between metadata removal a
 	).toBeUndefined();
 	expect(bucketData.has(key)).toBe(true);
 
-	const recovered = await previewAgreementRetention(
+	const recovered = await previewRetentionOf(
 		db,
 		env.AUDIO,
 		"test-storage",
@@ -3455,15 +3373,11 @@ it("recovers an old private object after interruption between metadata removal a
 	expect(recovered.orphan_attachments).toEqual([
 		{ key, sha256, uploaded_at: "2026-08-01T00:00:00.000Z" },
 	]);
-	await applyAgreementRetention(db, env.AUDIO, "test-storage", recovered, now);
+	await applyRetentionOf(db, env.AUDIO, "test-storage", recovered, now);
 	expect(bucketData.has(key)).toBe(false);
 });
 
 it("restores retry metadata when private storage refuses orphan deletion", async () => {
-	const { previewAgreementRetention, applyAgreementRetention } = await import(
-		"~/lib/agreement-retention"
-	);
-
 	await review();
 
 	const now = new Date("2026-10-01T12:00:00Z"),
@@ -3490,18 +3404,13 @@ it("restores retry metadata when private storage refuses orphan deletion", async
 			"owner",
 		);
 
-	const manifest = await previewAgreementRetention(
-		db,
-		env.AUDIO,
-		"test-storage",
-		now,
-	);
+	const manifest = await previewRetentionOf(db, env.AUDIO, "test-storage", now);
 
 	vi.spyOn(env.AUDIO, "delete").mockRejectedValueOnce(
 		new Error("Storage is temporarily unavailable."),
 	);
 	await expect(
-		applyAgreementRetention(db, env.AUDIO, "test-storage", manifest, now),
+		applyRetentionOf(db, env.AUDIO, "test-storage", manifest, now),
 	).rejects.toThrow("Storage is temporarily unavailable.");
 	expect(bucketData.has(key)).toBe(true);
 	expect(
@@ -3512,14 +3421,9 @@ it("restores retry metadata when private storage refuses orphan deletion", async
 			.get(),
 	).toEqual({ id: "retry-attachment", object_key: key, sha256 });
 
-	const retry = await previewAgreementRetention(
-		db,
-		env.AUDIO,
-		"test-storage",
-		now,
-	);
+	const retry = await previewRetentionOf(db, env.AUDIO, "test-storage", now);
 
-	await applyAgreementRetention(db, env.AUDIO, "test-storage", retry, now);
+	await applyRetentionOf(db, env.AUDIO, "test-storage", retry, now);
 	expect(bucketData.has(key)).toBe(false);
 	expect(
 		sql
@@ -3653,7 +3557,7 @@ it("retains both verbatim statements and verification method in signatures and c
 
 	const result = await signed();
 
-	const id = await countersignAgreements(
+	const id = await countersignOf(
 		db,
 		(await offer())!,
 		result.documents,
@@ -3684,7 +3588,7 @@ it("retains both verbatim statements and verification method in signatures and c
 		);
 	}
 
-	await prepareAgreementArtifact(env, id, async (_env, _docs, certificates) => {
+	await preparePacketOf(env, id, async (_env, _docs, certificates) => {
 		const json = JSON.stringify(certificates);
 		expect(json).toContain(consentText(client.legal_name));
 		expect(json).toContain(intentText());
@@ -3694,7 +3598,7 @@ it("retains both verbatim statements and verification method in signatures and c
 
 		return new TextEncoder().encode("%PDF-synthetic");
 	});
-	// prepareAgreementArtifact catches render errors, so a failed assertion above only shows here.
+	// The packet flow catches render errors, so a failed assertion above only shows here.
 	expect(
 		sql
 			.prepare(
@@ -4348,7 +4252,7 @@ it.each(["draft", "sent"])(
 	"refuses MSA termination while a live %s offer reuses it",
 	async (status) => {
 		const result = await signed();
-		await countersignAgreements(
+		await countersignOf(
 			db,
 			(await offer())!,
 			result.documents,
@@ -4410,10 +4314,6 @@ it.each(["draft", "sent"])(
 );
 
 it("bounds the attachment scan even when the archive has nothing eligible", async () => {
-	const { previewAgreementRetention } = await import(
-		"~/lib/agreement-retention"
-	);
-
 	const list = vi.fn(async () => {
 		if (list.mock.calls.length > 1) throw new Error("Unbounded scan");
 
@@ -4421,7 +4321,7 @@ it("bounds the attachment scan even when the archive has nothing eligible", asyn
 	});
 
 	env.AUDIO = fakeR2Bucket({ ...env.AUDIO, list });
-	await previewAgreementRetention(db, env.AUDIO, "local");
+	await previewRetentionOf(db, env.AUDIO, "local");
 	expect(list).toHaveBeenCalledTimes(1);
 	expect(list).toHaveBeenCalledWith(
 		expect.objectContaining({ prefix: "agreements/attachments/", limit: 100 }),
@@ -4705,10 +4605,6 @@ it.each(["agreement", "archive"])(
 );
 
 it("covers later orphan pages, wraps, and applies the reviewed page after another preview", async () => {
-	const { previewAgreementRetention, applyAgreementRetention } = await import(
-		"~/lib/agreement-retention"
-	);
-
 	const now = new Date("2026-10-01T12:00:00Z");
 
 	for (let i = 0; i < 101; i++) {
@@ -4720,47 +4616,27 @@ it("covers later orphan pages, wraps, and applies the reviewed page after anothe
 	const key = "agreements/attachments/z-orphan.pdf";
 	bucketData.set(key, new Uint8Array([2]));
 
-	const first = await previewAgreementRetention(
-		db,
-		env.AUDIO,
-		"test-storage",
-		now,
-	);
+	const first = await previewRetentionOf(db, env.AUDIO, "test-storage", now);
 
 	expect(first.orphan_scan_cursor).toBeNull();
 	expect(first.orphan_attachments).toEqual([]);
 
-	const second = await previewAgreementRetention(
-		db,
-		env.AUDIO,
-		"test-storage",
-		now,
-	);
+	const second = await previewRetentionOf(db, env.AUDIO, "test-storage", now);
 
 	expect(second.orphan_attachments.map((item) => item.key)).toEqual([key]);
 	expect(
-		(await previewAgreementRetention(db, env.AUDIO, "test-storage", now))
+		(await previewRetentionOf(db, env.AUDIO, "test-storage", now))
 			.orphan_attachments,
 	).toEqual(second.orphan_attachments);
-	await applyAgreementRetention(db, env.AUDIO, "test-storage", second, now);
+	await applyRetentionOf(db, env.AUDIO, "test-storage", second, now);
 
-	const wrapped = await previewAgreementRetention(
-		db,
-		env.AUDIO,
-		"test-storage",
-		now,
-	);
+	const wrapped = await previewRetentionOf(db, env.AUDIO, "test-storage", now);
 
 	expect(wrapped.orphan_scan_cursor).toBeNull();
 	expect(wrapped.orphan_attachments).toEqual([]);
 	expect(bucketData.has(key)).toBe(false);
 
-	const next = await previewAgreementRetention(
-		db,
-		env.AUDIO,
-		"test-storage",
-		now,
-	);
+	const next = await previewRetentionOf(db, env.AUDIO, "test-storage", now);
 
 	expect(next.orphan_scan_cursor).toBe(second.orphan_scan_cursor);
 });
@@ -4770,10 +4646,6 @@ it.each([
 	JSON.stringify({ version: 1, cursor: 42 }),
 	JSON.stringify({ version: 1, cursor: "damaged" }),
 ])("restarts a corrupted orphan cursor (%s)", async (marker) => {
-	const { previewAgreementRetention } = await import(
-		"~/lib/agreement-retention"
-	);
-
 	bucketData.set(
 		"agreements/retention/attachment-cursor.json",
 		new TextEncoder().encode(marker),
@@ -4781,53 +4653,41 @@ it.each([
 	const key = "agreements/attachments/orphan.pdf";
 	bucketData.set(key, new Uint8Array([2]));
 
-	const manifest = await previewAgreementRetention(
-		db,
-		env.AUDIO,
-		"test-storage",
-	);
+	const manifest = await previewRetentionOf(db, env.AUDIO, "test-storage");
 
 	expect(manifest.orphan_scan_cursor).toBeNull();
 	expect(manifest.orphan_attachments.map((item) => item.key)).toEqual([key]);
 });
 
 it("retries the same orphan page after storage refuses deletion", async () => {
-	const { previewAgreementRetention, applyAgreementRetention } = await import(
-		"~/lib/agreement-retention"
-	);
-
 	for (let i = 0; i < 101; i++)
 		bucketData.set(
 			`agreements/attachments/${String(i).padStart(3, "0")}.pdf`,
 			new Uint8Array([1]),
 		);
-	const first = await previewAgreementRetention(db, env.AUDIO, "test-storage");
+	const first = await previewRetentionOf(db, env.AUDIO, "test-storage");
 	expect(
-		(await previewAgreementRetention(db, env.AUDIO, "test-storage"))
+		(await previewRetentionOf(db, env.AUDIO, "test-storage"))
 			.orphan_attachments,
 	).toEqual(first.orphan_attachments);
 	vi.mocked(env.AUDIO.delete).mockRejectedValueOnce(
 		new Error("Storage unavailable"),
 	);
 	await expect(
-		applyAgreementRetention(db, env.AUDIO, "test-storage", first),
+		applyRetentionOf(db, env.AUDIO, "test-storage", first),
 	).rejects.toThrow("Storage unavailable");
 	expect(
-		(await previewAgreementRetention(db, env.AUDIO, "test-storage"))
+		(await previewRetentionOf(db, env.AUDIO, "test-storage"))
 			.orphan_attachments,
 	).toEqual(first.orphan_attachments);
-	await applyAgreementRetention(db, env.AUDIO, "test-storage", first);
+	await applyRetentionOf(db, env.AUDIO, "test-storage", first);
 	expect(
-		(await previewAgreementRetention(db, env.AUDIO, "test-storage"))
+		(await previewRetentionOf(db, env.AUDIO, "test-storage"))
 			.orphan_attachments,
 	).toHaveLength(1);
 });
 
 it("clears offer snapshots only when its last retained agreement is deleted", async () => {
-	const { previewAgreementRetention, applyAgreementRetention } = await import(
-		"~/lib/agreement-retention"
-	);
-
 	await signed();
 
 	const snapshot = () =>
@@ -4841,21 +4701,21 @@ it("clears offer snapshots only when its last retained agreement is deleted", as
 	sql.exec(
 		"UPDATE software_agreements SET status='abandoned',ended_at='2000-01-01',retain_until='2010-01-01' WHERE kind='sow'",
 	);
-	await applyAgreementRetention(
+	await applyRetentionOf(
 		db,
 		env.AUDIO,
 		"test-storage",
-		await previewAgreementRetention(db, env.AUDIO, "test-storage"),
+		await previewRetentionOf(db, env.AUDIO, "test-storage"),
 	);
 	expect(snapshot()).toEqual(original);
 	sql.exec(
 		"UPDATE software_agreements SET status='abandoned',ended_at='2000-01-01',retain_until='2010-01-01',terminated_at='2000-01-01'",
 	);
-	await applyAgreementRetention(
+	await applyRetentionOf(
 		db,
 		env.AUDIO,
 		"test-storage",
-		await previewAgreementRetention(db, env.AUDIO, "test-storage"),
+		await previewRetentionOf(db, env.AUDIO, "test-storage"),
 	);
 	expect(snapshot()).toEqual({
 		recipient_email_snapshot: null,
@@ -4922,10 +4782,6 @@ it("applies the same archive cooldown to known and unknown emails without storin
 });
 
 it("retains review agreements and pinned terms while any project references the offer", async () => {
-	const { previewAgreementRetention, applyAgreementRetention } = await import(
-		"~/lib/agreement-retention"
-	);
-
 	await signed();
 	sql.exec(
 		"UPDATE software_agreements SET status='abandoned',ended_at='2000-01-01',retain_until='2010-01-01',terminated_at='2000-01-01'; INSERT INTO software_projects(request_id,offer_id,terms_json,payment_mode,signatures_recorded_at,first_payment_recorded_at,started_at,started_by,created_at,updated_at) VALUES('r','o','{}','standard','now','now','now','owner','now','now')",
@@ -4935,37 +4791,25 @@ it("retains review agreements and pinned terms while any project references the 
 		.prepare("SELECT * FROM software_offers WHERE id='o'")
 		.get();
 
-	const manifest = await previewAgreementRetention(
-		db,
-		env.AUDIO,
-		"test-storage",
-	);
+	const manifest = await previewRetentionOf(db, env.AUDIO, "test-storage");
 
 	expect(manifest.agreements).toEqual([]);
-	await applyAgreementRetention(db, env.AUDIO, "test-storage", manifest);
+	await applyRetentionOf(db, env.AUDIO, "test-storage", manifest);
 	expect(
 		sql.prepare("SELECT * FROM software_offers WHERE id='o'").get(),
 	).toEqual(original);
 });
 
 it("leaves a newer saved attachment cursor alone when applying an old preview", async () => {
-	const { previewAgreementRetention, applyAgreementRetention } = await import(
-		"~/lib/agreement-retention"
-	);
-
-	const old = await previewAgreementRetention(db, env.AUDIO, "test-storage");
+	const old = await previewRetentionOf(db, env.AUDIO, "test-storage");
 	const marker = "agreements/retention/attachment-cursor.json";
 	const newer = JSON.stringify({ version: 1, cursor: "after:newer" });
 	bucketData.set(marker, new TextEncoder().encode(newer));
-	await applyAgreementRetention(db, env.AUDIO, "test-storage", old);
+	await applyRetentionOf(db, env.AUDIO, "test-storage", old);
 	expect(new TextDecoder().decode(bucketData.get(marker))).toBe(newer);
 });
 
 it("emails the client signature receipt rather than the agreement ID", async () => {
-	const { deliverAgreementNotifications } = await import(
-		"~/lib/agreement-artifacts"
-	);
-
 	await signed();
 
 	const signature = sql
@@ -4978,7 +4822,7 @@ it("emails the client signature receipt rather than the agreement ID", async () 
 		"fetch",
 		vi.fn(async () => Response.json({ id: "message" })),
 	);
-	await deliverAgreementNotifications(env, signature.agreement_id);
+	await deliverNoticesOf(env, signature.agreement_id);
 
 	const payload = vi
 		.mocked(fetch)
@@ -4992,12 +4836,8 @@ it("emails the client signature receipt rather than the agreement ID", async () 
 it.each([false, true])(
 	"conditionally advances the attachment cursor if storage changes during apply (existing marker: %s)",
 	async (exists) => {
-		const { previewAgreementRetention, applyAgreementRetention } = await import(
-			"~/lib/agreement-retention"
-		);
-
 		const marker = "agreements/retention/attachment-cursor.json";
-		const old = await previewAgreementRetention(db, env.AUDIO, "test-storage");
+		const old = await previewRetentionOf(db, env.AUDIO, "test-storage");
 
 		if (!exists) bucketData.delete(marker);
 		const newer = JSON.stringify({ version: 1, cursor: "after:newer" });
@@ -5007,16 +4847,12 @@ it.each([false, true])(
 
 			return put(...args);
 		});
-		await applyAgreementRetention(db, env.AUDIO, "test-storage", old);
+		await applyRetentionOf(db, env.AUDIO, "test-storage", old);
 		expect(new TextDecoder().decode(bucketData.get(marker))).toBe(newer);
 	},
 );
 
 it("expires a reused MSA once its project content is deleted", async () => {
-	const { previewAgreementRetention, applyAgreementRetention } = await import(
-		"~/lib/agreement-retention"
-	);
-
 	await review();
 	sql.exec(
 		"UPDATE software_offers SET status='superseded' WHERE id='o'; UPDATE software_agreements SET msa_id=NULL,legal_hold=1 WHERE kind='sow'; UPDATE software_agreements SET status='abandoned',ended_at='2000-01-01',retain_until='2010-01-01',terminated_at='2000-01-01'; INSERT INTO software_offers(id,request_id,version,status,terms_json,reused_msa_id,created_at,updated_at) SELECT 'reused','r',2,'sent','{}',id,'now','now' FROM software_agreements WHERE kind='msa'; INSERT INTO software_projects(request_id,offer_id,terms_json,payment_mode,signatures_recorded_at,first_payment_recorded_at,started_at,started_by,created_at,updated_at,content_deleted_at) VALUES('r','reused','{}','standard','now','now','now','owner','now','now','now')",
@@ -5026,16 +4862,12 @@ it("expires a reused MSA once its project content is deleted", async () => {
 		.prepare("SELECT reused_msa_id FROM software_offers WHERE id='reused'")
 		.get();
 
-	const manifest = await previewAgreementRetention(
-		db,
-		env.AUDIO,
-		"test-storage",
-	);
+	const manifest = await previewRetentionOf(db, env.AUDIO, "test-storage");
 
 	expect(manifest.agreements.map((a) => a.id)).toContain(
 		original.reused_msa_id,
 	);
-	await applyAgreementRetention(db, env.AUDIO, "test-storage", manifest);
+	await applyRetentionOf(db, env.AUDIO, "test-storage", manifest);
 	expect(
 		sql
 			.prepare("SELECT reused_msa_id FROM software_offers WHERE id='reused'")
@@ -5085,7 +4917,7 @@ it.each(["agreement", "archive"])(
 
 it("emails archive access with signed-document copy and the canonical link", async () => {
 	const result = await signed();
-	await countersignAgreements(
+	await countersignOf(
 		db,
 		(await offer())!,
 		result.documents,
@@ -5108,23 +4940,15 @@ it("emails archive access with signed-document copy and the canonical link", asy
 });
 
 it("removes offer events only when its last retained agreement is deleted", async () => {
-	const { previewAgreementRetention, applyAgreementRetention } = await import(
-		"~/lib/agreement-retention"
-	);
-
 	await review();
 	sql.exec(
 		"UPDATE software_offers SET status='superseded' WHERE id='o'; UPDATE software_agreements SET msa_id=NULL,status='abandoned',ended_at='2000-01-01',retain_until='2010-01-01',terminated_at='2000-01-01'; INSERT INTO software_agreement_events VALUES('offer-event',NULL,'o','link-issued','actor','2000-01-01','{}')",
 	);
 	sql.exec("UPDATE software_agreements SET legal_hold=1 WHERE kind='sow'");
 
-	const manifest = await previewAgreementRetention(
-		db,
-		env.AUDIO,
-		"test-storage",
-	);
+	const manifest = await previewRetentionOf(db, env.AUDIO, "test-storage");
 
-	await applyAgreementRetention(db, env.AUDIO, "test-storage", manifest);
+	await applyRetentionOf(db, env.AUDIO, "test-storage", manifest);
 	expect(
 		sql
 			.prepare(
@@ -5133,11 +4957,11 @@ it("removes offer events only when its last retained agreement is deleted", asyn
 			.get().n,
 	).toBe(1);
 	sql.exec("UPDATE software_agreements SET legal_hold=0");
-	await applyAgreementRetention(
+	await applyRetentionOf(
 		db,
 		env.AUDIO,
 		"test-storage",
-		await previewAgreementRetention(db, env.AUDIO, "test-storage"),
+		await previewRetentionOf(db, env.AUDIO, "test-storage"),
 	);
 	expect(
 		sql
@@ -5149,17 +4973,9 @@ it("removes offer events only when its last retained agreement is deleted", asyn
 });
 
 it("redirects a successful native retention apply to the owner agreements page", async () => {
-	const { previewAgreementRetention } = await import(
-		"~/lib/agreement-retention"
-	);
-
 	const { POST } = await import("~/pages/api/owner/agreements");
 
-	const manifest = await previewAgreementRetention(
-		db,
-		env.AUDIO,
-		"test-storage",
-	);
+	const manifest = await previewRetentionOf(db, env.AUDIO, "test-storage");
 
 	const response = await POST(
 		partial<APIContext>({
@@ -5221,33 +5037,25 @@ it.each([503, "timeout"])(
 );
 
 it("reviews retained external signing evidence and clears it with the last agreement", async () => {
-	const { previewAgreementRetention, applyAgreementRetention } = await import(
-		"~/lib/agreement-retention"
-	);
-
 	await review();
 	sql.exec(
 		"UPDATE software_offers SET status='superseded'; UPDATE software_agreements SET msa_id=NULL,status='abandoned',ended_at='2000-01-01',retain_until='2010-01-01',terminated_at='2000-01-01'; INSERT INTO software_projects(request_id,offer_id,terms_json,payment_mode,signatures_recorded_at,first_payment_recorded_at,started_at,started_by,created_at,updated_at,content_deleted_at,external_signature_details_json) VALUES('r','o','{}','standard','now','now','now','','now','now','removed','{\"parties\":\"Client\",\"copy_reference\":\"Copy\"}')",
 	);
 
-	const manifest = await previewAgreementRetention(
-		db,
-		env.AUDIO,
-		"test-storage",
-	);
+	const manifest = await previewRetentionOf(db, env.AUDIO, "test-storage");
 
 	expect(
 		manifest.agreements[0].project_evidence[0].external_signature_details_json,
 	).toContain("Copy");
 	sql.exec("UPDATE software_projects SET external_signature_details_json='{}'");
 	await expect(
-		applyAgreementRetention(db, env.AUDIO, "test-storage", manifest),
+		applyRetentionOf(db, env.AUDIO, "test-storage", manifest),
 	).rejects.toThrow("Archive changed");
-	await applyAgreementRetention(
+	await applyRetentionOf(
 		db,
 		env.AUDIO,
 		"test-storage",
-		await previewAgreementRetention(db, env.AUDIO, "test-storage"),
+		await previewRetentionOf(db, env.AUDIO, "test-storage"),
 	);
 	expect(
 		sql
@@ -5279,10 +5087,6 @@ it.each(["resolve", "withdraw"] as const)(
 it.each(["executed", "abandoned"])(
 	"does not send waiting notices for %s agreements",
 	async (status) => {
-		const { deliverAgreementNotifications } = await import(
-			"~/lib/agreement-artifacts"
-		);
-
 		await signed();
 		sql.prepare("UPDATE software_agreements SET status=?").run(status);
 		vi.stubGlobal(
@@ -5291,7 +5095,7 @@ it.each(["executed", "abandoned"])(
 		);
 
 		for (const a of await offerAgreements(db, "o"))
-			await deliverAgreementNotifications(env, a.id);
+			await deliverNoticesOf(env, a.id);
 		expect(fetch).not.toHaveBeenCalled();
 	},
 );
@@ -5300,7 +5104,7 @@ it("retries an executed copy instead of the failed waiting receipt", async () =>
 	const { POST } = await import("~/pages/api/owner/requests/[id]/agreement");
 	const result = await signed();
 
-	const id = await countersignAgreements(
+	const id = await countersignOf(
 		db,
 		(await offer())!,
 		result.documents,
@@ -5309,7 +5113,7 @@ it("retries an executed copy instead of the failed waiting receipt", async () =>
 		request(),
 	);
 
-	await prepareAgreementArtifact(env, id, async () =>
+	await preparePacketOf(env, id, async () =>
 		new TextEncoder().encode("%PDF-retry"),
 	);
 	sql.exec(
@@ -5409,14 +5213,6 @@ it("retries genuinely failed current signing notices", async () => {
 it.each(["executed", "abandoned"])(
 	"settles uncertain waiting notices when %s and allows retention",
 	async (status) => {
-		const { deliverAgreementNotifications } = await import(
-			"~/lib/agreement-artifacts"
-		);
-
-		const { previewAgreementRetention, applyAgreementRetention } = await import(
-			"~/lib/agreement-retention"
-		);
-
 		const result = await signed();
 
 		const id = (await offerAgreements(db, "o")).find(
@@ -5429,7 +5225,7 @@ it.each(["executed", "abandoned"])(
 				throw new Error("unknown provider outcome");
 			}),
 		);
-		await deliverAgreementNotifications(env, id);
+		await deliverNoticesOf(env, id);
 		expect(
 			sql
 				.prepare(
@@ -5439,7 +5235,7 @@ it.each(["executed", "abandoned"])(
 		).toBe(2);
 
 		if (status === "executed") {
-			await countersignAgreements(
+			await countersignOf(
 				db,
 				(await offer())!,
 				result.documents,
@@ -5447,7 +5243,7 @@ it.each(["executed", "abandoned"])(
 				"owner@example.com",
 				request(),
 			);
-			await prepareAgreementArtifact(env, id, async () =>
+			await preparePacketOf(env, id, async () =>
 				new TextEncoder().encode("%PDF-settled"),
 			);
 		} else {
@@ -5537,11 +5333,11 @@ it.each(["executed", "abandoned"])(
 				.get().n,
 		).toBe(2);
 		vi.mocked(fetch).mockClear();
-		await deliverAgreementNotifications(env, id);
+		await deliverNoticesOf(env, id);
 		expect(fetch).not.toHaveBeenCalled();
 
 		if (status === "executed") {
-			await deliverAgreementCopies(env, id);
+			await deliverCopiesOf(env, id);
 			expect(
 				sql
 					.prepare(
@@ -5558,19 +5354,15 @@ it.each(["executed", "abandoned"])(
 			"UPDATE software_offers SET status='superseded'; UPDATE software_agreements SET ended_at='2000-01-01',retain_until='2010-01-01',terminated_at='2000-01-01'",
 		);
 
-		const manifest = await previewAgreementRetention(
-			db,
-			env.AUDIO,
-			"test-storage",
-		);
+		const manifest = await previewRetentionOf(db, env.AUDIO, "test-storage");
 
 		expect(manifest.agreements.map((a) => a.id)).toContain(id);
-		await applyAgreementRetention(db, env.AUDIO, "test-storage", manifest);
-		await applyAgreementRetention(
+		await applyRetentionOf(db, env.AUDIO, "test-storage", manifest);
+		await applyRetentionOf(
 			db,
 			env.AUDIO,
 			"test-storage",
-			await previewAgreementRetention(db, env.AUDIO, "test-storage"),
+			await previewRetentionOf(db, env.AUDIO, "test-storage"),
 		);
 		expect(
 			sql.prepare("SELECT count(*) n FROM software_agreements").get().n,
@@ -5579,7 +5371,7 @@ it.each(["executed", "abandoned"])(
 );
 
 it("stores each pinned version label and the source revision on the agreement values", async () => {
-	const pinned = await publishTemplate(
+	const pinned = await publishTemplateOf(
 		db,
 		"msa",
 		revised("msa"),
@@ -5612,7 +5404,7 @@ it("stores each pinned version label and the source revision on the agreement va
 
 it("keeps the reused MSA label on a new SOW when the offer pins a newer MSA template", async () => {
 	const result = await signed();
-	await countersignAgreements(
+	await countersignOf(
 		db,
 		(await offer())!,
 		result.documents,
@@ -5621,11 +5413,11 @@ it("keeps the reused MSA label on a new SOW when the offer pins a newer MSA temp
 		request(),
 	);
 	const msa = (await offerAgreements(db, "o")).find((a) => a.kind === "msa")!;
-	await prepareAgreementArtifact(env, msa.id, async () =>
+	await preparePacketOf(env, msa.id, async () =>
 		new TextEncoder().encode("%PDF-synthetic"),
 	);
 
-	const newer = await publishTemplate(
+	const newer = await publishTemplateOf(
 		db,
 		"msa",
 		revised("msa"),
@@ -5680,7 +5472,7 @@ it("keeps the reused MSA label on a new SOW when the offer pins a newer MSA temp
 });
 
 it("certificates carry each document's own version label when the MSA and SOW labels differ", async () => {
-	const later = await publishTemplate(
+	const later = await publishTemplateOf(
 		db,
 		"sow",
 		revised("sow"),
@@ -5694,7 +5486,7 @@ it("certificates carry each document's own version label when the MSA and SOW la
 		.run(later.id);
 	const result = await signed();
 
-	const id = await countersignAgreements(
+	const id = await countersignOf(
 		db,
 		(await offer())!,
 		result.documents,
@@ -5714,7 +5506,7 @@ it("certificates carry each document's own version label when the MSA and SOW la
 });
 
 it("certificates carry each document's own source revision, not the MSA's", async () => {
-	const msa = await publishTemplate(
+	const msa = await publishTemplateOf(
 		db,
 		"msa",
 		revised("msa"),
@@ -5723,7 +5515,7 @@ it("certificates carry each document's own source revision, not the MSA's", asyn
 		{ versionLabel: "v2026-11-01", sourceRevision: "MSA rev 7" },
 	);
 
-	const sow = await publishTemplate(
+	const sow = await publishTemplateOf(
 		db,
 		"sow",
 		revised("sow"),
@@ -5739,7 +5531,7 @@ it("certificates carry each document's own source revision, not the MSA's", asyn
 		.run(msa.id, sow.id);
 	const result = await signed();
 
-	const id = await countersignAgreements(
+	const id = await countersignOf(
 		db,
 		(await offer())!,
 		result.documents,
@@ -5796,7 +5588,7 @@ it("certificates read older stored values from the template rows, and blank sour
 		request(),
 	);
 
-	const id = await countersignAgreements(
+	const id = await countersignOf(
 		db,
 		(await offer())!,
 		reviewed.documents,
@@ -5826,7 +5618,7 @@ it("certificates read older stored values from the template rows, and blank sour
 });
 
 it("keeps a returning client on the executed MSA after a newer MSA is published, and leaves the signed agreements unchanged", async () => {
-	const executed = await publishTemplate(
+	const executed = await publishTemplateOf(
 		db,
 		"msa",
 		revised("msa"),
@@ -5839,7 +5631,7 @@ it("keeps a returning client on the executed MSA after a newer MSA is published,
 		.prepare("UPDATE software_offers SET msa_template_id=? WHERE id='o'")
 		.run(executed.id);
 	const result = await signed();
-	await countersignAgreements(
+	await countersignOf(
 		db,
 		(await offer())!,
 		result.documents,
@@ -5848,7 +5640,7 @@ it("keeps a returning client on the executed MSA after a newer MSA is published,
 		request(),
 	);
 	const msa = (await offerAgreements(db, "o")).find((a) => a.kind === "msa")!;
-	await prepareAgreementArtifact(env, msa.id, async () =>
+	await preparePacketOf(env, msa.id, async () =>
 		new TextEncoder().encode("%PDF-synthetic"),
 	);
 
@@ -5861,7 +5653,7 @@ it("keeps a returning client on the executed MSA after a newer MSA is published,
 
 	const before = signedRows();
 
-	const newer = await publishTemplate(
+	const newer = await publishTemplateOf(
 		db,
 		"msa",
 		synthetic("msa") + "\nRevised after the first signature.\n",
@@ -5921,7 +5713,7 @@ it("keeps a returning client on the executed MSA after a newer MSA is published,
 });
 
 it("gives a different client with no executed MSA the current MSA, and leaves the first client executed MSA unchanged", async () => {
-	const executed = await publishTemplate(
+	const executed = await publishTemplateOf(
 		db,
 		"msa",
 		revised("msa"),
@@ -5934,7 +5726,7 @@ it("gives a different client with no executed MSA the current MSA, and leaves th
 		.prepare("UPDATE software_offers SET msa_template_id=? WHERE id='o'")
 		.run(executed.id);
 	const first = await signed();
-	await countersignAgreements(
+	await countersignOf(
 		db,
 		(await offer())!,
 		first.documents,
@@ -5947,7 +5739,7 @@ it("gives a different client with no executed MSA the current MSA, and leaves th
 		(a) => a.kind === "msa",
 	)!;
 
-	await prepareAgreementArtifact(env, firstMsa.id, async () =>
+	await preparePacketOf(env, firstMsa.id, async () =>
 		new TextEncoder().encode("%PDF-synthetic"),
 	);
 
@@ -5960,7 +5752,7 @@ it("gives a different client with no executed MSA the current MSA, and leaves th
 
 	const before = firstRows();
 
-	const current = await publishTemplate(
+	const current = await publishTemplateOf(
 		db,
 		"msa",
 		synthetic("msa") + "\nCurrent terms.\n",

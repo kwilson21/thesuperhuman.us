@@ -37,7 +37,9 @@ import {
 	type EmailWords,
 	offerEmails,
 } from "../../src/server/rules/software-request";
+import type { PreflightModule } from "../../src/server/agreement-services";
 import { AudioBucket, Mail, type MailMessage } from "../../src/server/services";
+import { fakeD1First } from "../helpers/d1";
 import { double } from "../helpers/doubles";
 import { resendBodies } from "../helpers/offers-golden";
 import {
@@ -458,45 +460,70 @@ const packet = (reusedMsaId: string | null = null): PreflightPacket => ({
 	reusedMsaId,
 });
 
+/** A preflight module whose sample documents and renderer the test gives; it records what it was handed. */
+function preflightModule(
+	render: () => Promise<Uint8Array>,
+	calls: { documents: unknown[][]; rendered: unknown[][] } = {
+		documents: [],
+		rendered: [],
+	},
+): PreflightModule {
+	const documents = [{ id: "msa" }, { id: "sow" }];
+
+	// SAFETY: the flow hands the documents on to the renderer unread, and the renderer double reads none of their columns.
+	return {
+		preflightDocuments: ((...args: unknown[]) => {
+			calls.documents.push(args);
+
+			return documents;
+		}) as PreflightModule["preflightDocuments"],
+		renderPreflightPacket: (async (...args: unknown[]) => {
+			calls.rendered.push(args);
+
+			return render();
+		}) as PreflightModule["renderPreflightPacket"],
+		PreflightReadFailed,
+	};
+}
+
 /** What the live preflight answers for a packet, with this env and module. */
 const preflight = (
 	env: Partial<Env>,
-	preflightAgreementPacket: (...args: unknown[]) => Promise<void>,
-	load?: () => Promise<never>,
+	module: () => Promise<PreflightModule>,
+	reusedMsaId: string | null = null,
 ) =>
 	Effect.runPromise(
 		Effect.result(
-			AgreementPreflight.use((service) => service.check(packet("a1"))).pipe(
-				Effect.provideContext(
-					liveAgreementPreflight(
-						double<Env>(env),
-						load ??
-							(async () => ({ preflightAgreementPacket, PreflightReadFailed })),
-					),
-				),
+			AgreementPreflight.use((service) =>
+				service.check(packet(reusedMsaId)),
+			).pipe(
+				Effect.provideContext(liveAgreementPreflight(double<Env>(env), module)),
 			),
 		),
 	);
 
+const small = async () => new Uint8Array(10);
+
 describe("AgreementPreflight", () => {
 	const bucket = double<R2Bucket>({});
+	const db = fakeD1First(null);
 
-	it("checks the packet with the env, the inputs and the two templates in order", async () => {
-		const calls: unknown[][] = [];
+	it("makes the sample documents from the inputs and the two templates in order, and renders them with the env", async () => {
+		const documents: unknown[][] = [];
+		const rendered: unknown[][] = [];
+		const calls = { documents, rendered };
+		const env = { AUDIO: bucket, MUSIC_DB: db };
 
-		const answer = await preflight({ AUDIO: bucket }, async (...args) => {
-			calls.push(args);
-		});
+		const answer = await preflight(env, async () =>
+			preflightModule(small, calls),
+		);
 
 		expect(answer._tag).toBe("Success");
-		expect(calls).toHaveLength(1);
-		expect(calls[0]?.slice(1)).toEqual([
-			offerTerms,
-			{},
-			{},
-			[template("msa"), template("sow")],
-			"a1",
+		expect(calls.documents).toEqual([
+			[offerTerms, {}, {}, [template("msa"), template("sow")]],
 		]);
+		expect(calls.rendered).toHaveLength(1);
+		expect(calls.rendered[0]?.[1]).toEqual([{ id: "msa" }, { id: "sow" }]);
 	});
 
 	it("is OffersStorageMissing before the module loads when a reused MSA's copy is in R2 and there is no binding", async () => {
@@ -504,37 +531,70 @@ describe("AgreementPreflight", () => {
 			throw new Error("not loaded");
 		});
 
-		expect(await preflight({}, async () => {}, load)).toMatchObject({
+		expect(await preflight({ MUSIC_DB: db }, load, "a1")).toMatchObject({
 			failure: new OffersStorageMissing(),
 		});
 		expect(load).not.toHaveBeenCalled();
 	});
 
-	it("is PacketReadFailed, with the read's failure, when a read the preflight marks failed", async () => {
+	it("is PacketReadFailed, with the read's failure, when a read the renderer marks failed, or the reused MSA's", async () => {
 		const failure = new Error("D1 is down");
 
 		expect(
-			await preflight({ AUDIO: bucket }, async () => {
-				throw new PreflightReadFailed(failure);
-			}),
+			await preflight({ AUDIO: bucket, MUSIC_DB: db }, async () =>
+				preflightModule(async () => {
+					throw new PreflightReadFailed(failure);
+				}),
+			),
 		).toMatchObject({ failure: new PacketReadFailed({ failure }) });
-	});
 
-	it("is PacketNotReady for anything else the preflight throws, or a module that does not load", async () => {
-		expect(
-			await preflight({ AUDIO: bucket }, async () => {
-				throw new Error("Original MSA unavailable.");
-			}),
-		).toMatchObject({ failure: new PacketNotReady() });
+		const down = double<D1Database>({
+			prepare: () =>
+				double<D1PreparedStatement>({
+					bind: () =>
+						double<D1PreparedStatement>({
+							all: async () => {
+								throw failure;
+							},
+						}),
+				}),
+		});
 
 		expect(
 			await preflight(
-				{ AUDIO: bucket },
-				async () => {},
+				{ AUDIO: bucket, MUSIC_DB: down },
+				async () => preflightModule(small),
+				"a1",
+			),
+		).toMatchObject({ failure: new PacketReadFailed({ failure }) });
+	});
+
+	it("is PacketNotReady for anything else: a renderer's refusal, a missing reused MSA, a packet too large, a module that does not load", async () => {
+		const env = { AUDIO: bucket, MUSIC_DB: db };
+
+		for (const [module, reused] of [
+			[
+				async () =>
+					preflightModule(async () => {
+						throw new Error("Attachment hash mismatch.");
+					}),
+				null,
+			],
+			[async () => preflightModule(small), "a1"],
+			[
+				async () =>
+					preflightModule(async () => new Uint8Array(24 * 1024 * 1024 + 1)),
+				null,
+			],
+			[
 				async () => {
 					throw new Error("chunk failed");
 				},
-			),
-		).toMatchObject({ failure: new PacketNotReady() });
+				null,
+			],
+		] as const)
+			expect(await preflight(env, module, reused)).toMatchObject({
+				failure: new PacketNotReady(),
+			});
 	});
 });

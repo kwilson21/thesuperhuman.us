@@ -1,11 +1,6 @@
 import { newYorkTime } from "./agreement-artifacts";
-import {
-	templateVersionLabel,
-	versionLabelPattern,
-} from "./agreement-version-label";
+import { templateVersionLabel } from "./agreement-version-label";
 import { softwareDate } from "./software-project-display";
-import { agreementEvent } from "./agreement-events";
-import { hashOfferToken } from "./software-offers";
 import { templateFields } from "./agreement-template-fields.mjs";
 import coverage from "../assets/agreement-fonts/Inter-coverage.json";
 import { lineDiff } from "./line-diff";
@@ -272,19 +267,6 @@ export async function currentTemplate(db: D1Database, kind: AgreementKind) {
 		.first<AgreementTemplate>();
 }
 
-export async function templateVersion(
-	db: D1Database,
-	kind: AgreementKind,
-	version: number,
-) {
-	return db
-		.prepare(
-			"SELECT * FROM software_agreement_templates WHERE kind=? AND version=?",
-		)
-		.bind(kind, version)
-		.first<AgreementTemplate>();
-}
-
 export const templateComparison = (
 	previous: AgreementTemplate,
 	text: string,
@@ -292,90 +274,3 @@ export const templateComparison = (
 	label: templateVersionLabel(previous),
 	rows: lineDiff(previous.text, text),
 });
-
-export async function compareWithPrevious(
-	db: D1Database,
-	template: AgreementTemplate,
-) {
-	const previous = await templateVersion(
-		db,
-		template.kind,
-		template.version - 1,
-	);
-
-	return previous ? templateComparison(previous, template.text) : null;
-}
-
-export async function publishTemplate(
-	db: D1Database,
-	kind: AgreementKind,
-	text: string,
-	expected: number,
-	actor: string,
-	label: { versionLabel: string; sourceRevision?: string | null },
-) {
-	const canonical = validateTemplate(kind, text),
-		versionLabel = label.versionLabel,
-		sourceRevision = label.sourceRevision?.trim() || null,
-		id = crypto.randomUUID(),
-		sha = await hashOfferToken(canonical),
-		at = new Date().toISOString(),
-		labelUsed = `${versionLabel} is already used for the ${kind.toUpperCase()}. Choose another label.`;
-
-	if (!versionLabelPattern.test(versionLabel))
-		throw new ReaderMessage(
-			"Use letters, digits, dots and dashes for the version label, up to 40 characters.",
-		);
-	const current = await currentTemplate(db, kind);
-
-	if (current?.sha256 === sha)
-		throw new ReaderMessage(
-			`This text matches ${templateVersionLabel(current)}. Nothing to publish.`,
-		);
-
-	if (
-		await db
-			.prepare(
-				"SELECT 1 FROM software_agreement_templates WHERE kind=? AND version_label=? LIMIT 1",
-			)
-			.bind(kind, versionLabel)
-			.first()
-	)
-		throw new ReaderMessage(labelUsed);
-
-	try {
-		await db.batch([
-			db
-				.prepare(
-					`SELECT CASE WHEN COALESCE((SELECT max(version) FROM software_agreement_templates WHERE kind=?),0)=? THEN 1 ELSE json_extract('Template changed','$') END`,
-				)
-				.bind(kind, expected),
-			db
-				.prepare(
-					"INSERT INTO software_agreement_templates(id,kind,version,text,sha256,published_at,published_by,version_label,source_revision) VALUES(?,?,?,?,?,?,?,?,?)",
-				)
-				.bind(
-					id,
-					kind,
-					expected + 1,
-					canonical,
-					sha,
-					at,
-					actor,
-					versionLabel,
-					sourceRevision,
-				),
-			agreementEvent(db, "template-published", actor, at),
-		]);
-	} catch (error) {
-		// A concurrent publish can take the label between the check above and this insert.
-		if (
-			error instanceof Error &&
-			/UNIQUE constraint failed.*version_label/.test(error.message)
-		)
-			throw new ReaderMessage(labelUsed);
-		throw error;
-	}
-
-	return { id, sha256: sha, version: expected + 1, versionLabel };
-}

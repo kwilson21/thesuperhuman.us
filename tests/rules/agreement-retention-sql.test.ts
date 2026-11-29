@@ -3,9 +3,7 @@ import type { SQLInputValue } from "node:sqlite";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanupAgreementAccess } from "~/lib/agreement-access";
 import { canonicalJson, hashBytes } from "~/lib/agreement-artifacts";
-import { previewAgreementRetention } from "~/lib/agreement-retention";
 import { softwareGuard } from "~/lib/software-guard";
 import { hashOfferToken } from "~/lib/software-offers";
 import {
@@ -56,17 +54,20 @@ import {
 	type SeedRow,
 	seed,
 } from "../golden/harness/db";
+import { previewRetentionOf } from "../helpers/agreement-flows";
 import { fakeR2Bucket } from "../helpers/r2";
 import { sqliteD1 } from "../helpers/sqlite-d1";
 
 // The retention rules decide from plain rows what today's SQL decides (src/lib/agreement-retention.ts) and what the
-// clean-up's DELETE statements choose (`cleanupAgreementAccess`, src/lib/agreement-access.ts). This holds them to that SQL
+// clean-up's DELETE statements choose (`cleanupAgreementAccess`, src/lib/agreement-access.ts, copied below as it was when
+// the owner route's clean-up ran on its flow). This holds them to that SQL
 // on sqlite with the real schema (db/music.sql, foreign keys off so any shape can be stored): the preview's eligibility
 // query, the shared-attachment and active-offer lookups, the unattached query and the orphan reference check; and A25,
 // the guards the apply's batches keep (the project evidence, the agreement still eligible with the same text, each object,
 // each unattached PDF and each orphan). Each runs over the golden corpora's shapes and over a few hundred seeded random
-// worlds, and must answer exactly what the rule answers. Today's clean-up and today's preview are run as they are, and
-// must delete, and answer and do in the bucket, exactly what the rules decide.
+// worlds, and must answer exactly what the rule answers. Today's clean-up (a copy) and the preview's flow (which replaced
+// today's `previewAgreementRetention`; the retention golden corpora hold it to today's) are run as they are, and must
+// delete, and answer and do in the bucket, exactly what the rules decide.
 //
 // Today's SQL is not exported, so it is copied below with the `today` tag, which records each literal piece; the first
 // test requires every piece to appear verbatim in today's source. When the conversion deletes today's module, the copies
@@ -80,12 +81,21 @@ const db = sqliteD1(database);
 
 const pieces: string[] = [];
 
-/** Today's SQL text, copied; its literal pieces are checked against today's source. */
+/**
+ * Today's SQL text, copied. The pieces of the statements the store keeps (the `eligible` condition, an open offer's pin,
+ * the project evidence read and A25's guards) are checked against the store's source; the reads the store replaced (the
+ * eligibility query, the shared-attachment, unattached, orphan-reference and metadata reads) are frozen copies of
+ * today's `src/lib/agreement-retention.ts`, deleted once the owner route ran on the retention flow.
+ */
 const today = (strings: TemplateStringsArray, ...values: string[]) => {
 	pieces.push(...strings);
 
 	return String.raw({ raw: strings }, ...values);
 };
+
+/** A frozen copy of a read the store replaced (see above). */
+const frozen = (strings: TemplateStringsArray, ...values: string[]) =>
+	String.raw({ raw: strings }, ...values);
 
 const ELIGIBLE = today`a.status IN ('executed','abandoned') AND a.ended_at IS NOT NULL AND a.retain_until IS NOT NULL AND a.retain_until<=? AND a.legal_hold=0
  AND NOT EXISTS(SELECT 1 FROM software_agreement_artifacts f WHERE f.agreement_id=a.id AND f.status='rendering')
@@ -102,13 +112,13 @@ const offerPin = (keyExpression = "?") =>
  WHERE o.status IN ('draft','sent') AND CASE WHEN json_valid(attachment.value) THEN json_extract(attachment.value,'$.key') END=${keyExpression}
  AND NOT EXISTS(SELECT 1 FROM software_projects p WHERE p.offer_id=o.id)`;
 
-const PREVIEW = today`SELECT a.* FROM software_agreements a WHERE ${ELIGIBLE} ORDER BY a.id LIMIT 20`;
+const PREVIEW = frozen`SELECT a.* FROM software_agreements a WHERE ${ELIGIBLE} ORDER BY a.id LIMIT 20`;
 
-const SHARED = today`SELECT 1 FROM software_agreements other,json_each(other.attachment_manifest_json) attachment WHERE other.id NOT IN (SELECT value FROM json_each(?)) AND json_extract(attachment.value,'$.key')=?`;
+const SHARED = frozen`SELECT 1 FROM software_agreements other,json_each(other.attachment_manifest_json) attachment WHERE other.id NOT IN (SELECT value FROM json_each(?)) AND json_extract(attachment.value,'$.key')=?`;
 
 const EVIDENCE = today`SELECT request_id,external_signature_details_json FROM software_projects WHERE offer_id=? ORDER BY request_id`;
 
-const UNATTACHED = today`SELECT attachment.id,attachment.object_key AS key,attachment.sha256,attachment.created_at
+const UNATTACHED = frozen`SELECT attachment.id,attachment.object_key AS key,attachment.sha256,attachment.created_at
     FROM software_agreement_attachments attachment
     WHERE attachment.created_at<=?
       AND NOT EXISTS(SELECT 1 FROM software_agreements agreement,json_each(agreement.attachment_manifest_json) item
@@ -116,7 +126,7 @@ const UNATTACHED = today`SELECT attachment.id,attachment.object_key AS key,attac
       AND NOT EXISTS(${offerPin("attachment.object_key")})
     ORDER BY attachment.id LIMIT 100`;
 
-const ORPHAN_REFERENCED = today`SELECT 1 WHERE
+const ORPHAN_REFERENCED = frozen`SELECT 1 WHERE
         EXISTS(SELECT 1 FROM software_agreement_attachments WHERE object_key=?)
         OR EXISTS(SELECT 1 FROM software_agreements agreement,json_each(agreement.attachment_manifest_json) item
           WHERE json_extract(item.value,'$.key')=?)
@@ -131,7 +141,7 @@ const ELIGIBLE_GUARD = today`SELECT 1 FROM software_agreements a WHERE a.id=? AN
 const OBJECT_GUARD = today`SELECT 1 WHERE NOT EXISTS(SELECT 1 FROM software_agreements other,json_each(other.attachment_manifest_json) attachment WHERE other.id<>? AND json_extract(attachment.value,'$.key')=?)
          AND NOT EXISTS(${offerPin()})`;
 
-const METADATA = today`SELECT id,request_id,filename,version,document_date,object_key,sha256,bytes,created_at,created_by
+const METADATA = frozen`SELECT id,request_id,filename,version,document_date,object_key,sha256,bytes,created_at,created_by
       FROM software_agreement_attachments WHERE id=? AND object_key=? AND sha256=? AND created_at=?`;
 
 const UNATTACHED_GUARD = today`SELECT 1 FROM software_agreement_attachments attachment
@@ -406,9 +416,9 @@ const reusingOffer = (status: string, ...extra: Seed[]): Seed =>
 const decide = <W>(answer: Effect.Effect<W, never>) => Effect.runSync(answer);
 
 describe("the copies of today's SQL", () => {
-	it("are today's text, piece for piece", () => {
+	it("are the store's text, piece for piece, where the store keeps the statement", () => {
 		const source = readFileSync(
-			new URL("../../src/lib/agreement-retention.ts", import.meta.url),
+			new URL("../../src/server/agreement-store.ts", import.meta.url),
 			"utf8",
 		);
 
@@ -1305,7 +1315,7 @@ async function samePreview(
 	const converted = bucketOf(world.objects, vanishing);
 
 	const expected = await answerOf(
-		previewAgreementRetention(db, old.binding, BINDING, NOW, scan),
+		previewRetentionOf(db, old.binding, BINDING, NOW, scan),
 	);
 
 	expect(await answerOf(previewByRules(converted.binding, scan))).toBe(
@@ -1564,13 +1574,11 @@ describe("today's preview and the rules", () => {
 			await hashOfferToken(canonicalJson(a3 ?? null)),
 		);
 
-		// Today's single query, run after the same change, answers the same manifest: nothing past the first 20 was due.
+		// The flow, run after the same change, answers the same manifest: nothing past the first 20 was due.
 		const old = bucketOf(world.objects);
 
 		expect(
-			JSON.stringify(
-				await previewAgreementRetention(db, old.binding, BINDING, NOW),
-			),
+			JSON.stringify(await previewRetentionOf(db, old.binding, BINDING, NOW)),
 		).toBe(JSON.stringify(manifest));
 		expect(converted.calls).toEqual(old.calls);
 	});
@@ -1683,6 +1691,24 @@ describe("the access clean-up and today's DELETE statements", () => {
 		revoked_at: revokedAt,
 		csrf_nonce: "nonce",
 	});
+
+	/** Today's `cleanupAgreementAccess`, as it was: its cutoff from the clock, then its two DELETEs in one batch. */
+	async function cleanupAgreementAccess(database: D1Database) {
+		const before = new Date(Date.now() - 30 * 86400000).toISOString();
+
+		await database.batch([
+			database
+				.prepare(
+					"DELETE FROM software_agreement_sessions WHERE expires_at<? OR revoked_at<?",
+				)
+				.bind(before, before),
+			database
+				.prepare(
+					"DELETE FROM software_agreement_links WHERE expires_at<? AND NOT EXISTS(SELECT 1 FROM software_agreement_sessions s WHERE s.link_id=software_agreement_links.id)",
+				)
+				.bind(before),
+		]);
+	}
 
 	async function sameCleanup(world: Seed) {
 		store(world);

@@ -393,7 +393,7 @@ const cases: Case[] = [
 			r2: msaBucket,
 			failures: [
 				{
-					on: /FROM software_agreements WHERE id=\? AND status='executed'/,
+					on: /^SELECT \* FROM software_agreements WHERE id=\?$/,
 					message: "D1 is down",
 				},
 			],

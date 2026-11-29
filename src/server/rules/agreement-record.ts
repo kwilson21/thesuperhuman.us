@@ -1,5 +1,5 @@
 // The owner's records on one agreement (docs/plans/2026-11-signing-conversion.md, section 2, `endAgreement`,
-// `holdAgreement`, `recordCopy`): ending an executed or abandoned agreement, which starts its ten-year retention (and
+// `holdAgreement`, `recordCopy`, and `agreementOfRequest`, which the two retries ask first): ending an executed or abandoned agreement, which starts its ten-year retention (and
 // terminates an MSA), putting any agreement on legal hold or taking it off, and recording a copy delivered outside the
 // website. Decided from the agreement read by its id and the request's id (its status, kind, effective day, signing
 // times and closed archive), and for an end from the date asked, today in New York (an input, from the flow's clock) and
@@ -229,6 +229,21 @@ const archiveOpen = unless(
 	),
 	() => new ArchiveClosed(),
 );
+
+/**
+ * The owner's retries (retry-copy and retry-artifact) act on an agreement of the request, whatever its status or archive
+ * (today's read checks neither): refused when the request has no agreement with this id.
+ */
+export const agreementOfRequest = alwaysWrites({
+	name: "retry: an agreement of the request",
+	given: (
+		_request: null,
+		facts: { readonly agreement: RecordAgreementRow | null },
+	): FoundGiven => ({ agreement: facts.agreement }),
+	refusals: [found],
+	writes: () => ({}),
+	writesText: "nothing: the retry resets, prepares or sends what it may",
+});
 
 /** Before the offers that reuse the agreement are read: found, endable, within range; and whether to read them. */
 export const endFront = alwaysWrites({
