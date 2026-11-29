@@ -725,9 +725,7 @@ describe("signing: preparing the agreement", () => {
 		[
 			"the reused MSA read",
 			{
-				faults: [
-					{ on: /FROM software_agreements WHERE id=\? AND status='executed'/ },
-				],
+				faults: [{ on: /^SELECT \* FROM software_agreements WHERE id=\?$/ }],
 			},
 		],
 		[
@@ -774,9 +772,7 @@ describe("signing: preparing the agreement", () => {
 			reusing({
 				bucket: undefined,
 				// The preflight's read of the MSA would fail: it is never made.
-				faults: [
-					{ on: /FROM software_agreements WHERE id=\? AND status='executed'/ },
-				],
+				faults: [{ on: /^SELECT \* FROM software_agreements WHERE id=\?$/ }],
 			}),
 		);
 

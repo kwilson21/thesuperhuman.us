@@ -1032,8 +1032,12 @@ export const manifestUsable = alwaysWrites({
 			version: sent.version,
 			binding: sent.binding,
 			expected: request.binding,
+			// Computed only once the agreements are a list, as today's apply did (src/lib/agreement-retention.ts before the
+			// conversion): a created_at that cannot become text then throws after the list's refusal, never before it.
 			// String() is the conversion Date.parse makes of a value that is not text.
-			age: request.now.getTime() - Date.parse(String(sent.created_at)),
+			age: Array.isArray(sent.agreements)
+				? request.now.getTime() - Date.parse(String(sent.created_at))
+				: Number.NaN,
 			unattached: sent.unattached_attachments,
 			orphans: sent.orphan_attachments,
 		};
