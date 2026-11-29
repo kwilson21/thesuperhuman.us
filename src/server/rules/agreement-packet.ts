@@ -14,7 +14,8 @@
 //   minute before `now` (RECOVER). Re-checked at write time by the recovery's compare-and-set (A17); a recovery whose
 //   write changes no row is answered with the same refusal, as today.
 // - `preflightOriginal`, `preflightFits`: the send's preflight of a packet (today's `preflightAgreementPacket`,
-//   src/lib/agreement-pdf.ts): the original MSA an offer reuses is executed with its archive open, and the rendered
+//   src/lib/agreement-pdf.ts): the original MSA an offer reuses, read by id whatever its status (today's read filtered
+//   it in SQL), is executed with its archive open, and the rendered
 //   sample packet leaves 1 MiB of room for the signer evidence under the 25 MiB copy limit. The offers area answers
 //   either refusal as a packet that is not ready (its send's 400), never with this sentence.
 // Pure: the time and the attempt id are inputs.
@@ -169,16 +170,27 @@ export class PreflightRefused extends Data.TaggedError("PreflightRefused")<{
 	}
 }
 
-/** The preflight's original MSA: the one the offer reuses, read only while it is executed and its archive is open. */
+/** The original MSA an offer reuses, as read (any status; the rule decides whether the preflight may use it). */
+export type PreflightOriginal = {
+	readonly status: string;
+	readonly archive_closed_at: string | null;
+};
+
+/** The preflight's original MSA: the one the offer reuses, usable only while it is executed and its archive is open. */
 export const preflightOriginal = alwaysWrites({
 	name: "preflight: the original MSA the offer reuses is there",
-	given: (_request: null, facts: { readonly original: object | null }) => facts,
+	given: (
+		_request: null,
+		facts: { readonly original: PreflightOriginal | null },
+	) => facts,
 	refusals: [
 		unless(
 			term(
 				"the reused MSA is executed and its archive is open",
-				(given: { readonly original: object | null }) =>
-					given.original !== null,
+				(given: { readonly original: PreflightOriginal | null }) =>
+					given.original !== null &&
+					given.original.status === "executed" &&
+					given.original.archive_closed_at === null,
 			),
 			() => new PreflightRefused({ problem: "Original MSA unavailable." }),
 		),

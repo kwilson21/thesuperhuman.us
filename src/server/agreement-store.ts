@@ -2406,16 +2406,13 @@ export const readPacketDocuments = (
 
 /**
  * Plain read, the send's preflight (today's `preflightAgreementPacket`, src/lib/agreement-pdf.ts): the original MSA an
- * offer reuses, every column, only while it is executed and its archive is open; null otherwise. The preflight renders it
- * in place of the MSA the templates would make.
+ * offer reuses, every column, whatever its status; null when there is no such row. `preflightOriginal` judges whether
+ * it is executed with its archive open, which today's read filtered in SQL; the preflight renders it in place of the MSA
+ * the templates would make.
  */
 export const readPreflightMsa = (id: string) =>
 	readAll(PacketDocumentRow, (db) =>
-		db
-			.prepare(
-				"SELECT * FROM software_agreements WHERE id=? AND status='executed' AND archive_closed_at IS NULL",
-			)
-			.bind(id),
+		db.prepare("SELECT * FROM software_agreements WHERE id=?").bind(id),
 	).pipe(Effect.map((rows): PacketDocument | null => rows[0] ?? null));
 
 /**
