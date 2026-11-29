@@ -1,6 +1,7 @@
 // Which sessions a visitor of the agreement routes holds. A session is a row the store reads by the hash of the cookie's
-// token; whether it still counts (not expired, not revoked, and for a signing session the offer is still being signed) is
-// decided here, from the plain columns the store read, so the store's statements decide nothing. Pure.
+// token; whether it still counts (not expired, not revoked, read for an offer it is that offer's, and for a signing
+// session the offer is still being signed) is decided here, from the plain columns the store read, so the store's
+// statements decide nothing. Pure.
 import * as Data from "effect/Data";
 import { alwaysWrites, term, unless } from "../terms";
 
@@ -46,6 +47,35 @@ export const openSession = alwaysWrites({
 			term(
 				"the session was not revoked",
 				(given: OpenGiven) => given.session.revoked_at === null,
+			),
+			() => new SessionNotOpen(),
+		),
+	],
+	writes: (given) => given.session,
+	writesText: "the session, as the visitor holds it",
+});
+
+type OfferGiven = {
+	readonly session: StoredAgreementSession;
+	readonly offerId: string;
+};
+
+/**
+ * A session read for an offer counts only when it is that offer's. It is decided on the session alone, before the offer it
+ * names is read, as today's `agreementSession` (src/lib/agreement-access.ts) compared it: another offer's session is
+ * none, and its offer is never read.
+ */
+export const sessionOfOffer = alwaysWrites({
+	name: "keep a session of the offer it was read for",
+	given: (
+		request: { readonly offerId: string },
+		facts: StoredAgreementSession,
+	): OfferGiven => ({ session: facts, offerId: request.offerId }),
+	refusals: [
+		unless(
+			term(
+				"the session is the offer's",
+				(given: OfferGiven) => given.session.offer_id === given.offerId,
 			),
 			() => new SessionNotOpen(),
 		),
