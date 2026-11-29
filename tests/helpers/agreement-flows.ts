@@ -10,11 +10,16 @@ import type { SigningCertificate } from "~/lib/agreement-artifacts";
 import { siteOrigin } from "~/lib/site-origin.mjs";
 import type { PacketAgreement } from "~/lib/software-agreements";
 import type { SoftwareOffer } from "~/lib/software-offers";
+import type { AgreementKind } from "~/lib/agreement-templates";
 import {
 	liveAgreementMail,
 	liveAgreementPacket,
 } from "~/server/agreement-services";
 import { countersignAndStore } from "~/server/flows/agreement-countersign";
+import {
+	cleanupAccess,
+	publishTemplateVersion,
+} from "~/server/flows/agreement-templates";
 import {
 	deliverCopies,
 	deliverNotices,
@@ -27,6 +32,7 @@ import type {
 	NamedDocument,
 	RequestOfferRow,
 } from "~/server/rules/agreement-countersign";
+import { LabelUsed } from "~/server/rules/agreement-templates";
 import { AudioBucket, MusicDb } from "~/server/services";
 
 /** A renderer as the packet service calls it. */
@@ -151,3 +157,48 @@ export const countersignOf = (
 		),
 	);
 };
+
+/**
+ * Publishes a template version (`publishTemplateVersion`, the flow POST /api/owner/agreements runs), confirmed, as today's
+ * `publishTemplate` took it: answers the id, hash, version and label, or rejects with an Error whose message is the
+ * refusal's sentence (the label race the route answers with `LabelUsed`'s), or its name when it has none.
+ */
+export const publishTemplateOf = (
+	db: D1Database,
+	kind: AgreementKind,
+	text: string,
+	expectedVersion: number,
+	actor: string,
+	label: { versionLabel: string; sourceRevision?: string | null },
+) =>
+	Effect.runPromise(
+		publishTemplateVersion({
+			kind,
+			text,
+			confirmed: true,
+			versionLabel: label.versionLabel,
+			sourceRevision: label.sourceRevision ?? undefined,
+			expectedVersion,
+			actor,
+			...clock,
+		}).pipe(
+			Effect.catchTags({
+				SaveKeptChanging: () =>
+					Effect.fail(
+						new LabelUsed({ versionLabel: label.versionLabel, kind }),
+					),
+			}),
+			Effect.mapError(
+				(refusal) => new Error("say" in refusal ? refusal.say : refusal._tag),
+			),
+			Effect.provideService(MusicDb, db),
+		),
+	);
+
+/** The signing sessions and links 30 days past their end, deleted (`cleanupAccess`), as today's `cleanupAgreementAccess`. */
+export const cleanupAccessOf = (db: D1Database) =>
+	Effect.runPromise(
+		cleanupAccess({ now: () => new Date() }).pipe(
+			Effect.provideService(MusicDb, db),
+		),
+	);

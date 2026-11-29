@@ -108,11 +108,12 @@ export async function agreementRequest(request: Request, max = 16384) {
 	return musicRequest(request, max);
 }
 
-export async function nativeAgreementResponse(
+/** A native form post's success, as a 303 back to `path`; anything else as it is. Plain work, nothing awaited. */
+export function nativeAgreementResponse(
 	request: Request,
 	response: Response,
 	path: string,
-) {
+): Response {
 	if (
 		!request.headers
 			.get("content-type")

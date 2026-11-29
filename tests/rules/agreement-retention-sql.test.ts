@@ -3,7 +3,6 @@ import type { SQLInputValue } from "node:sqlite";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanupAgreementAccess } from "~/lib/agreement-access";
 import { canonicalJson, hashBytes } from "~/lib/agreement-artifacts";
 import { previewAgreementRetention } from "~/lib/agreement-retention";
 import { softwareGuard } from "~/lib/software-guard";
@@ -60,7 +59,8 @@ import { fakeR2Bucket } from "../helpers/r2";
 import { sqliteD1 } from "../helpers/sqlite-d1";
 
 // The retention rules decide from plain rows what today's SQL decides (src/lib/agreement-retention.ts) and what the
-// clean-up's DELETE statements choose (`cleanupAgreementAccess`, src/lib/agreement-access.ts). This holds them to that SQL
+// clean-up's DELETE statements choose (`cleanupAgreementAccess`, src/lib/agreement-access.ts, copied below as it was when
+// the owner route's clean-up ran on its flow). This holds them to that SQL
 // on sqlite with the real schema (db/music.sql, foreign keys off so any shape can be stored): the preview's eligibility
 // query, the shared-attachment and active-offer lookups, the unattached query and the orphan reference check; and A25,
 // the guards the apply's batches keep (the project evidence, the agreement still eligible with the same text, each object,
@@ -1683,6 +1683,24 @@ describe("the access clean-up and today's DELETE statements", () => {
 		revoked_at: revokedAt,
 		csrf_nonce: "nonce",
 	});
+
+	/** Today's `cleanupAgreementAccess`, as it was: its cutoff from the clock, then its two DELETEs in one batch. */
+	async function cleanupAgreementAccess(database: D1Database) {
+		const before = new Date(Date.now() - 30 * 86400000).toISOString();
+
+		await database.batch([
+			database
+				.prepare(
+					"DELETE FROM software_agreement_sessions WHERE expires_at<? OR revoked_at<?",
+				)
+				.bind(before, before),
+			database
+				.prepare(
+					"DELETE FROM software_agreement_links WHERE expires_at<? AND NOT EXISTS(SELECT 1 FROM software_agreement_sessions s WHERE s.link_id=software_agreement_links.id)",
+				)
+				.bind(before),
+		]);
+	}
 
 	async function sameCleanup(world: Seed) {
 		store(world);

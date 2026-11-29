@@ -8,9 +8,6 @@ import {
 	renderAgreement,
 	sampleAgreementValues,
 	templateFields,
-	publishTemplate,
-	templateVersion,
-	compareWithPrevious,
 	templateVersionLabel,
 } from "~/lib/agreement-templates";
 import {
@@ -42,6 +39,7 @@ import {
 } from "~/server/agreement-services";
 import { downloadSignedCopy } from "~/server/flows/agreement-download";
 import { requestArchiveLink } from "~/server/flows/agreement-link";
+import { readTemplateVersionOf } from "~/server/flows/agreement-templates";
 import { storeDraft } from "~/server/flows/signing-draft";
 import { DraftRefused } from "~/server/rules/signing-draft";
 import { reviewAndStore } from "~/server/flows/signing-review";
@@ -66,10 +64,12 @@ import type { TestRuntime } from "../helpers/runtime";
 import { readJson } from "../helpers/json";
 import { fakeR2Bucket } from "../helpers/r2";
 import {
+	cleanupAccessOf,
 	countersignOf,
 	deliverCopiesOf,
 	deliverNoticesOf,
 	preparePacketOf,
+	publishTemplateOf,
 	recoverAttemptOf,
 } from "../helpers/agreement-flows";
 import { sqliteD1 } from "../helpers/sqlite-d1";
@@ -186,7 +186,7 @@ beforeEach(async () => {
 		"UPDATE software_signing_settings SET software_signing_enabled=1; INSERT INTO owner_requests(id,kind,name,email,summary,status,created_at,updated_at) VALUES('r','software','Example','client@example.com','Tool','reviewed','now','now');",
 	);
 
-	const msa = await publishTemplate(
+	const msa = await publishTemplateOf(
 			db,
 			"msa",
 			synthetic("msa"),
@@ -194,7 +194,7 @@ beforeEach(async () => {
 			"owner@example.com",
 			{ versionLabel: "v1" },
 		),
-		sow = await publishTemplate(
+		sow = await publishTemplateOf(
 			db,
 			"sow",
 			synthetic("sow"),
@@ -718,12 +718,12 @@ it("enforces dates, milestone counts, invoice duration and owner default semanti
 
 it("pins immutable templates with publication CAS", async () => {
 	await expect(
-		publishTemplate(db, "msa", revised("msa"), 0, "owner", {
+		publishTemplateOf(db, "msa", revised("msa"), 0, "owner", {
 			versionLabel: "v2",
 		}),
 	).rejects.toThrow();
 	const original = (await offer())!.msa_template_id;
-	await publishTemplate(db, "msa", revised("msa"), 1, "owner", {
+	await publishTemplateOf(db, "msa", revised("msa"), 1, "owner", {
 		versionLabel: "v2",
 	});
 	expect((await offer())!.msa_template_id).toBe(original);
@@ -735,7 +735,7 @@ it("pins immutable templates with publication CAS", async () => {
 });
 
 it("stores the version label and a trimmed source revision, and an empty revision as NULL", async () => {
-	const first = await publishTemplate(
+	const first = await publishTemplateOf(
 		db,
 		"msa",
 		revised("msa"),
@@ -763,7 +763,7 @@ it("stores the version label and a trimmed source revision, and an empty revisio
 		version_label: "2.0.1-rc",
 		source_revision: "synthetic-revision",
 	});
-	await publishTemplate(
+	await publishTemplateOf(
 		db,
 		"msa",
 		`${revised("msa")}\nSecond revision.`,
@@ -787,21 +787,28 @@ it("accepts dotted, dashed and dated labels and refuses missing, spaced, slashed
 	for (const versionLabel of ["", "v 1", "v1/2", "a".repeat(41)])
 		expect(
 			await failure(
-				publishTemplate(db, "msa", revised("msa"), 1, "owner@example.com", {
+				publishTemplateOf(db, "msa", revised("msa"), 1, "owner@example.com", {
 					versionLabel,
 				}),
 			),
 		).toBe(labelRefusal);
 	expect(
 		(
-			await publishTemplate(db, "msa", revised("msa"), 1, "owner@example.com", {
-				versionLabel: "v2026-09-30",
-			})
+			await publishTemplateOf(
+				db,
+				"msa",
+				revised("msa"),
+				1,
+				"owner@example.com",
+				{
+					versionLabel: "v2026-09-30",
+				},
+			)
 		).versionLabel,
 	).toBe("v2026-09-30");
 	expect(
 		(
-			await publishTemplate(
+			await publishTemplateOf(
 				db,
 				"msa",
 				`${revised("msa")}\nSecond revision.`,
@@ -816,21 +823,21 @@ it("accepts dotted, dashed and dated labels and refuses missing, spaced, slashed
 it("refuses identical text before duplicate labels, and refuses a label already used within one kind", async () => {
 	expect(
 		await failure(
-			publishTemplate(db, "msa", synthetic("msa"), 1, "owner@example.com", {
+			publishTemplateOf(db, "msa", synthetic("msa"), 1, "owner@example.com", {
 				versionLabel: "v1",
 			}),
 		),
 	).toBe("This text matches v1. Nothing to publish.");
 	expect(
 		await failure(
-			publishTemplate(db, "msa", revised("msa"), 1, "owner@example.com", {
+			publishTemplateOf(db, "msa", revised("msa"), 1, "owner@example.com", {
 				versionLabel: "v1",
 			}),
 		),
 	).toBe("v1 is already used for the MSA. Choose another label.");
 	expect(
 		await failure(
-			publishTemplate(db, "sow", revised("sow"), 1, "owner@example.com", {
+			publishTemplateOf(db, "sow", revised("sow"), 1, "owner@example.com", {
 				versionLabel: "v1",
 			}),
 		),
@@ -840,7 +847,7 @@ it("refuses identical text before duplicate labels, and refuses a label already 
 it("refuses text that matches the current version once line endings are normalized", async () => {
 	expect(
 		await failure(
-			publishTemplate(
+			publishTemplateOf(
 				db,
 				"msa",
 				synthetic("msa").replace(/\n/g, "\r\n"),
@@ -854,12 +861,12 @@ it("refuses text that matches the current version once line endings are normaliz
 
 it("allows the same label on both kinds", async () => {
 	await expect(
-		publishTemplate(db, "msa", revised("msa"), 1, "owner@example.com", {
+		publishTemplateOf(db, "msa", revised("msa"), 1, "owner@example.com", {
 			versionLabel: "v2",
 		}),
 	).resolves.toMatchObject({ version: 2, versionLabel: "v2" });
 	await expect(
-		publishTemplate(db, "sow", revised("sow"), 1, "owner@example.com", {
+		publishTemplateOf(db, "sow", revised("sow"), 1, "owner@example.com", {
 			versionLabel: "v2",
 		}),
 	).resolves.toMatchObject({ version: 2, versionLabel: "v2" });
@@ -877,7 +884,7 @@ it("reports a label race caught by the unique index with the same refusal", asyn
 
 	expect(
 		await failure(
-			publishTemplate(raced, "msa", revised("msa"), 1, "owner@example.com", {
+			publishTemplateOf(raced, "msa", revised("msa"), 1, "owner@example.com", {
 				versionLabel: "v2",
 			}),
 		),
@@ -900,22 +907,33 @@ it("labels an unlabeled template with the first ten characters of its publicatio
 });
 
 it("returns a version by number and compares it only with the version before it", async () => {
-	await publishTemplate(db, "msa", revised("msa"), 1, "owner@example.com", {
+	await publishTemplateOf(db, "msa", revised("msa"), 1, "owner@example.com", {
 		versionLabel: "v2",
 	});
 
-	const first = await templateVersion(db, "msa", 1),
-		second = await templateVersion(db, "msa", 2);
+	const version = (number: number) =>
+		Effect.runPromise(
+			readTemplateVersionOf({ kind: "msa", version: number }).pipe(
+				Effect.match({
+					onFailure: (refusal) => refusal._tag,
+					onSuccess: (answer) => answer,
+				}),
+				Effect.provideService(MusicDb, db),
+			),
+		);
+
+	const first = await version(1),
+		second = await version(2);
 
 	expect(first).toMatchObject({
 		version: 1,
-		version_label: "v1",
+		label: "v1",
 		text: synthetic("msa"),
+		compare: null,
 	});
-	expect(await templateVersion(db, "msa", 3)).toBeNull();
-	expect(await compareWithPrevious(db, first!)).toBeNull();
+	expect(await version(3)).toBe("VersionNotFound");
 	const lines = synthetic("msa").split("\n");
-	expect(await compareWithPrevious(db, second!)).toEqual({
+	expect(second).toHaveProperty("compare", {
 		label: "v1",
 		rows: [
 			{ kind: "removed", text: lines[0] },
@@ -1746,12 +1764,11 @@ it("records business authority in the single explicit consent statement", () => 
 });
 
 it("removes expired access data while retaining signature verification evidence", async () => {
-	const { cleanupAgreementAccess } = await import("~/lib/agreement-access");
 	await signed();
 	sql.exec(
 		"UPDATE software_agreement_sessions SET expires_at='2020-01-01';UPDATE software_agreement_links SET expires_at='2020-01-01';",
 	);
-	await cleanupAgreementAccess(db);
+	await cleanupAccessOf(db);
 	expect(
 		sql.prepare("SELECT count(*) n FROM software_agreement_sessions").get().n,
 	).toBe(0);
@@ -5556,7 +5573,7 @@ it.each(["executed", "abandoned"])(
 );
 
 it("stores each pinned version label and the source revision on the agreement values", async () => {
-	const pinned = await publishTemplate(
+	const pinned = await publishTemplateOf(
 		db,
 		"msa",
 		revised("msa"),
@@ -5602,7 +5619,7 @@ it("keeps the reused MSA label on a new SOW when the offer pins a newer MSA temp
 		new TextEncoder().encode("%PDF-synthetic"),
 	);
 
-	const newer = await publishTemplate(
+	const newer = await publishTemplateOf(
 		db,
 		"msa",
 		revised("msa"),
@@ -5657,7 +5674,7 @@ it("keeps the reused MSA label on a new SOW when the offer pins a newer MSA temp
 });
 
 it("certificates carry each document's own version label when the MSA and SOW labels differ", async () => {
-	const later = await publishTemplate(
+	const later = await publishTemplateOf(
 		db,
 		"sow",
 		revised("sow"),
@@ -5691,7 +5708,7 @@ it("certificates carry each document's own version label when the MSA and SOW la
 });
 
 it("certificates carry each document's own source revision, not the MSA's", async () => {
-	const msa = await publishTemplate(
+	const msa = await publishTemplateOf(
 		db,
 		"msa",
 		revised("msa"),
@@ -5700,7 +5717,7 @@ it("certificates carry each document's own source revision, not the MSA's", asyn
 		{ versionLabel: "v2026-11-01", sourceRevision: "MSA rev 7" },
 	);
 
-	const sow = await publishTemplate(
+	const sow = await publishTemplateOf(
 		db,
 		"sow",
 		revised("sow"),
@@ -5803,7 +5820,7 @@ it("certificates read older stored values from the template rows, and blank sour
 });
 
 it("keeps a returning client on the executed MSA after a newer MSA is published, and leaves the signed agreements unchanged", async () => {
-	const executed = await publishTemplate(
+	const executed = await publishTemplateOf(
 		db,
 		"msa",
 		revised("msa"),
@@ -5838,7 +5855,7 @@ it("keeps a returning client on the executed MSA after a newer MSA is published,
 
 	const before = signedRows();
 
-	const newer = await publishTemplate(
+	const newer = await publishTemplateOf(
 		db,
 		"msa",
 		synthetic("msa") + "\nRevised after the first signature.\n",
@@ -5898,7 +5915,7 @@ it("keeps a returning client on the executed MSA after a newer MSA is published,
 });
 
 it("gives a different client with no executed MSA the current MSA, and leaves the first client executed MSA unchanged", async () => {
-	const executed = await publishTemplate(
+	const executed = await publishTemplateOf(
 		db,
 		"msa",
 		revised("msa"),
@@ -5937,7 +5954,7 @@ it("gives a different client with no executed MSA the current MSA, and leaves th
 
 	const before = firstRows();
 
-	const current = await publishTemplate(
+	const current = await publishTemplateOf(
 		db,
 		"msa",
 		synthetic("msa") + "\nCurrent terms.\n",

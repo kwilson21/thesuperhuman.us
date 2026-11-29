@@ -1018,7 +1018,7 @@ async function tour() {
 }
 
 describe("the block's SQL against the golden corpora", () => {
-	it("runs only texts today's routes ran, and the changed and added texts listed", async () => {
+	it("runs only texts the routes ran, and the changed and added texts listed", async () => {
 		const { texts } = recorded();
 		const ran = await tour();
 
@@ -1031,16 +1031,13 @@ describe("the block's SQL against the golden corpora", () => {
 			[...ran.texts].filter((text) => !texts.has(text) && !listed.has(text)),
 		).toEqual([]);
 
-		for (const change of CHANGED) {
+		// Once a route runs on its flow, its re-recorded corpus holds the changed and added texts too, and no longer the old
+		// ones; the hook checks below hold each change to the patterns that picked its old text.
+		for (const change of CHANGED)
 			expect(ran.texts.has(change.new), change.why).toBe(true);
-			expect(texts.has(change.old), change.why).toBe(true);
-			expect(texts.has(change.new), change.why).toBe(false);
-		}
 
-		for (const added of ADDED) {
+		for (const added of ADDED)
 			expect(ran.texts.has(added.sql), added.why).toBe(true);
-			expect(texts.has(added.sql), added.why).toBe(false);
-		}
 	});
 
 	it("runs each write batch's statements in the order today's routes ran them", async () => {
