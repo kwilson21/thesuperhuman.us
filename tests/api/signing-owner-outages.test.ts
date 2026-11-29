@@ -663,11 +663,11 @@ describe("PUT /api/owner/requests/[id]/agreement-attachments", () => {
 		});
 	});
 
-	it("answers a failed read of the request after a refused batch 500, logged once", async () => {
+	it("answers a failed read of the request (read just before the batch) 500, logged once", async () => {
 		const record = await run(
 			UPLOAD,
 			uploadCase(rows.softwareRequest("r1", { status: "withdrawn" }), {
-				...failing(/^SELECT kind FROM owner_requests/),
+				...failing(/^SELECT kind,status FROM owner_requests/),
 			}),
 		);
 
@@ -802,7 +802,7 @@ describe("GET /api/owner/agreements/[id]/file", () => {
 			"the agreement query",
 			/FROM software_agreements a JOIN software_agreement_clients/,
 		],
-		["the artifact query", /SELECT \* FROM software_agreement_artifacts/],
+		["the artifact query", /FROM software_agreement_artifacts WHERE/],
 	])(
 		"answers a failed read (%s) 500 with its sentence, logged once (B2)",
 		async (_name, on) => {

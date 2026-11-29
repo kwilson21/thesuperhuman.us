@@ -32,7 +32,6 @@ import { canonicalAgreementRequest } from "~/lib/agreement-host";
 import { hashBytes, type SigningCertificate } from "~/lib/agreement-artifacts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
-import { agreementDownload } from "~/lib/agreement-download";
 import {
 	liveAgreementAllowance,
 	liveAgreementMail,
@@ -70,6 +69,7 @@ import {
 	countersignOf,
 	deliverCopiesOf,
 	deliverNoticesOf,
+	ownerCopyOf,
 	preparePacketOf,
 	previewRetentionOf,
 	publishTemplateOf,
@@ -1145,8 +1145,8 @@ it("countersigns identical hashes atomically and blocks start until artifact and
 		expect(payload.text).not.toContain(`Receipt: ${id}\n`);
 	}
 
-	const unexpected = vi.fn();
-	const ownerCopy = await agreementDownload(env, id, { unexpected });
+	const unexpected = vi.spyOn(console, "error");
+	const ownerCopy = await ownerCopyOf(env, id);
 	expect(ownerCopy.status).toBe(200);
 	expect(unexpected).not.toHaveBeenCalled();
 	expect(await visitorDownload(id)).toEqual({ refused: "SignInFirst" });
@@ -1469,8 +1469,8 @@ it("refuses to serve a retained signed PDF whose bytes no longer match its diges
 
 	if (!artifact.pdf_key) throw new Error("The agreement has no stored PDF.");
 	bucketData.set(artifact.pdf_key, new TextEncoder().encode("%PDF-changed"));
-	const unexpected = vi.fn();
-	const response = await agreementDownload(env, id, { unexpected });
+	const unexpected = vi.spyOn(console, "error");
+	const response = await ownerCopyOf(env, id);
 	expect(response.status).toBe(503);
 	expect(await response.text()).toMatch(/integrity check/i);
 	expect(unexpected).not.toHaveBeenCalled();
