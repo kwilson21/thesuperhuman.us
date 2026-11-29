@@ -105,9 +105,7 @@ export const ownerAgreementAction = (asked: OwnerAgreementAsked) =>
 		const at = asked.now().toISOString();
 
 		const offers =
-			asked.requestId === null
-				? []
-				: yield* readRequestOffers(asked.requestId);
+			asked.requestId === null ? [] : yield* readRequestOffers(asked.requestId);
 
 		yield* actionOf(asked, at, offers);
 
