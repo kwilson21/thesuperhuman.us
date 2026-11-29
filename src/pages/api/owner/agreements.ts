@@ -2,11 +2,6 @@ import type { APIRoute } from "astro";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import {
-	previewAgreementRetention,
-	applyAgreementRetention,
-	type RetentionManifest,
-} from "~/lib/agreement-retention";
-import {
 	nativeAgreementRoute,
 	agreementRequest,
 	nativeAgreementResponse,
@@ -15,12 +10,13 @@ import {
 	agreementJson,
 	ownerAgreementsFailed,
 	ownerAgreementsUnavailable,
+	retentionUnavailable,
 } from "~/lib/agreement-access";
-import { classifyFailure, logUnexpected } from "~/server/failure";
 import {
 	type OwnerAgreementsCommand,
 	readOwnerAgreementsCommand,
 } from "~/server/agreement-input";
+import type { CanonicalJson } from "~/lib/agreement-artifacts";
 import { loggedAnswer } from "~/server/answers";
 import {
 	cleanupAccess,
@@ -30,6 +26,10 @@ import {
 	saveContractorConfig,
 	saveSigningSetting,
 } from "~/server/flows/agreement-templates";
+import {
+	applyRetention,
+	previewRetention,
+} from "~/server/flows/agreement-retention";
 import { LabelUsed, NOT_SAVED } from "~/server/rules/agreement-templates";
 import { runRoute } from "~/server/run";
 import { bindingsOrUnavailable } from "~/server/services";
@@ -38,7 +38,8 @@ import { bindingsOrUnavailable } from "~/server/services";
 // database, the body (120,000 bytes), the command (Effect Schema, `readOwnerAgreementsCommand`); then the action's flow
 // (src/server/flows/agreement-templates.ts), whose every refusal is mapped to today's answer and whose store or hash
 // failure is the route's fixed 500, logged once as "Owner agreements" (docs/plans/2026-11-signing-conversion.md,
-// section 5). The retention preview and apply keep today's code.
+// section 5). The retention preview and apply (src/server/flows/agreement-retention.ts) also need the bucket and the
+// retention binding id, without which they answer 503 "Retention storage identity is not configured.", as today.
 
 export const prerender = false;
 
@@ -190,51 +191,46 @@ const post: APIRoute = async ({ request, locals }) => {
 			ownerAgreementsFailed,
 		);
 
-	try {
-		if (!env.AUDIO || !env.AGREEMENT_RETENTION_BINDING_ID)
-			return agreementJson(
-				{ ok: false, error: "Retention storage identity is not configured." },
-				503,
-			);
+	const retention = bindingsOrUnavailable(env, ["MUSIC_DB", "AUDIO"]);
 
-		if (c.action === "retention-preview")
-			return agreementJson({
-				ok: true,
-				manifest: await previewAgreementRetention(
-					db,
-					env.AUDIO,
-					env.AGREEMENT_RETENTION_BINDING_ID,
-				),
-			});
-		// SAFETY: c.manifest is unparsed input, but applyAgreementRetention throws before any delete unless the manifest's version, binding, age and array sizes pass and it matches a fresh scan.
-		await applyAgreementRetention(
-			db,
-			env.AUDIO,
-			env.AGREEMENT_RETENTION_BINDING_ID,
-			c.manifest as RetentionManifest,
-		);
+	if (!retention.ok || !env.AGREEMENT_RETENTION_BINDING_ID)
+		return retentionUnavailable();
 
-		return nativeAgreementResponse(
-			request,
-			agreementJson({ ok: true }),
-			"/owner/agreements",
-		);
-	} catch (error) {
-		const failure = classifyFailure(error);
+	const binding = env.AGREEMENT_RETENTION_BINDING_ID;
 
-		if (failure.kind === "unexpected") logUnexpected("Owner agreements", error);
-
-		return agreementJson(
-			{
-				ok: false,
-				error:
-					failure.kind === "sentence"
-						? failure.say
-						: "The agreement could not be saved.",
-			},
-			failure.kind === "unexpected" ? 500 : 409,
-		);
-	}
+	return runRoute(
+		retention.services,
+		(c.action === "retention-preview"
+			? previewRetention({ binding, now: new Date() }).pipe(
+					Effect.map((manifest) => agreementJson({ ok: true, manifest })),
+				)
+			: applyRetention({
+					binding,
+					now: new Date(),
+					// SAFETY: the body is what `agreementRequest` parsed (JSON, or a form's text fields), so the manifest is a JSON
+					// value or absent; `manifestUsable` refuses anything that is not the manifest's shape.
+					manifest: c.manifest as CanonicalJson,
+					newId: () => crypto.randomUUID(),
+				}).pipe(Effect.map(() => done(request)))
+		).pipe(
+			Effect.catchTags({
+				ManifestStale: said(409),
+				ArchiveChanged: said(409),
+				ListedObjectGone: said(409),
+				ObjectChanged: said(409),
+				UnattachedChanged: said(409),
+				OrphanChanged: said(409),
+				GuardRefused: notSaved,
+				AgreementStoreFailed: (failure) => failed(failure.failure),
+				RetentionBucketFailed: (failure) => failed(failure.failure),
+				BucketListFailed: (failure) => failed(failure.failure),
+				BucketDeleteFailed: (failure) => failed(failure.failure),
+				ManifestUnreadable: (failure) => failed(failure.failure),
+				HashFailed: (failure) => failed(failure.failure),
+			}),
+		),
+		ownerAgreementsFailed,
+	);
 };
 
 export const POST = nativeAgreementRoute(

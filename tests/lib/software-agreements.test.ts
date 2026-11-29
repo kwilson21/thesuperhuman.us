@@ -59,16 +59,19 @@ import {
 } from "~/lib/agreement-draft";
 import type { OwnerRequest } from "~/lib/owner-model";
 import type { APIContext } from "astro";
+import { boundQuery } from "../helpers/d1";
 import { double, partial, fakeD1 } from "../helpers/doubles";
 import type { TestRuntime } from "../helpers/runtime";
 import { readJson } from "../helpers/json";
 import { fakeR2Bucket } from "../helpers/r2";
 import {
 	cleanupAccessOf,
+	applyRetentionOf,
 	countersignOf,
 	deliverCopiesOf,
 	deliverNoticesOf,
 	preparePacketOf,
+	previewRetentionOf,
 	publishTemplateOf,
 	recoverAttemptOf,
 } from "../helpers/agreement-flows";
@@ -165,6 +168,10 @@ const failure = (promise: Promise<unknown>) =>
 		() => "",
 		(error: Error) => error.message,
 	);
+
+/** Whether a batch writes: any of its statements is not a plain read (a guard is a SELECT, so it needs another statement). */
+const writes = (statements: D1PreparedStatement[]) =>
+	statements.some((statement) => !/^SELECT /.test(boundQuery(statement) ?? ""));
 
 const isText = (value: string | Uint8Array): value is string =>
 	typeof value === "string";
@@ -1592,10 +1599,6 @@ it("normalizes native Turnstile form submissions and enforces Origin", async () 
 });
 
 it("excludes open, held and in-use MSAs from the separate retention preview", async () => {
-	const { previewAgreementRetention } = await import(
-		"~/lib/agreement-retention"
-	);
-
 	const result = await signed(),
 		id = await countersignOf(
 			db,
@@ -1607,7 +1610,7 @@ it("excludes open, held and in-use MSAs from the separate retention preview", as
 		);
 
 	expect(
-		(await previewAgreementRetention(db, env.AUDIO, "test-storage")).agreements,
+		(await previewRetentionOf(db, env.AUDIO, "test-storage")).agreements,
 	).toEqual([]);
 	sql
 		.prepare(
@@ -1615,24 +1618,16 @@ it("excludes open, held and in-use MSAs from the separate retention preview", as
 		)
 		.run(id);
 	expect(
-		(await previewAgreementRetention(db, env.AUDIO, "test-storage")).agreements,
+		(await previewRetentionOf(db, env.AUDIO, "test-storage")).agreements,
 	).toEqual([]);
 	sql.prepare("UPDATE software_agreements SET legal_hold=0 WHERE id=?").run(id);
 
-	const manifest = await previewAgreementRetention(
-		db,
-		env.AUDIO,
-		"test-storage",
-	);
+	const manifest = await previewRetentionOf(db, env.AUDIO, "test-storage");
 
 	expect(manifest.agreements.map((a) => a.id)).toEqual([id]);
 });
 
 it("binds exact archive retention to storage and protects held records from stale review", async () => {
-	const { previewAgreementRetention, applyAgreementRetention } = await import(
-		"~/lib/agreement-retention"
-	);
-
 	const result = await signed(),
 		id = await countersignOf(
 			db,
@@ -1652,18 +1647,14 @@ it("binds exact archive retention to storage and protects held records from stal
 		new TextEncoder().encode("%PDF-retired"),
 	);
 
-	const manifest = await previewAgreementRetention(
-		db,
-		env.AUDIO,
-		"test-storage",
-	);
+	const manifest = await previewRetentionOf(db, env.AUDIO, "test-storage");
 
 	await expect(
-		applyAgreementRetention(db, env.AUDIO, "different", manifest),
+		applyRetentionOf(db, env.AUDIO, "different", manifest),
 	).rejects.toThrow();
 	sql.prepare("UPDATE software_agreements SET legal_hold=1 WHERE id=?").run(id);
 	await expect(
-		applyAgreementRetention(db, env.AUDIO, "test-storage", manifest),
+		applyRetentionOf(db, env.AUDIO, "test-storage", manifest),
 	).rejects.toThrow();
 	expect(
 		sql.prepare("SELECT id FROM software_agreements WHERE id=?").get(id),
@@ -1671,10 +1662,6 @@ it("binds exact archive retention to storage and protects held records from stal
 });
 
 it("deletes only the reviewed retired packet, closes archive access and keeps a safe receipt", async () => {
-	const { previewAgreementRetention, applyAgreementRetention } = await import(
-		"~/lib/agreement-retention"
-	);
-
 	const result = await signed(),
 		id = await countersignOf(
 			db,
@@ -1695,13 +1682,9 @@ it("deletes only the reviewed retired packet, closes archive access and keeps a 
 	);
 	bucketData.set("software/unrelated/visual.png", new Uint8Array([1]));
 
-	const manifest = await previewAgreementRetention(
-		db,
-		env.AUDIO,
-		"test-storage",
-	);
+	const manifest = await previewRetentionOf(db, env.AUDIO, "test-storage");
 
-	await applyAgreementRetention(db, env.AUDIO, "test-storage", manifest);
+	await applyRetentionOf(db, env.AUDIO, "test-storage", manifest);
 	expect(
 		sql.prepare("SELECT id FROM software_agreements WHERE id=?").get(id),
 	).toBeUndefined();
@@ -1714,10 +1697,6 @@ it("deletes only the reviewed retired packet, closes archive access and keeps a 
 });
 
 it("expires an ended SOW once its project content has been deleted", async () => {
-	const { previewAgreementRetention, applyAgreementRetention } = await import(
-		"~/lib/agreement-retention"
-	);
-
 	const result = await signed(),
 		id = await countersignOf(
 			db,
@@ -1739,14 +1718,10 @@ it("expires an ended SOW once its project content has been deleted", async () =>
 		)
 		.run(id);
 
-	const manifest = await previewAgreementRetention(
-		db,
-		env.AUDIO,
-		"test-storage",
-	);
+	const manifest = await previewRetentionOf(db, env.AUDIO, "test-storage");
 
 	expect(manifest.agreements.map((a) => a.id)).toContain(id);
-	await applyAgreementRetention(db, env.AUDIO, "test-storage", manifest);
+	await applyRetentionOf(db, env.AUDIO, "test-storage", manifest);
 	expect(
 		sql
 			.prepare(
@@ -1975,16 +1950,12 @@ it("retires unsigned snapshots on link changes without blocking the next MSA rev
 		),
 	).toBe(true);
 
-	const { previewAgreementRetention, applyAgreementRetention } = await import(
-		"~/lib/agreement-retention"
-	);
-
-	let manifest = await previewAgreementRetention(db, env.AUDIO, "test-storage");
+	let manifest = await previewRetentionOf(db, env.AUDIO, "test-storage");
 	expect(manifest.agreements.map((a) => a.id)).toEqual([
 		old.documents.find((d) => d.kind === "sow")!.id,
 	]);
-	await applyAgreementRetention(db, env.AUDIO, "test-storage", manifest);
-	manifest = await previewAgreementRetention(db, env.AUDIO, "test-storage");
+	await applyRetentionOf(db, env.AUDIO, "test-storage", manifest);
+	manifest = await previewRetentionOf(db, env.AUDIO, "test-storage");
 	expect(manifest.agreements.map((a) => a.id)).toEqual([
 		old.documents.find((d) => d.kind === "msa")!.id,
 	]);
@@ -2243,10 +2214,6 @@ it.each(["executed", "abandoned"])(
 );
 
 it("fences archive cleanup against active work and rejects artifact claims after closure", async () => {
-	const { previewAgreementRetention } = await import(
-		"~/lib/agreement-retention"
-	);
-
 	const result = await signed();
 
 	const id = await countersignOf(
@@ -2268,9 +2235,9 @@ it("fences archive cleanup against active work and rejects artifact claims after
 			"UPDATE software_agreement_artifacts SET status='rendering' WHERE agreement_id=?",
 		)
 		.run(id);
-	expect(
-		(await previewAgreementRetention(db, env.AUDIO, "test")).agreements,
-	).toEqual([]);
+	expect((await previewRetentionOf(db, env.AUDIO, "test")).agreements).toEqual(
+		[],
+	);
 	sql
 		.prepare(
 			"UPDATE software_agreement_artifacts SET status='failed' WHERE agreement_id=?",
@@ -2281,16 +2248,16 @@ it("fences archive cleanup against active work and rejects artifact claims after
 			"UPDATE software_agreement_deliveries SET status='sending' WHERE agreement_id=?",
 		)
 		.run(id);
-	expect(
-		(await previewAgreementRetention(db, env.AUDIO, "test")).agreements,
-	).toEqual([]);
+	expect((await previewRetentionOf(db, env.AUDIO, "test")).agreements).toEqual(
+		[],
+	);
 	sql
 		.prepare(
 			"UPDATE software_agreement_deliveries SET status='pending' WHERE agreement_id=?",
 		)
 		.run(id);
 	expect(
-		(await previewAgreementRetention(db, env.AUDIO, "test")).agreements.map(
+		(await previewRetentionOf(db, env.AUDIO, "test")).agreements.map(
 			(a) => a.id,
 		),
 	).toContain(id);
@@ -2585,10 +2552,6 @@ it("reuses an MSA across two offers without importing the first SOW attachments"
 it.each([false, true])(
 	"cleans the last shared attachment reference while preserving a held reference (%s)",
 	async (held) => {
-		const { previewAgreementRetention, applyAgreementRetention } = await import(
-			"~/lib/agreement-retention"
-		);
-
 		await review();
 
 		const bytes = new Uint8Array([1, 2, 3]),
@@ -2629,11 +2592,7 @@ it.each([false, true])(
 				.prepare("UPDATE software_agreements SET legal_hold=1 WHERE id=?")
 				.run(ids[1]);
 
-		const manifest = await previewAgreementRetention(
-			db,
-			env.AUDIO,
-			"test-storage",
-		);
+		const manifest = await previewRetentionOf(db, env.AUDIO, "test-storage");
 
 		expect(
 			manifest.agreements
@@ -2646,7 +2605,7 @@ it.each([false, true])(
 				key,
 				sha256,
 			});
-		await applyAgreementRetention(db, env.AUDIO, "test-storage", manifest);
+		await applyRetentionOf(db, env.AUDIO, "test-storage", manifest);
 		expect(bucketData.has(key)).toBe(held);
 		expect(
 			Boolean(
@@ -2936,10 +2895,6 @@ it.each(["draft", "sent"])(
 			"~/lib/software-agreements"
 		);
 
-		const { previewAgreementRetention, applyAgreementRetention } = await import(
-			"~/lib/agreement-retention"
-		);
-
 		const bytes = new Uint8Array([1, 2, 3]),
 			key = "agreements/attachments/00000000-0000-4000-8000-000000000002.pdf",
 			sha256 = await hashBytes(bytes);
@@ -2966,24 +2921,16 @@ it.each(["draft", "sent"])(
 		]);
 		sql.prepare("UPDATE software_offers SET status=? WHERE id='o'").run(status);
 
-		const manifest = await previewAgreementRetention(
-			db,
-			env.AUDIO,
-			"test-storage",
-		);
+		const manifest = await previewRetentionOf(db, env.AUDIO, "test-storage");
 
 		expect(manifest.agreements).toHaveLength(1);
 		expect(manifest.agreements[0].objects).toEqual([]);
-		await applyAgreementRetention(db, env.AUDIO, "test-storage", manifest);
+		await applyRetentionOf(db, env.AUDIO, "test-storage", manifest);
 		expect(bucketData.has(key)).toBe(true);
 	},
 );
 
 it("refuses a stale attachment delete when a new live offer reference appears during apply", async () => {
-	const { previewAgreementRetention, applyAgreementRetention } = await import(
-		"~/lib/agreement-retention"
-	);
-
 	await review();
 
 	const bytes = new Uint8Array([1, 2, 3]),
@@ -2997,11 +2944,7 @@ it("refuses a stale attachment delete when a new live offer reference appears du
 		)
 		.run(JSON.stringify([{ key, sha256 }]));
 
-	const manifest = await previewAgreementRetention(
-		db,
-		env.AUDIO,
-		"test-storage",
-	);
+	const manifest = await previewRetentionOf(db, env.AUDIO, "test-storage");
 
 	expect(manifest.agreements[0].objects).toContainEqual({ key, sha256 });
 	const batch = db.batch.bind(db);
@@ -3030,7 +2973,7 @@ it("refuses a stale attachment delete when a new live offer reference appears du
 		return batch(statements);
 	});
 	await expect(
-		applyAgreementRetention(db, env.AUDIO, "test-storage", manifest),
+		applyRetentionOf(db, env.AUDIO, "test-storage", manifest),
 	).rejects.toThrow();
 	expect(bucketData.has(key)).toBe(true);
 	expect(
@@ -3045,10 +2988,6 @@ it("refuses a stale attachment delete when a new live offer reference appears du
 it.each(["draft-first", "retention-first"])(
 	"serializes attachment acquisition with retention reservation (%s)",
 	async (order) => {
-		const { previewAgreementRetention, applyAgreementRetention } = await import(
-			"~/lib/agreement-retention"
-		);
-
 		const { POST } = await import("~/pages/api/owner/requests/[id]/software");
 		await review();
 
@@ -3088,11 +3027,7 @@ it.each(["draft-first", "retention-first"])(
 			)
 			.run(JSON.stringify([attachment]));
 
-		const manifest = await previewAgreementRetention(
-			db,
-			env.AUDIO,
-			"test-storage",
-		);
+		const manifest = await previewRetentionOf(db, env.AUDIO, "test-storage");
 
 		const save = () =>
 			POST(
@@ -3124,13 +3059,19 @@ it.each(["draft-first", "retention-first"])(
 		if (order === "draft-first") {
 			expect((await save()).status).toBe(200);
 			await expect(
-				applyAgreementRetention(db, env.AUDIO, "test-storage", manifest),
+				applyRetentionOf(db, env.AUDIO, "test-storage", manifest),
 			).rejects.toThrow("Archive changed");
 			expect(bucketData.has(key)).toBe(true);
 		} else {
 			const batch = db.batch.bind(db);
-			vi.spyOn(db, "batch").mockImplementationOnce(async (statements) => {
+			let reserved = false;
+
+			// The apply's first batch that writes (its reads come in batches of their own): the reservation.
+			vi.spyOn(db, "batch").mockImplementation(async (statements) => {
 				const result = await batch(statements);
+
+				if (reserved || !writes(statements)) return result;
+				reserved = true;
 				expect((await save()).status).toBe(409);
 				expect(
 					sql
@@ -3140,7 +3081,7 @@ it.each(["draft-first", "retention-first"])(
 
 				return result;
 			});
-			await applyAgreementRetention(db, env.AUDIO, "test-storage", manifest);
+			await applyRetentionOf(db, env.AUDIO, "test-storage", manifest);
 			expect(bucketData.has(key)).toBe(false);
 			expect(
 				sql.prepare("SELECT id FROM software_agreement_attachments").get(),
@@ -3150,10 +3091,6 @@ it.each(["draft-first", "retention-first"])(
 );
 
 it("ignores malformed partial attachment entries in an unrelated draft during retention", async () => {
-	const { previewAgreementRetention } = await import(
-		"~/lib/agreement-retention"
-	);
-
 	await review();
 	sql
 		.prepare(
@@ -3170,21 +3107,13 @@ it("ignores malformed partial attachment entries in an unrelated draft during re
 		)
 		.run(JSON.stringify({ attachments: ["incomplete draft"] }));
 
-	const manifest = await previewAgreementRetention(
-		db,
-		env.AUDIO,
-		"test-storage",
-	);
+	const manifest = await previewRetentionOf(db, env.AUDIO, "test-storage");
 
 	expect(manifest.agreements).toHaveLength(1);
 	expect(manifest.agreements[0].objects).toHaveLength(1);
 });
 
 it("previews and removes only 30-day-old unattached uploads while preserving referenced and recent files", async () => {
-	const { previewAgreementRetention, applyAgreementRetention } = await import(
-		"~/lib/agreement-retention"
-	);
-
 	await review();
 	const now = new Date("2026-10-01T12:00:00Z");
 
@@ -3285,19 +3214,14 @@ it("previews and removes only 30-day-old unattached uploads while preserving ref
 			]),
 		);
 
-	const manifest = await previewAgreementRetention(
-		db,
-		env.AUDIO,
-		"test-storage",
-		now,
-	);
+	const manifest = await previewRetentionOf(db, env.AUDIO, "test-storage", now);
 
 	expect(manifest.unattached_attachments.map((item) => item.id)).toEqual([
 		"orphan",
 	]);
 	expect(manifest.orphan_attachments).toEqual([]);
 	expect(JSON.stringify(manifest)).not.toContain("Example");
-	await applyAgreementRetention(db, env.AUDIO, "test-storage", manifest, now);
+	await applyRetentionOf(db, env.AUDIO, "test-storage", manifest, now);
 	expect(bucketData.has("agreements/attachments/orphan.pdf")).toBe(false);
 	expect(
 		sql
@@ -3321,10 +3245,6 @@ it("previews and removes only 30-day-old unattached uploads while preserving ref
 });
 
 it("reserves an orphan attachment before storage deletion so a concurrent offer cannot lose it", async () => {
-	const { previewAgreementRetention, applyAgreementRetention } = await import(
-		"~/lib/agreement-retention"
-	);
-
 	await review();
 
 	const now = new Date("2026-10-01T12:00:00Z"),
@@ -3351,12 +3271,7 @@ it("reserves an orphan attachment before storage deletion so a concurrent offer 
 			"owner",
 		);
 
-	const manifest = await previewAgreementRetention(
-			db,
-			env.AUDIO,
-			"test-storage",
-			now,
-		),
+	const manifest = await previewRetentionOf(db, env.AUDIO, "test-storage", now),
 		batch = db.batch.bind(db);
 
 	vi.spyOn(db, "batch").mockImplementationOnce(async (statements) => {
@@ -3383,7 +3298,7 @@ it("reserves an orphan attachment before storage deletion so a concurrent offer 
 		return batch(statements);
 	});
 	await expect(
-		applyAgreementRetention(db, env.AUDIO, "test-storage", manifest, now),
+		applyRetentionOf(db, env.AUDIO, "test-storage", manifest, now),
 	).rejects.toThrow();
 	expect(bucketData.has(key)).toBe(true);
 	expect(
@@ -3396,10 +3311,6 @@ it("reserves an orphan attachment before storage deletion so a concurrent offer 
 });
 
 it("recovers an old private object after interruption between metadata removal and R2 deletion", async () => {
-	const { previewAgreementRetention, applyAgreementRetention } = await import(
-		"~/lib/agreement-retention"
-	);
-
 	await review();
 
 	const now = new Date("2026-10-01T12:00:00Z"),
@@ -3427,20 +3338,21 @@ it("recovers an old private object after interruption between metadata removal a
 			"owner",
 		);
 
-	const reviewed = await previewAgreementRetention(
-			db,
-			env.AUDIO,
-			"test-storage",
-			now,
-		),
+	const reviewed = await previewRetentionOf(db, env.AUDIO, "test-storage", now),
 		batch = db.batch.bind(db);
 
-	vi.spyOn(db, "batch").mockImplementationOnce(async (statements) => {
-		await batch(statements);
+	let interrupted = false;
+
+	// The apply's first batch that writes (its reads come in batches of their own): the metadata row's removal.
+	vi.spyOn(db, "batch").mockImplementation(async (statements) => {
+		const result = await batch(statements);
+
+		if (interrupted || !writes(statements)) return result;
+		interrupted = true;
 		throw new Error("Simulated interruption after metadata committed.");
 	});
 	await expect(
-		applyAgreementRetention(db, env.AUDIO, "test-storage", reviewed, now),
+		applyRetentionOf(db, env.AUDIO, "test-storage", reviewed, now),
 	).rejects.toThrow("Simulated interruption");
 	expect(
 		sql
@@ -3451,7 +3363,7 @@ it("recovers an old private object after interruption between metadata removal a
 	).toBeUndefined();
 	expect(bucketData.has(key)).toBe(true);
 
-	const recovered = await previewAgreementRetention(
+	const recovered = await previewRetentionOf(
 		db,
 		env.AUDIO,
 		"test-storage",
@@ -3461,15 +3373,11 @@ it("recovers an old private object after interruption between metadata removal a
 	expect(recovered.orphan_attachments).toEqual([
 		{ key, sha256, uploaded_at: "2026-08-01T00:00:00.000Z" },
 	]);
-	await applyAgreementRetention(db, env.AUDIO, "test-storage", recovered, now);
+	await applyRetentionOf(db, env.AUDIO, "test-storage", recovered, now);
 	expect(bucketData.has(key)).toBe(false);
 });
 
 it("restores retry metadata when private storage refuses orphan deletion", async () => {
-	const { previewAgreementRetention, applyAgreementRetention } = await import(
-		"~/lib/agreement-retention"
-	);
-
 	await review();
 
 	const now = new Date("2026-10-01T12:00:00Z"),
@@ -3496,18 +3404,13 @@ it("restores retry metadata when private storage refuses orphan deletion", async
 			"owner",
 		);
 
-	const manifest = await previewAgreementRetention(
-		db,
-		env.AUDIO,
-		"test-storage",
-		now,
-	);
+	const manifest = await previewRetentionOf(db, env.AUDIO, "test-storage", now);
 
 	vi.spyOn(env.AUDIO, "delete").mockRejectedValueOnce(
 		new Error("Storage is temporarily unavailable."),
 	);
 	await expect(
-		applyAgreementRetention(db, env.AUDIO, "test-storage", manifest, now),
+		applyRetentionOf(db, env.AUDIO, "test-storage", manifest, now),
 	).rejects.toThrow("Storage is temporarily unavailable.");
 	expect(bucketData.has(key)).toBe(true);
 	expect(
@@ -3518,14 +3421,9 @@ it("restores retry metadata when private storage refuses orphan deletion", async
 			.get(),
 	).toEqual({ id: "retry-attachment", object_key: key, sha256 });
 
-	const retry = await previewAgreementRetention(
-		db,
-		env.AUDIO,
-		"test-storage",
-		now,
-	);
+	const retry = await previewRetentionOf(db, env.AUDIO, "test-storage", now);
 
-	await applyAgreementRetention(db, env.AUDIO, "test-storage", retry, now);
+	await applyRetentionOf(db, env.AUDIO, "test-storage", retry, now);
 	expect(bucketData.has(key)).toBe(false);
 	expect(
 		sql
@@ -4416,10 +4314,6 @@ it.each(["draft", "sent"])(
 );
 
 it("bounds the attachment scan even when the archive has nothing eligible", async () => {
-	const { previewAgreementRetention } = await import(
-		"~/lib/agreement-retention"
-	);
-
 	const list = vi.fn(async () => {
 		if (list.mock.calls.length > 1) throw new Error("Unbounded scan");
 
@@ -4427,7 +4321,7 @@ it("bounds the attachment scan even when the archive has nothing eligible", asyn
 	});
 
 	env.AUDIO = fakeR2Bucket({ ...env.AUDIO, list });
-	await previewAgreementRetention(db, env.AUDIO, "local");
+	await previewRetentionOf(db, env.AUDIO, "local");
 	expect(list).toHaveBeenCalledTimes(1);
 	expect(list).toHaveBeenCalledWith(
 		expect.objectContaining({ prefix: "agreements/attachments/", limit: 100 }),
@@ -4711,10 +4605,6 @@ it.each(["agreement", "archive"])(
 );
 
 it("covers later orphan pages, wraps, and applies the reviewed page after another preview", async () => {
-	const { previewAgreementRetention, applyAgreementRetention } = await import(
-		"~/lib/agreement-retention"
-	);
-
 	const now = new Date("2026-10-01T12:00:00Z");
 
 	for (let i = 0; i < 101; i++) {
@@ -4726,47 +4616,27 @@ it("covers later orphan pages, wraps, and applies the reviewed page after anothe
 	const key = "agreements/attachments/z-orphan.pdf";
 	bucketData.set(key, new Uint8Array([2]));
 
-	const first = await previewAgreementRetention(
-		db,
-		env.AUDIO,
-		"test-storage",
-		now,
-	);
+	const first = await previewRetentionOf(db, env.AUDIO, "test-storage", now);
 
 	expect(first.orphan_scan_cursor).toBeNull();
 	expect(first.orphan_attachments).toEqual([]);
 
-	const second = await previewAgreementRetention(
-		db,
-		env.AUDIO,
-		"test-storage",
-		now,
-	);
+	const second = await previewRetentionOf(db, env.AUDIO, "test-storage", now);
 
 	expect(second.orphan_attachments.map((item) => item.key)).toEqual([key]);
 	expect(
-		(await previewAgreementRetention(db, env.AUDIO, "test-storage", now))
+		(await previewRetentionOf(db, env.AUDIO, "test-storage", now))
 			.orphan_attachments,
 	).toEqual(second.orphan_attachments);
-	await applyAgreementRetention(db, env.AUDIO, "test-storage", second, now);
+	await applyRetentionOf(db, env.AUDIO, "test-storage", second, now);
 
-	const wrapped = await previewAgreementRetention(
-		db,
-		env.AUDIO,
-		"test-storage",
-		now,
-	);
+	const wrapped = await previewRetentionOf(db, env.AUDIO, "test-storage", now);
 
 	expect(wrapped.orphan_scan_cursor).toBeNull();
 	expect(wrapped.orphan_attachments).toEqual([]);
 	expect(bucketData.has(key)).toBe(false);
 
-	const next = await previewAgreementRetention(
-		db,
-		env.AUDIO,
-		"test-storage",
-		now,
-	);
+	const next = await previewRetentionOf(db, env.AUDIO, "test-storage", now);
 
 	expect(next.orphan_scan_cursor).toBe(second.orphan_scan_cursor);
 });
@@ -4776,10 +4646,6 @@ it.each([
 	JSON.stringify({ version: 1, cursor: 42 }),
 	JSON.stringify({ version: 1, cursor: "damaged" }),
 ])("restarts a corrupted orphan cursor (%s)", async (marker) => {
-	const { previewAgreementRetention } = await import(
-		"~/lib/agreement-retention"
-	);
-
 	bucketData.set(
 		"agreements/retention/attachment-cursor.json",
 		new TextEncoder().encode(marker),
@@ -4787,53 +4653,41 @@ it.each([
 	const key = "agreements/attachments/orphan.pdf";
 	bucketData.set(key, new Uint8Array([2]));
 
-	const manifest = await previewAgreementRetention(
-		db,
-		env.AUDIO,
-		"test-storage",
-	);
+	const manifest = await previewRetentionOf(db, env.AUDIO, "test-storage");
 
 	expect(manifest.orphan_scan_cursor).toBeNull();
 	expect(manifest.orphan_attachments.map((item) => item.key)).toEqual([key]);
 });
 
 it("retries the same orphan page after storage refuses deletion", async () => {
-	const { previewAgreementRetention, applyAgreementRetention } = await import(
-		"~/lib/agreement-retention"
-	);
-
 	for (let i = 0; i < 101; i++)
 		bucketData.set(
 			`agreements/attachments/${String(i).padStart(3, "0")}.pdf`,
 			new Uint8Array([1]),
 		);
-	const first = await previewAgreementRetention(db, env.AUDIO, "test-storage");
+	const first = await previewRetentionOf(db, env.AUDIO, "test-storage");
 	expect(
-		(await previewAgreementRetention(db, env.AUDIO, "test-storage"))
+		(await previewRetentionOf(db, env.AUDIO, "test-storage"))
 			.orphan_attachments,
 	).toEqual(first.orphan_attachments);
 	vi.mocked(env.AUDIO.delete).mockRejectedValueOnce(
 		new Error("Storage unavailable"),
 	);
 	await expect(
-		applyAgreementRetention(db, env.AUDIO, "test-storage", first),
+		applyRetentionOf(db, env.AUDIO, "test-storage", first),
 	).rejects.toThrow("Storage unavailable");
 	expect(
-		(await previewAgreementRetention(db, env.AUDIO, "test-storage"))
+		(await previewRetentionOf(db, env.AUDIO, "test-storage"))
 			.orphan_attachments,
 	).toEqual(first.orphan_attachments);
-	await applyAgreementRetention(db, env.AUDIO, "test-storage", first);
+	await applyRetentionOf(db, env.AUDIO, "test-storage", first);
 	expect(
-		(await previewAgreementRetention(db, env.AUDIO, "test-storage"))
+		(await previewRetentionOf(db, env.AUDIO, "test-storage"))
 			.orphan_attachments,
 	).toHaveLength(1);
 });
 
 it("clears offer snapshots only when its last retained agreement is deleted", async () => {
-	const { previewAgreementRetention, applyAgreementRetention } = await import(
-		"~/lib/agreement-retention"
-	);
-
 	await signed();
 
 	const snapshot = () =>
@@ -4847,21 +4701,21 @@ it("clears offer snapshots only when its last retained agreement is deleted", as
 	sql.exec(
 		"UPDATE software_agreements SET status='abandoned',ended_at='2000-01-01',retain_until='2010-01-01' WHERE kind='sow'",
 	);
-	await applyAgreementRetention(
+	await applyRetentionOf(
 		db,
 		env.AUDIO,
 		"test-storage",
-		await previewAgreementRetention(db, env.AUDIO, "test-storage"),
+		await previewRetentionOf(db, env.AUDIO, "test-storage"),
 	);
 	expect(snapshot()).toEqual(original);
 	sql.exec(
 		"UPDATE software_agreements SET status='abandoned',ended_at='2000-01-01',retain_until='2010-01-01',terminated_at='2000-01-01'",
 	);
-	await applyAgreementRetention(
+	await applyRetentionOf(
 		db,
 		env.AUDIO,
 		"test-storage",
-		await previewAgreementRetention(db, env.AUDIO, "test-storage"),
+		await previewRetentionOf(db, env.AUDIO, "test-storage"),
 	);
 	expect(snapshot()).toEqual({
 		recipient_email_snapshot: null,
@@ -4928,10 +4782,6 @@ it("applies the same archive cooldown to known and unknown emails without storin
 });
 
 it("retains review agreements and pinned terms while any project references the offer", async () => {
-	const { previewAgreementRetention, applyAgreementRetention } = await import(
-		"~/lib/agreement-retention"
-	);
-
 	await signed();
 	sql.exec(
 		"UPDATE software_agreements SET status='abandoned',ended_at='2000-01-01',retain_until='2010-01-01',terminated_at='2000-01-01'; INSERT INTO software_projects(request_id,offer_id,terms_json,payment_mode,signatures_recorded_at,first_payment_recorded_at,started_at,started_by,created_at,updated_at) VALUES('r','o','{}','standard','now','now','now','owner','now','now')",
@@ -4941,29 +4791,21 @@ it("retains review agreements and pinned terms while any project references the 
 		.prepare("SELECT * FROM software_offers WHERE id='o'")
 		.get();
 
-	const manifest = await previewAgreementRetention(
-		db,
-		env.AUDIO,
-		"test-storage",
-	);
+	const manifest = await previewRetentionOf(db, env.AUDIO, "test-storage");
 
 	expect(manifest.agreements).toEqual([]);
-	await applyAgreementRetention(db, env.AUDIO, "test-storage", manifest);
+	await applyRetentionOf(db, env.AUDIO, "test-storage", manifest);
 	expect(
 		sql.prepare("SELECT * FROM software_offers WHERE id='o'").get(),
 	).toEqual(original);
 });
 
 it("leaves a newer saved attachment cursor alone when applying an old preview", async () => {
-	const { previewAgreementRetention, applyAgreementRetention } = await import(
-		"~/lib/agreement-retention"
-	);
-
-	const old = await previewAgreementRetention(db, env.AUDIO, "test-storage");
+	const old = await previewRetentionOf(db, env.AUDIO, "test-storage");
 	const marker = "agreements/retention/attachment-cursor.json";
 	const newer = JSON.stringify({ version: 1, cursor: "after:newer" });
 	bucketData.set(marker, new TextEncoder().encode(newer));
-	await applyAgreementRetention(db, env.AUDIO, "test-storage", old);
+	await applyRetentionOf(db, env.AUDIO, "test-storage", old);
 	expect(new TextDecoder().decode(bucketData.get(marker))).toBe(newer);
 });
 
@@ -4994,12 +4836,8 @@ it("emails the client signature receipt rather than the agreement ID", async () 
 it.each([false, true])(
 	"conditionally advances the attachment cursor if storage changes during apply (existing marker: %s)",
 	async (exists) => {
-		const { previewAgreementRetention, applyAgreementRetention } = await import(
-			"~/lib/agreement-retention"
-		);
-
 		const marker = "agreements/retention/attachment-cursor.json";
-		const old = await previewAgreementRetention(db, env.AUDIO, "test-storage");
+		const old = await previewRetentionOf(db, env.AUDIO, "test-storage");
 
 		if (!exists) bucketData.delete(marker);
 		const newer = JSON.stringify({ version: 1, cursor: "after:newer" });
@@ -5009,16 +4847,12 @@ it.each([false, true])(
 
 			return put(...args);
 		});
-		await applyAgreementRetention(db, env.AUDIO, "test-storage", old);
+		await applyRetentionOf(db, env.AUDIO, "test-storage", old);
 		expect(new TextDecoder().decode(bucketData.get(marker))).toBe(newer);
 	},
 );
 
 it("expires a reused MSA once its project content is deleted", async () => {
-	const { previewAgreementRetention, applyAgreementRetention } = await import(
-		"~/lib/agreement-retention"
-	);
-
 	await review();
 	sql.exec(
 		"UPDATE software_offers SET status='superseded' WHERE id='o'; UPDATE software_agreements SET msa_id=NULL,legal_hold=1 WHERE kind='sow'; UPDATE software_agreements SET status='abandoned',ended_at='2000-01-01',retain_until='2010-01-01',terminated_at='2000-01-01'; INSERT INTO software_offers(id,request_id,version,status,terms_json,reused_msa_id,created_at,updated_at) SELECT 'reused','r',2,'sent','{}',id,'now','now' FROM software_agreements WHERE kind='msa'; INSERT INTO software_projects(request_id,offer_id,terms_json,payment_mode,signatures_recorded_at,first_payment_recorded_at,started_at,started_by,created_at,updated_at,content_deleted_at) VALUES('r','reused','{}','standard','now','now','now','owner','now','now','now')",
@@ -5028,16 +4862,12 @@ it("expires a reused MSA once its project content is deleted", async () => {
 		.prepare("SELECT reused_msa_id FROM software_offers WHERE id='reused'")
 		.get();
 
-	const manifest = await previewAgreementRetention(
-		db,
-		env.AUDIO,
-		"test-storage",
-	);
+	const manifest = await previewRetentionOf(db, env.AUDIO, "test-storage");
 
 	expect(manifest.agreements.map((a) => a.id)).toContain(
 		original.reused_msa_id,
 	);
-	await applyAgreementRetention(db, env.AUDIO, "test-storage", manifest);
+	await applyRetentionOf(db, env.AUDIO, "test-storage", manifest);
 	expect(
 		sql
 			.prepare("SELECT reused_msa_id FROM software_offers WHERE id='reused'")
@@ -5110,23 +4940,15 @@ it("emails archive access with signed-document copy and the canonical link", asy
 });
 
 it("removes offer events only when its last retained agreement is deleted", async () => {
-	const { previewAgreementRetention, applyAgreementRetention } = await import(
-		"~/lib/agreement-retention"
-	);
-
 	await review();
 	sql.exec(
 		"UPDATE software_offers SET status='superseded' WHERE id='o'; UPDATE software_agreements SET msa_id=NULL,status='abandoned',ended_at='2000-01-01',retain_until='2010-01-01',terminated_at='2000-01-01'; INSERT INTO software_agreement_events VALUES('offer-event',NULL,'o','link-issued','actor','2000-01-01','{}')",
 	);
 	sql.exec("UPDATE software_agreements SET legal_hold=1 WHERE kind='sow'");
 
-	const manifest = await previewAgreementRetention(
-		db,
-		env.AUDIO,
-		"test-storage",
-	);
+	const manifest = await previewRetentionOf(db, env.AUDIO, "test-storage");
 
-	await applyAgreementRetention(db, env.AUDIO, "test-storage", manifest);
+	await applyRetentionOf(db, env.AUDIO, "test-storage", manifest);
 	expect(
 		sql
 			.prepare(
@@ -5135,11 +4957,11 @@ it("removes offer events only when its last retained agreement is deleted", asyn
 			.get().n,
 	).toBe(1);
 	sql.exec("UPDATE software_agreements SET legal_hold=0");
-	await applyAgreementRetention(
+	await applyRetentionOf(
 		db,
 		env.AUDIO,
 		"test-storage",
-		await previewAgreementRetention(db, env.AUDIO, "test-storage"),
+		await previewRetentionOf(db, env.AUDIO, "test-storage"),
 	);
 	expect(
 		sql
@@ -5151,17 +4973,9 @@ it("removes offer events only when its last retained agreement is deleted", asyn
 });
 
 it("redirects a successful native retention apply to the owner agreements page", async () => {
-	const { previewAgreementRetention } = await import(
-		"~/lib/agreement-retention"
-	);
-
 	const { POST } = await import("~/pages/api/owner/agreements");
 
-	const manifest = await previewAgreementRetention(
-		db,
-		env.AUDIO,
-		"test-storage",
-	);
+	const manifest = await previewRetentionOf(db, env.AUDIO, "test-storage");
 
 	const response = await POST(
 		partial<APIContext>({
@@ -5223,33 +5037,25 @@ it.each([503, "timeout"])(
 );
 
 it("reviews retained external signing evidence and clears it with the last agreement", async () => {
-	const { previewAgreementRetention, applyAgreementRetention } = await import(
-		"~/lib/agreement-retention"
-	);
-
 	await review();
 	sql.exec(
 		"UPDATE software_offers SET status='superseded'; UPDATE software_agreements SET msa_id=NULL,status='abandoned',ended_at='2000-01-01',retain_until='2010-01-01',terminated_at='2000-01-01'; INSERT INTO software_projects(request_id,offer_id,terms_json,payment_mode,signatures_recorded_at,first_payment_recorded_at,started_at,started_by,created_at,updated_at,content_deleted_at,external_signature_details_json) VALUES('r','o','{}','standard','now','now','now','','now','now','removed','{\"parties\":\"Client\",\"copy_reference\":\"Copy\"}')",
 	);
 
-	const manifest = await previewAgreementRetention(
-		db,
-		env.AUDIO,
-		"test-storage",
-	);
+	const manifest = await previewRetentionOf(db, env.AUDIO, "test-storage");
 
 	expect(
 		manifest.agreements[0].project_evidence[0].external_signature_details_json,
 	).toContain("Copy");
 	sql.exec("UPDATE software_projects SET external_signature_details_json='{}'");
 	await expect(
-		applyAgreementRetention(db, env.AUDIO, "test-storage", manifest),
+		applyRetentionOf(db, env.AUDIO, "test-storage", manifest),
 	).rejects.toThrow("Archive changed");
-	await applyAgreementRetention(
+	await applyRetentionOf(
 		db,
 		env.AUDIO,
 		"test-storage",
-		await previewAgreementRetention(db, env.AUDIO, "test-storage"),
+		await previewRetentionOf(db, env.AUDIO, "test-storage"),
 	);
 	expect(
 		sql
@@ -5407,10 +5213,6 @@ it("retries genuinely failed current signing notices", async () => {
 it.each(["executed", "abandoned"])(
 	"settles uncertain waiting notices when %s and allows retention",
 	async (status) => {
-		const { previewAgreementRetention, applyAgreementRetention } = await import(
-			"~/lib/agreement-retention"
-		);
-
 		const result = await signed();
 
 		const id = (await offerAgreements(db, "o")).find(
@@ -5552,19 +5354,15 @@ it.each(["executed", "abandoned"])(
 			"UPDATE software_offers SET status='superseded'; UPDATE software_agreements SET ended_at='2000-01-01',retain_until='2010-01-01',terminated_at='2000-01-01'",
 		);
 
-		const manifest = await previewAgreementRetention(
-			db,
-			env.AUDIO,
-			"test-storage",
-		);
+		const manifest = await previewRetentionOf(db, env.AUDIO, "test-storage");
 
 		expect(manifest.agreements.map((a) => a.id)).toContain(id);
-		await applyAgreementRetention(db, env.AUDIO, "test-storage", manifest);
-		await applyAgreementRetention(
+		await applyRetentionOf(db, env.AUDIO, "test-storage", manifest);
+		await applyRetentionOf(
 			db,
 			env.AUDIO,
 			"test-storage",
-			await previewAgreementRetention(db, env.AUDIO, "test-storage"),
+			await previewRetentionOf(db, env.AUDIO, "test-storage"),
 		);
 		expect(
 			sql.prepare("SELECT count(*) n FROM software_agreements").get().n,
