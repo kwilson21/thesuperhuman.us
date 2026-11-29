@@ -6,7 +6,10 @@
 // with the same arguments.
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
-import type { SigningCertificate } from "~/lib/agreement-artifacts";
+import type {
+	CanonicalJson,
+	SigningCertificate,
+} from "~/lib/agreement-artifacts";
 import { siteOrigin } from "~/lib/site-origin.mjs";
 import type { PacketAgreement } from "~/lib/software-agreements";
 import type { SoftwareOffer } from "~/lib/software-offers";
@@ -16,6 +19,10 @@ import {
 	liveAgreementPacket,
 } from "~/server/agreement-services";
 import { countersignAndStore } from "~/server/flows/agreement-countersign";
+import {
+	applyRetention,
+	previewRetention,
+} from "~/server/flows/agreement-retention";
 import {
 	cleanupAccess,
 	publishTemplateVersion,
@@ -32,6 +39,7 @@ import type {
 	NamedDocument,
 	RequestOfferRow,
 } from "~/server/rules/agreement-countersign";
+import type { RetentionManifest } from "~/server/rules/agreement-retention";
 import { LabelUsed } from "~/server/rules/agreement-templates";
 import { AudioBucket, MusicDb } from "~/server/services";
 
@@ -200,5 +208,63 @@ export const cleanupAccessOf = (db: D1Database) =>
 	Effect.runPromise(
 		cleanupAccess({ now: () => new Date() }).pipe(
 			Effect.provideService(MusicDb, db),
+		),
+	);
+
+/** A retention refusal or failure as today's code threw it: the store's or bucket's own rejection, else the sentence. */
+const thrownAs = (
+	failed: { readonly _tag: string } & (
+		| { readonly say: string }
+		| { readonly failure: unknown }
+		| object
+	),
+) =>
+	"failure" in failed
+		? failed.failure
+		: new Error("say" in failed ? failed.say : failed._tag);
+
+/**
+ * The retention preview (`previewRetention`, the flow POST /api/owner/agreements runs), with today's
+ * `previewAgreementRetention` arguments: answers the manifest, or rejects as today's function did (a refusal's sentence,
+ * or the store's or bucket's own rejection).
+ */
+export const previewRetentionOf = (
+	db: D1Database,
+	bucket: R2Bucket,
+	binding: string,
+	now = new Date(),
+	scan?: { readonly cursor: string | null },
+) =>
+	Effect.runPromise(
+		(scan
+			? previewRetention({ binding, now, scan })
+			: previewRetention({ binding, now })
+		).pipe(
+			Effect.mapError(thrownAs),
+			Effect.provideContext(
+				Context.make(MusicDb, db).pipe(Context.add(AudioBucket, bucket)),
+			),
+		),
+	);
+
+/** The retention apply (`applyRetention`), with today's `applyAgreementRetention` arguments, rejecting as it did. */
+export const applyRetentionOf = (
+	db: D1Database,
+	bucket: R2Bucket,
+	binding: string,
+	manifest: CanonicalJson | RetentionManifest,
+	now = new Date(),
+) =>
+	Effect.runPromise(
+		applyRetention({
+			binding,
+			now,
+			manifest,
+			newId: () => crypto.randomUUID(),
+		}).pipe(
+			Effect.mapError(thrownAs),
+			Effect.provideContext(
+				Context.make(MusicDb, db).pipe(Context.add(AudioBucket, bucket)),
+			),
 		),
 	);
