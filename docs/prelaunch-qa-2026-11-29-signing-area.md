@@ -2,7 +2,7 @@
 
 Date: November 29, 2026
 Repository: `kwilson21/thesuperhuman.us`
-Pull request: LANDING_PR, `claude/signing-landing-3` into `main`, with the `conversion` label. It holds part 4 of the
+Pull request: [#438](https://github.com/kwilson21/thesuperhuman.us/pull/438), `claude/signing-landing-3` into `main`, with the `conversion` label. It holds part 4 of the
 signing area's conversion to Effect (`docs/plans/2026-11-signing-conversion.md`, section 8), built as seven small pull
 requests (#430 to #436) that each merged into it after their own review. With it, the whole signing area runs on
 Effect. Merge facts: recorded after the merge, in the next pull request.
