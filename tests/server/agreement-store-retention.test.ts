@@ -1561,6 +1561,28 @@ describe("an outage", () => {
 	);
 });
 
+describe("a retention batch's refusal, sorted as the route has always sorted it", () => {
+	it.each([
+		[
+			"a UNIQUE failure (another apply's row written first) is GuardRefused",
+			"UNIQUE constraint failed: software_agreement_retention_receipts.id",
+			GuardRefused,
+		],
+		[
+			"a raise-only trigger is a store failure, as the route's catch logged it",
+			"Archive cleanup is reserved",
+			AgreementStoreFailed,
+		],
+	] as const)("%s", async (_name, message, kind) => {
+		const world = retentionWorld({
+			on: /SELECT CASE WHEN EXISTS\(SELECT 1 WHERE/,
+			message,
+		});
+
+		expect(await world.failed(reserveOrphan("k"))).toBeInstanceOf(kind);
+	});
+});
+
 describe("the SQL against the golden corpora's hooks", () => {
 	const hookFiles = [
 		...CORPORA.map(

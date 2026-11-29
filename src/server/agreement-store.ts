@@ -3404,6 +3404,18 @@ export const readUnattachedRow = (id: string) =>
 			.bind(id),
 	).pipe(Effect.map((rows): RetainedAttachment | null => rows[0] ?? null));
 
+/**
+ * A retention batch's refusal, as the owner agreements route has always sorted it (its catch, `classifyFailure`): a raised
+ * JSON guard (A25, or stored JSON a guard's `json_each` cannot read) or a UNIQUE failure (another apply's receipt or event
+ * written first) is GuardRefused, 409 "The agreement could not be saved."; anything else, a raise-only trigger included,
+ * is AgreementStoreFailed, the logged 500 (#421, retention's 409s).
+ */
+const retentionRefused = (cause: unknown) =>
+	cause instanceof Error &&
+	(raisedByJsonGuard(cause) || isUniqueViolation(cause))
+		? new GuardRefused()
+		: new AgreementStoreFailed({ failure: cause });
+
 /** A reviewed agreement as the apply's batches guard it. */
 export type ClosingAgreement = {
 	readonly id: string;
@@ -3467,7 +3479,7 @@ export const closeRetiringArchive = (item: ClosingAgreement, at: string) =>
 						)
 						.bind(at, item.id),
 				]),
-			catch: refusedBatch,
+			catch: retentionRefused,
 		});
 	});
 
@@ -3592,7 +3604,7 @@ export const retireAgreementRows = (
 							null,
 						),
 				]),
-			catch: refusedBatch,
+			catch: retentionRefused,
 		});
 	});
 
@@ -3649,7 +3661,7 @@ export const deleteUnattachedRow = (
         AND NOT EXISTS(${retentionOfferPin()})`)
 						.bind(...binds),
 				]),
-			catch: refusedBatch,
+			catch: retentionRefused,
 		});
 	});
 
@@ -3699,6 +3711,6 @@ export const reserveOrphan = (key: string) =>
 						[key, key, key],
 					),
 				]),
-			catch: refusedBatch,
+			catch: retentionRefused,
 		});
 	});
