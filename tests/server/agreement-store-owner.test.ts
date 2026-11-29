@@ -1289,6 +1289,7 @@ describe("the SQL, against the golden corpora", () => {
 				String(/SELECT 1 FROM software_invoices WHERE offer_id=\?/),
 				String(/^SELECT 1 FROM software_invoices WHERE offer_id=\?/),
 			],
+			to: /^SELECT milestone_index,kind,status,refunded_at FROM software_invoices/,
 		},
 		{
 			text: "SELECT o.status,r.status AS request_status,p.offer_id AS project_offer_id FROM software_offers o JOIN owner_requests r ON r.id=o.request_id LEFT JOIN (SELECT DISTINCT offer_id FROM software_projects) p ON p.offer_id=o.id WHERE o.reused_msa_id=? ORDER BY o.id",
@@ -1299,6 +1300,7 @@ describe("the SQL, against the golden corpora", () => {
 				String(/SELECT 1 FROM software_offers o JOIN owner_requests r/),
 				String(/^SELECT 1 FROM software_offers o JOIN owner_requests r/),
 			],
+			to: /^SELECT o\.status,r\.status AS request_status,p\.offer_id AS project_offer_id FROM software_offers o JOIN owner_requests r/,
 		},
 	];
 
@@ -1382,19 +1384,18 @@ describe("the SQL, against the golden corpora", () => {
 		expect(patterns.length).toBeGreaterThan(30);
 
 		for (const { text, old, repoint, to } of CHANGED) {
-			const kept = matching(old).filter(
-				(pattern) => !repoint.some((repointed) => repointed === pattern),
-			);
+			// The re-pointed patterns picked today's text and do not pick the new one; the corpora no longer write them.
+			for (const pattern of repoint) {
+				expect(regExpOf(pattern).test(old), pattern).toBe(true);
+				expect(regExpOf(pattern).test(text), pattern).toBe(false);
+				expect(patterns, pattern).not.toContain(pattern);
+			}
 
-			// Each corpus re-points its hook as its action is converted, so the new pattern picks the new text too.
+			const kept = matching(old);
 			const repointed = to === undefined ? [] : [String(to)];
 
-			expect(matching(old), old).toEqual(expect.arrayContaining([...repoint]));
 			expect(matching(text).sort(), text).toEqual(
-				[
-					...kept,
-					...repointed.filter((pattern) => patterns.includes(pattern)),
-				].sort(),
+				[...kept, ...repointed].sort(),
 			);
 		}
 	});

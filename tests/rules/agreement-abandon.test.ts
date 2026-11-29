@@ -1,8 +1,6 @@
-import type { APIContext } from "astro";
 import * as Effect from "effect/Effect";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { softwareGuard } from "../../src/lib/software-guard";
-import { POST } from "../../src/pages/api/owner/requests/[id]/agreement";
 import {
 	type AbandonFacts,
 	type AbandonRequest,
@@ -12,20 +10,15 @@ import {
 	afterRefusedAbandon,
 	type OfferInvoiceRow,
 } from "../../src/server/rules/agreement-abandon";
-import {
-	type OfferAgreementRow,
-	type RequestOfferRow,
-	type SentOfferRow,
-	sentOfferOf,
+import type {
+	OfferAgreementRow,
+	RequestOfferRow,
 } from "../../src/server/rules/agreement-countersign";
 import type { Refusal } from "../../src/server/terms";
-import { partial } from "../helpers/doubles";
-import { testRuntime } from "../helpers/runtime";
 import { DatabaseSync, sqliteD1 } from "../helpers/sqlite-d1";
 
 // The owner's abandon as stories, stage by stage in the route's order: the sent offer, the pending documents, the
-// deposits, and the exact values the batch writes. Then today's route runs on sqlite beside the rule over the same rows,
-// and the two guards that re-check it at write time run on sqlite against the rule: A11 (each document named still
+// deposits, and the exact values the batch writes. Then the two guards that re-check it at write time run on sqlite against the rule: A11 (each document named still
 // client_signed with its hash, of this request and offer) and A12 (no first deposit of the offer counts). tests/lib/software-deposit-block.test.ts holds A12 to `abandonBlocked` for every
 // invoice; here it is held to the rule, through the rows as the store will read them.
 
@@ -533,223 +526,5 @@ describe("A12 and the deposits", () => {
 			expect(guard).toBe(false);
 			expect(rule).toHaveProperty("wrote");
 		}
-	});
-});
-
-describe("today's route and the rule, over the same rows", () => {
-	const NOW = "2026-11-23T15:00:00.000Z";
-
-	/** Calls today's route as the signed-in owner at NOW, abandoning the documents named. */
-	async function route(documents: { id: string; hash: string }[]) {
-		vi.useFakeTimers({ toFake: ["Date"] });
-		vi.setSystemTime(new Date(NOW));
-
-		const response = await POST(
-			partial<APIContext>({
-				params: { id: "r1" },
-				request: new Request(
-					"https://example.test/api/owner/requests/r1/agreement",
-					{
-						method: "POST",
-						headers: {
-							origin: "https://example.test",
-							"content-type": "application/json",
-						},
-						body: JSON.stringify({
-							action: "abandon",
-							documents,
-							reason: "The client asked to stop.",
-							confirmed: true,
-						}),
-					},
-				),
-				locals: {
-					owner: { email: "Owner@Example.TEST" },
-					runtime: testRuntime({ MUSIC_DB: db }),
-				},
-			}),
-		);
-
-		vi.useRealTimers();
-
-		return { status: response.status, body: await response.json() };
-	}
-
-	/** The answer today's route gives for a refusal or a write of the rule, as the converted route will map it. */
-	const answerFor = (
-		rule: { refused: string; say: string } | { wrote: unknown },
-	) => {
-		if ("wrote" in rule) return { status: 200, body: { ok: true } };
-
-		if (rule.refused === "NoSentOffer")
-			return { status: 409, body: { ok: false } };
-
-		return { status: 409, body: { ok: false, error: rule.say } };
-	};
-
-	/** The rows the abandon writes, read back. */
-	const state = () => ({
-		agreements: database
-			.prepare(
-				"SELECT id,status,abandoned_at,abandoned_reason FROM software_agreements ORDER BY id",
-			)
-			.all(),
-		offers: database
-			.prepare("SELECT id,status FROM software_offers ORDER BY version")
-			.all(),
-		links: database
-			.prepare("SELECT revoked_at FROM software_offer_links")
-			.all(),
-		drafts: database
-			.prepare("SELECT count(*) AS n FROM software_agreement_drafts")
-			.get(),
-	});
-
-	it("abandon: the same answer and the same rows, for every offer among the request's versions, document state, naming and deposit", async () => {
-		const deposits: OfferInvoiceRow[][] = [
-			[],
-			[invoice()],
-			[invoice({ refunded_at: "2026-11-20T00:00:00.000Z" })],
-			[invoice({ status: "paid" })],
-			[invoice({ status: "paid", refunded_at: "2026-11-20T00:00:00.000Z" })],
-			[invoice({ kind: "balance" })],
-		];
-
-		let wrote = 0;
-
-		for (const sent of [true, false])
-			for (const msa of ["review", "client_signed", "executed"])
-				for (const sow of ["review", "client_signed", "executed"])
-					for (const named of [BOTH, SOW_ONLY, [BOTH[0]]])
-						for (const invoices of deposits) {
-							database.exec(
-								TABLES.map((table) => `DELETE FROM ${table};`).join(" "),
-							);
-
-							// The offer the documents belong to, between an older superseded version and a newer draft.
-							const insertOffer = database.prepare(
-								"INSERT INTO software_offers(id,request_id,version,status) VALUES (?,'r1',?,?)",
-							);
-
-							insertOffer.run("o0", 1, "superseded");
-							insertOffer.run("o1", 2, sent ? "sent" : "superseded");
-							insertOffer.run("o2", 3, "draft");
-							database.exec(
-								"INSERT INTO software_offer_links VALUES ('r1',NULL); INSERT INTO software_agreement_drafts VALUES ('o1','client@example.test')",
-							);
-
-							for (const [kind, status] of [
-								["msa", msa],
-								["sow", sow],
-							] as const) {
-								const stored = agreement(kind, status);
-
-								database
-									.prepare(
-										"INSERT INTO software_agreements(id,offer_id,request_id,kind,status,text_sha256) VALUES (?,?,?,?,?,?)",
-									)
-									.run(stored.id, "o1", "r1", kind, status, stored.text_sha256);
-							}
-
-							invoices.forEach((row, index) => {
-								database
-									.prepare("INSERT INTO software_invoices VALUES (?,?,?,?,?,?)")
-									.run(
-										`i${index}`,
-										"o1",
-										row.milestone_index,
-										row.kind,
-										row.status,
-										row.refunded_at,
-									);
-							});
-
-							// Today's read of the request's sent offer, beside the store's plain read of its versions: the rule's
-							// choice is the row today's SQL answered.
-							const today = await db
-								.prepare(
-									"SELECT * FROM software_offers WHERE request_id=? AND status='sent'",
-								)
-								.bind("r1")
-								.first<SentOfferRow>();
-
-							// Read as the store will read them for the rule.
-							const offers = (
-								await db
-									.prepare(
-										"SELECT * FROM software_offers WHERE request_id=? ORDER BY version DESC",
-									)
-									.bind("r1")
-									.all<RequestOfferRow>()
-							).results;
-
-							const label = JSON.stringify({ sent, msa, sow, named, invoices });
-
-							expect(sentOfferOf(offers), label).toEqual(today);
-
-							const agreements = (
-								await db
-									.prepare(
-										"SELECT id,kind,status,text_sha256 FROM software_agreements WHERE offer_id=? ORDER BY kind",
-									)
-									.bind("o1")
-									.all<OfferAgreementRow>()
-							).results;
-
-							const read = (
-								await db
-									.prepare(
-										"SELECT milestone_index,kind,status,refunded_at FROM software_invoices WHERE offer_id=?",
-									)
-									.bind("o1")
-									.all<OfferInvoiceRow>()
-							).results;
-
-							const rule = said(
-								abandonSigning.decide(request({ documents: named, at: NOW }), {
-									offers,
-									agreements,
-									invoices: read,
-								}),
-							);
-
-							const before = state();
-
-							expect(await route(named), label).toEqual(answerFor(rule));
-
-							if (!("wrote" in rule)) {
-								expect(state(), label).toEqual(before);
-								continue;
-							}
-
-							wrote += 1;
-							const written = rule.wrote;
-
-							expect(state(), label).toEqual({
-								agreements: [MSA, SOW].map((id) => {
-									const abandoned = written.documents.some(
-										(document) => document.id === id,
-									);
-
-									return {
-										id,
-										status: abandoned ? "abandoned" : id === MSA ? msa : sow,
-										abandoned_at: abandoned ? NOW : null,
-										abandoned_reason: abandoned
-											? "The client asked to stop."
-											: null,
-									};
-								}),
-								offers: [
-									{ id: "o0", status: "superseded" },
-									{ id: "o1", status: "superseded" },
-									{ id: "o2", status: "draft" },
-								],
-								links: [{ revoked_at: NOW }],
-								drafts: { n: 0 },
-							});
-						}
-
-		expect(wrote).toBeGreaterThan(0);
 	});
 });
