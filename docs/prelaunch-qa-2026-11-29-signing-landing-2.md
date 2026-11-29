@@ -57,7 +57,7 @@ offer's session (`sessionOfOffer`) before that offer's live read, and the clock 
 today's `agreementSession` did. A fresh Claude Code review of the fix found the same gap on the signing link route
 (#424's flow called `visitorSession` without the offer), fixed in `6942cd1e9` on #428's branch.
 `tests/api/signing-session-read.test.ts` pins both on every route (14 cases); it passes on the pre-conversion code and
-fails without the fixes. Non-blocking notes go to the follow-up issue.
+fails without the fixes. Non-blocking notes are in #437.
 
 One difference is kept, documented in #428 and #395 item 1: the sign flow draws every id before the sign rule decides,
 where today fewer are drawn on four refusals. Ids are random, those refusals write nothing and answer as before, and the
@@ -116,4 +116,4 @@ On the top of the stack (`claude/signing-client-05` at `6942cd1e9`):
 
 - Done: the merge facts and live check above, recorded in landing 3's pull request.
 - Landing 3: the owner agreement routes.
-- The non-blocking notes in #410, #421 and the follow-up issue for this landing.
+- The non-blocking notes in #410, #421 and #437.
