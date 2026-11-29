@@ -122,10 +122,13 @@ export const requestSigningLink = (request: SigningLinkRequest) =>
 
 		yield* withinAllowance.decide(null, recipientUse);
 
+		// The visitor's session for this offer: another offer's is none before its offer is read, as today's
+		// `agreementSession(db, request, "agreement", offer.id)` decided it.
 		const session = yield* visitorSession(
 			request.request,
 			"agreement",
 			request.now,
+			offer.id,
 		);
 
 		// The link's instant is read once, after the session, and kept by every try: a retry that read the clock again
