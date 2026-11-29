@@ -92,19 +92,27 @@ const templateDb = (rows: TemplateRow[]) =>
 	fakeD1({
 		prepare: () =>
 			double<D1PreparedStatement>({
-				bind: (...args: unknown[]) =>
-					double<D1PreparedStatement>({
-						first: fakeFirst(
-							() =>
-								rows
-									.filter(
-										(row) =>
-											row.kind === args[0] &&
-											(args.length === 1 || row.version === args[1]),
-									)
-									.sort((a, b) => b.version - a.version)[0] ?? null,
-						),
-					}),
+				bind: (...args: unknown[]) => {
+					// The rows of the kind (and of the version, when one is bound), newest first.
+					const found = () =>
+						rows
+							.filter(
+								(row) =>
+									row.kind === args[0] &&
+									(args.length === 1 || row.version === args[1]),
+							)
+							.sort((a, b) => b.version - a.version);
+
+					return double<D1PreparedStatement>({
+						first: fakeFirst(() => found()[0] ?? null),
+						// SAFETY: all() is generic; the fake answers template rows, which is what the reads that call it select.
+						all: (async () => ({
+							results: found(),
+							success: true,
+							meta: {},
+						})) as D1PreparedStatement["all"],
+					});
+				},
 			}),
 	});
 
