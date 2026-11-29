@@ -1,14 +1,15 @@
 import type { APIContext, MiddlewareNext } from "astro";
 import { describe, it, expect, vi } from "vitest";
-import { onRequest } from "~/middleware";
-import { verifyOwnerAccess } from "~/lib/owner-access";
+import { createOnRequest, onRequest as realOnRequest } from "~/middleware";
 import { securityHeaders } from "~/lib/security-headers";
 import { double } from "./helpers/doubles";
 import { fakeLocals } from "./helpers/runtime";
 
-vi.mock("~/lib/owner-access", () => ({
-	verifyOwnerAccess: vi.fn(async () => null),
-}));
+const verifyOwnerAccess = vi.fn<Parameters<typeof createOnRequest>[0]>(
+	async () => null,
+);
+
+const onRequest = createOnRequest(verifyOwnerAccess);
 
 function makeContext(url: string, hostHeader?: string) {
 	const u = new URL(url);
@@ -76,7 +77,7 @@ describe("middleware.onRequest", () => {
 		);
 	});
 	it("rejects unauthenticated owner routes without exposing a cacheable response", async () => {
-		vi.mocked(verifyOwnerAccess).mockResolvedValueOnce(null);
+		verifyOwnerAccess.mockResolvedValueOnce(null);
 		const ctx = makeContext("https://thesuperhuman.us/owner/requests");
 		const next = vi.fn(async () => new Response("private content"));
 		const response = await run(ctx, next);
@@ -87,7 +88,7 @@ describe("middleware.onRequest", () => {
 	});
 
 	it("passes verified owner identity to routes and marks their responses private", async () => {
-		vi.mocked(verifyOwnerAccess).mockResolvedValueOnce({
+		verifyOwnerAccess.mockResolvedValueOnce({
 			email: "owner@example.com",
 		});
 		const ctx = makeContext("https://thesuperhuman.us/owner");
@@ -100,7 +101,7 @@ describe("middleware.onRequest", () => {
 	});
 
 	it("protects owner mutation APIs with the same verified identity", async () => {
-		vi.mocked(verifyOwnerAccess).mockResolvedValueOnce({
+		verifyOwnerAccess.mockResolvedValueOnce({
 			email: "owner@example.com",
 		});
 		const ctx = makeContext("https://thesuperhuman.us/api/owner/audience");
@@ -123,7 +124,7 @@ describe("middleware.onRequest", () => {
 	});
 
 	it("rejects cross-site JSON owner mutations while leaving Stripe webhook paths public", async () => {
-		vi.mocked(verifyOwnerAccess).mockResolvedValueOnce({
+		verifyOwnerAccess.mockResolvedValueOnce({
 			email: "owner@example.com",
 		});
 
@@ -154,8 +155,30 @@ describe("middleware.onRequest", () => {
 		expect(next).toHaveBeenCalled();
 	});
 
+	it("rejects cross-site owner approval form submissions", async () => {
+		verifyOwnerAccess.mockResolvedValueOnce({ email: "owner@example.com" });
+
+		const context = makeContext(
+			"https://thesuperhuman.us/owner/resume-approve",
+		);
+
+		context.request = new Request(context.url, {
+			method: "POST",
+			headers: {
+				origin: "https://attacker.example",
+				"content-type": "application/x-www-form-urlencoded",
+			},
+			body: "id=fictional-token",
+		});
+		const next = vi.fn(async () => new Response("should not reach the route"));
+		const response = await run(context, next);
+
+		expect(response.status).toBe(403);
+		expect(next).not.toHaveBeenCalled();
+	});
+
 	it("protects future owner APIs by namespace", async () => {
-		vi.mocked(verifyOwnerAccess).mockResolvedValueOnce(null);
+		verifyOwnerAccess.mockResolvedValueOnce(null);
 		const ctx = makeContext("https://thesuperhuman.us/api/owner/campaigns");
 		const next = vi.fn(async () => new Response("private content"));
 		expect((await run(ctx, next)).status).toBe(403);
@@ -187,6 +210,114 @@ describe("middleware.onRequest", () => {
 		const next = vi.fn(async () => new Response("accepted"));
 		expect((await run(api, next)).status).toBe(403);
 		expect(next).not.toHaveBeenCalled();
+	});
+
+	it("accepts a same-origin form post that a no-referrer page sends with Origin null, and nothing else", async () => {
+		// Under `Referrer-Policy: no-referrer` (the agreement, offer and studio pages) a browser sends a native form post
+		// with `Origin: null`; its `Sec-Fetch-Site` still says `same-origin`, and a page cannot set that header.
+		const attempt = async (
+			path: string,
+			headers: Record<string, string>,
+			type = "application/x-www-form-urlencoded",
+		) => {
+			const ctx = makeContext("https://thesuperhuman.us" + path);
+			ctx.request = new Request(ctx.url, {
+				method: "POST",
+				headers: { "content-type": type, ...headers },
+				body: type.includes("json") ? "{}" : "key=fictional",
+			});
+			const next = vi.fn(async () => new Response("reached the route"));
+			const response = await run(ctx, next);
+
+			return { status: response.status, reached: next.mock.calls.length > 0 };
+		};
+
+		const sameOrigin = { origin: "null", "sec-fetch-site": "same-origin" };
+
+		const refused: Record<string, string>[] = [
+			{ origin: "null" },
+			{ origin: "null", "sec-fetch-site": "cross-site" },
+			{ origin: "null", "sec-fetch-site": "same-site" },
+			{ origin: "null", "sec-fetch-site": "none" },
+			{ origin: "https://evil.example", "sec-fetch-site": "same-origin" },
+			{ "sec-fetch-site": "same-origin" },
+		];
+
+		// The emailed links' Continue forms and every other native form post.
+		for (const path of ["/agreements/verify", "/offer/tok/verify"]) {
+			expect(await attempt(path, sameOrigin)).toEqual({
+				status: 200,
+				reached: true,
+			});
+
+			for (const headers of refused)
+				expect(await attempt(path, headers)).toEqual({
+					status: 403,
+					reached: false,
+				});
+		}
+
+		// The studio's own check, for a JSON action as well as a form.
+		expect(
+			await attempt("/api/studio/session", sameOrigin, "application/json"),
+		).toEqual({
+			status: 200,
+			reached: true,
+		});
+
+		for (const headers of refused)
+			expect(
+				await attempt("/api/studio/session", headers, "application/json"),
+			).toEqual({
+				status: 403,
+				reached: false,
+			});
+
+		// A form-typed post to the studio's actions passes both its check and the form check.
+		expect(await attempt("/api/studio/session", sameOrigin)).toEqual({
+			status: 200,
+			reached: true,
+		});
+
+		for (const headers of refused)
+			expect(await attempt("/api/studio/session", headers)).toEqual({
+				status: 403,
+				reached: false,
+			});
+
+		// The owner's check, with a verified owner.
+		verifyOwnerAccess.mockResolvedValue({ email: "owner@example.com" });
+
+		try {
+			expect(
+				await attempt("/api/owner/audience", sameOrigin, "application/json"),
+			).toEqual({
+				status: 200,
+				reached: true,
+			});
+
+			for (const headers of refused)
+				expect(
+					await attempt("/api/owner/audience", headers, "application/json"),
+				).toEqual({
+					status: 403,
+					reached: false,
+				});
+
+			// A form-typed post to the owner's actions passes both its check and the form check.
+			expect(await attempt("/api/owner/audience", sameOrigin)).toEqual({
+				status: 200,
+				reached: true,
+			});
+
+			for (const headers of refused)
+				expect(await attempt("/api/owner/audience", headers)).toEqual({
+					status: 403,
+					reached: false,
+				});
+		} finally {
+			verifyOwnerAccess.mockResolvedValue(null);
+		}
 	});
 
 	it("allows only originless, cookieless native OAuth form exchanges through the form guard", async () => {
@@ -445,7 +576,7 @@ it("adds the _headers security headers to API JSON", async () => {
 });
 
 it("keeps owner 403 responses private and adds the _headers security headers", async () => {
-	vi.mocked(verifyOwnerAccess).mockResolvedValueOnce(null);
+	verifyOwnerAccess.mockResolvedValueOnce(null);
 
 	const response = await run(
 		makeContext("https://thesuperhuman.us/owner/requests"),
@@ -530,4 +661,72 @@ it("adds the _headers security headers to redirects returned by routes", async (
 		"https://thesuperhuman.us/next",
 	);
 	expectSecurityHeaders(response);
+});
+
+// The real onRequest, with the real Cloudflare Access check. A missing token is refused before any network call, and a
+// malformed token fails to decode before any key is fetched, so these need no network and no signing key.
+describe("middleware.onRequest with the real owner check", () => {
+	const accessEnv = {
+		SITE_ORIGIN: "https://thesuperhuman.us",
+		OWNER_ACCESS_TEAM_DOMAIN: "https://owner.example.cloudflareaccess.com",
+		OWNER_ACCESS_AUD: "audience",
+		OWNER_EMAIL: "owner@example.com",
+	};
+
+	function realContext(path: string, token?: string) {
+		const url = `https://thesuperhuman.us${path}`;
+		const headers = new Headers();
+
+		if (token !== undefined) headers.set("cf-access-jwt-assertion", token);
+
+		return double<APIContext>({
+			url: new URL(url),
+			request: new Request(url, { headers }),
+			locals: fakeLocals(accessEnv),
+			rewrite: vi.fn<APIContext["rewrite"]>(),
+		});
+	}
+
+	const protectedPaths = [
+		"/owner",
+		"/owner/requests",
+		"/owner/resume-approve",
+		"/api/owner",
+		"/api/owner/campaigns",
+	];
+
+	it.each(protectedPaths)(
+		"refuses %s without an access token",
+		async (path) => {
+			const next = vi.fn(async () => new Response("private content"));
+			const response = responseOf(await realOnRequest(realContext(path), next));
+
+			expect(response.status).toBe(403);
+			expect(response.headers.get("cache-control")).toBe("private, no-store");
+			expect(next).not.toHaveBeenCalled();
+		},
+	);
+
+	it.each(protectedPaths)("refuses %s with a malformed token", async (path) => {
+		const next = vi.fn(async () => new Response("private content"));
+
+		const response = responseOf(
+			await realOnRequest(realContext(path, "not-a-jwt"), next),
+		);
+
+		expect(response.status).toBe(403);
+		expect(next).not.toHaveBeenCalled();
+	});
+
+	it("passes an unprotected path through without a token", async () => {
+		const next = vi.fn(async () => new Response("public content"));
+
+		const response = responseOf(
+			await realOnRequest(realContext("/about"), next),
+		);
+
+		expect(response.status).toBe(200);
+		expect(await response.text()).toBe("public content");
+		expect(next).toHaveBeenCalledOnce();
+	});
 });

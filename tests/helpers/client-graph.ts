@@ -11,6 +11,8 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import * as Predicate from "effect/Predicate";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
+import { parse } from "@astrojs/compiler";
+import { walk } from "@astrojs/compiler/utils";
 import ts from "typescript";
 
 // The static import graph of what runs in the browser: every file under src/scripts and the <script> blocks of every
@@ -40,7 +42,339 @@ export const FORBIDDEN_MODULES: readonly string[] = [
 	"effect",
 	"@effect",
 	"@xstate/effect",
+	"xstate",
+	"zod",
+	"stripe",
+	"resend",
+	"pdf-lib",
 ];
+
+/**
+ * The effect modules browser-reachable source may import, by exact specifier (the one allowance in FORBIDDEN_MODULES).
+ * Effect Schema reaches the browser on purpose, through the shared field helpers (src/lib/fields.ts) and the three
+ * validators built on them, and only for synchronous decoding: no `Effect.gen`, service or Layer. Each module, and why:
+ * - `effect/Schema`: the schemas themselves (`Schema.String`, `makeFilter`, `isMaxLength`, `decodeTo`, `decodeUnknownResult`).
+ * - `effect/SchemaGetter`: `SchemaGetter.transform`, the synchronous decode step of a field (trim, normalise, lower-case).
+ * - `effect/SchemaIssue`: `makeFormatterStandardSchemaV1`, which turns a failed decode into one issue per failed check.
+ * - `effect/Result`: `Result.isSuccess`, to read what `Schema.decodeUnknownResult` answers without running an Effect.
+ * - `effect/Predicate`: the `isString`, `isObject` and `isNull` guards a field reader asks.
+ * Everything else of Effect (`effect/Effect`, `effect/Layer`, `effect/Context`, the bare `effect`), `@effect/*`,
+ * `@xstate/effect` and `src/server/**` stays forbidden. Zod is not allowed any more, `astro/zod` and `astro:schema`
+ * included.
+ */
+export const ALLOWED_BROWSER_EFFECT_MODULES: readonly string[] = [
+	"effect/Predicate",
+	"effect/Result",
+	"effect/Schema",
+	"effect/SchemaGetter",
+	"effect/SchemaIssue",
+];
+
+// What no browser module may load: a Node or Cloudflare built-in, or Astro's server-only env. Specifiers only: the
+// walker reads them with the TypeScript parser, so a comment or an object key that happens to say "node:" is not one.
+const SERVER_SPECIFIER = /^(node:|cloudflare:|astro:env\/server)/;
+
+/** True for a specifier that names a Node built-in (with or without `node:`), a `cloudflare:` module or `astro:env/server`. */
+function isServerSpecifier(specifier: string): boolean {
+	const bare = specifier.split("?")[0];
+
+	return SERVER_SPECIFIER.test(bare) || isBuiltin(bare);
+}
+
+// The Cloudflare binding types: no browser module may name one, as a value, a type or an import.
+const BINDING_TYPES: ReadonlySet<string> = new Set([
+	"D1Database",
+	"R2Bucket",
+	"KVNamespace",
+]);
+
+/** True when the identifier only names a property or member (a label), and does not refer to anything. */
+function isLabel(node: ts.Identifier): boolean {
+	const parent = node.parent;
+
+	return (
+		((ts.isPropertyAssignment(parent) ||
+			ts.isPropertyAccessExpression(parent) ||
+			ts.isPropertySignature(parent) ||
+			ts.isMethodSignature(parent) ||
+			ts.isPropertyDeclaration(parent) ||
+			ts.isMethodDeclaration(parent)) &&
+			parent.name === node) ||
+		(ts.isBindingElement(parent) && parent.propertyName === node)
+	);
+}
+
+/**
+ * The server-only uses in a browser module's own text: an identifier naming a Cloudflare binding type (`D1Database`,
+ * `R2Bucket`, `KVNamespace`) and a `.prepare(` call (how D1 runs SQL). Read from the syntax tree of the file's script
+ * text (the whole file for .ts, the <script> blocks for .astro), so comments and strings never count, and neither does a
+ * name that is only a label: a non-computed property key (`{ R2Bucket: 1 }`), a member name (`o.KVNamespace`), an
+ * interface or class member name and a destructuring key. A real reference counts: a type, a value, a shorthand
+ * property (`{ R2Bucket }`), a computed key (`{ [R2Bucket]: 1 }`) and an import name. A D1 handle typed through some
+ * other interface and run through another method name is not found: the reviewed allowlist of modules is the control.
+ */
+export function serverUsesIn(file: string, text: string): string[] {
+	const source = ts.createSourceFile(
+		file,
+		scriptTextOf(file, text),
+		ts.ScriptTarget.Latest,
+		true,
+	);
+
+	const found: string[] = [];
+
+	const visit = (node: ts.Node) => {
+		const line =
+			source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1;
+
+		if (ts.isIdentifier(node) && BINDING_TYPES.has(node.text) && !isLabel(node))
+			found.push(`${node.text} at line ${line}`);
+
+		if (
+			ts.isCallExpression(node) &&
+			ts.isPropertyAccessExpression(node.expression) &&
+			node.expression.name.text === "prepare"
+		)
+			found.push(`.prepare() call at line ${line}`);
+
+		ts.forEachChild(node, visit);
+	};
+
+	visit(source);
+
+	return found;
+}
+
+/**
+ * The Schema run entry points browser code may call: the synchronous ones. Everything else that reads like a runner
+ * (`decode*`, `encode*`, `validate*`, `asserts*` or `make*Effect`) is refused, which takes in every Promise, Effect and
+ * Exit runner and the synchronous encoders (browser code only decodes). `src/lib/fields.ts` calls `decodeUnknownResult`.
+ */
+export const ALLOWED_SCHEMA_RUNNERS: readonly string[] = [
+	"decodeUnknownResult",
+	"decodeUnknownSync",
+	"decodeResult",
+	"decodeSync",
+	"decodeUnknownOption",
+	"decodeOption",
+	"is",
+	"asserts",
+];
+
+// Schema functions whose names start like a runner but only build a schema (apply a transformation, rename keys).
+const SCHEMA_COMBINATORS: readonly string[] = [
+	"decode",
+	"decodeTo",
+	"encode",
+	"encodeTo",
+	"encodeKeys",
+];
+
+const RUNNER_LIKE = /^(decode|encode|validate|asserts)|^make.*Effect/;
+
+// Schema functions that hand back an object with a runner of their own. A standard schema's `validate` may answer with a
+// Promise, and an XML encoder is an encoder; the other `to*` functions build a schema, a formatter, an equivalence or a
+// document and run nothing.
+const REFUSED_CONVERTERS: readonly string[] = [
+	"toStandardSchemaV1",
+	"toStandardJSONSchemaV1",
+	"toEncoderXml",
+];
+
+/** True for a name of the Schema module that runs a decode or encode asynchronously or as an Effect (or at all, for encode), or hands back a runner. */
+function isRefusedSchemaName(name: string): boolean {
+	if (REFUSED_CONVERTERS.includes(name)) return true;
+
+	return (
+		RUNNER_LIKE.test(name) &&
+		!ALLOWED_SCHEMA_RUNNERS.includes(name) &&
+		!SCHEMA_COMBINATORS.includes(name)
+	);
+}
+
+const SCHEMA_MODULE = "effect/Schema";
+
+/**
+ * The uses of Schema's asynchronous or Effect-returning entry points in one file (the whole file for .ts, the <script>
+ * blocks for .astro), from the syntax tree so comments and strings never count: a named import (aliased or not), a
+ * member of the namespace import by name or by string literal (`S.decodeUnknownPromise`, `S["decodeUnknownPromise"]`), a
+ * re-export, and anything the walker cannot follow: a computed member (`S[name]`), the namespace used as a value
+ * (`const { x } = S`, `f(S)`), `export * from`, and a dynamic `import()` or `require` of the module. Type-only imports are
+ * erased and do not count. This is the rule behind "synchronous decoding only" in browser code.
+ */
+export function schemaRunnersIn(file: string, text: string): string[] {
+	const source = ts.createSourceFile(
+		file,
+		scriptTextOf(file, text),
+		ts.ScriptTarget.Latest,
+		true,
+	);
+
+	const found: string[] = [];
+	const namespaces = new Set<string>();
+
+	const lineOf = (node: ts.Node) =>
+		source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1;
+
+	const isSchema = (specifier: ts.Expression | undefined) =>
+		specifier !== undefined &&
+		ts.isStringLiteralLike(specifier) &&
+		specifier.text === SCHEMA_MODULE;
+
+	for (const statement of source.statements) {
+		if (
+			ts.isImportDeclaration(statement) &&
+			isSchema(statement.moduleSpecifier) &&
+			statement.importClause?.phaseModifier !== ts.SyntaxKind.TypeKeyword
+		) {
+			const bindings = statement.importClause?.namedBindings;
+
+			if (bindings && ts.isNamespaceImport(bindings))
+				namespaces.add(bindings.name.text);
+
+			if (bindings && ts.isNamedImports(bindings))
+				for (const element of bindings.elements) {
+					const name = (element.propertyName ?? element.name).text;
+
+					if (!element.isTypeOnly && isRefusedSchemaName(name))
+						found.push(`${name} imported at line ${lineOf(element)}`);
+				}
+		}
+
+		if (
+			ts.isExportDeclaration(statement) &&
+			isSchema(statement.moduleSpecifier) &&
+			!statement.isTypeOnly
+		) {
+			const clause = statement.exportClause;
+
+			if (!clause || ts.isNamespaceExport(clause))
+				found.push(
+					`the whole Schema module re-exported at line ${lineOf(statement)}`,
+				);
+			else
+				for (const element of clause.elements) {
+					const name = (element.propertyName ?? element.name).text;
+
+					if (!element.isTypeOnly && isRefusedSchemaName(name))
+						found.push(`${name} re-exported at line ${lineOf(element)}`);
+				}
+		}
+	}
+
+	const visit = (node: ts.Node) => {
+		if (ts.isPropertyAccessExpression(node)) {
+			if (
+				ts.isIdentifier(node.expression) &&
+				namespaces.has(node.expression.text) &&
+				isRefusedSchemaName(node.name.text)
+			)
+				found.push(`${node.name.text} at line ${lineOf(node)}`);
+		} else if (ts.isElementAccessExpression(node)) {
+			if (
+				ts.isStringLiteralLike(node.argumentExpression) &&
+				node.argumentExpression.text === "~standard"
+			)
+				found.push(`a standard schema validator at line ${lineOf(node)}`);
+
+			if (
+				ts.isIdentifier(node.expression) &&
+				namespaces.has(node.expression.text)
+			) {
+				const key = node.argumentExpression;
+
+				if (!ts.isStringLiteralLike(key))
+					found.push(`a computed Schema member at line ${lineOf(node)}`);
+				else if (isRefusedSchemaName(key.text))
+					found.push(`${key.text} at line ${lineOf(node)}`);
+			}
+		} else if (
+			ts.isIdentifier(node) &&
+			namespaces.has(node.text) &&
+			!isNamespaceReferenceAllowed(node)
+		)
+			found.push(
+				`the Schema namespace used as a value at line ${lineOf(node)}`,
+			);
+
+		if (ts.isCallExpression(node) && isSchema(node.arguments[0])) {
+			const callee = node.expression;
+
+			if (
+				callee.kind === ts.SyntaxKind.ImportKeyword ||
+				(ts.isIdentifier(callee) && callee.text === "require")
+			)
+				found.push(
+					`the Schema module loaded dynamically at line ${lineOf(node)}`,
+				);
+		}
+
+		ts.forEachChild(node, visit);
+	};
+
+	visit(source);
+
+	return found;
+}
+
+/** True for the namespace identifier where it is only a way to name a member, a type or its own import. */
+function isNamespaceReferenceAllowed(node: ts.Identifier): boolean {
+	const parent = node.parent;
+
+	return (
+		ts.isNamespaceImport(parent) ||
+		ts.isQualifiedName(parent) ||
+		ts.isTypeQueryNode(parent) ||
+		(ts.isPropertyAccessExpression(parent) && parent.expression === node) ||
+		(ts.isElementAccessExpression(parent) && parent.expression === node)
+	);
+}
+
+// The hydration directives: `client:load`, `client:idle`, `client:visible`, `client:media` and `client:only`.
+const HYDRATION_ATTRIBUTE = /^client:(load|idle|visible|media|only)$/;
+
+/**
+ * Every `client:*` hydration directive in an .astro file, with its line. A component hydrated with one runs in the
+ * browser, and the import graph walk reads only `src/scripts/**` and `<script>` blocks, so it would never see that
+ * component's imports. The file is read with Astro's own compiler (`@astrojs/compiler`, already installed as a
+ * dependency of Astro and used by the render tests), so only attribute NAMES on tags count: text, attribute values,
+ * comments, the frontmatter and the contents of `<script>` and `<style>` never do. A lower-case HTML element that
+ * carries the attribute (`<div client:load>`) counts too: Astro does not hydrate it, but a stray directive is worth
+ * removing, so it fails. Any other file gives none.
+ */
+export async function hydratedDirectives(
+	file: string,
+	text: string,
+): Promise<string[]> {
+	if (!file.endsWith(".astro")) return [];
+
+	const { ast } = await parse(text, { position: true });
+	const found: string[] = [];
+
+	walk(ast, (node) => {
+		if (
+			node.type !== "element" &&
+			node.type !== "component" &&
+			node.type !== "custom-element" &&
+			node.type !== "fragment"
+		)
+			return;
+
+		for (const attribute of node.attributes) {
+			const match = HYDRATION_ATTRIBUTE.exec(attribute.name);
+
+			if (match)
+				found.push(
+					`client:${match[1]} at line ${attribute.position?.start.line ?? 0}`,
+				);
+		}
+	});
+
+	return found;
+}
+
+/** What a walk reached: every file (paths relative to the root) and every package (by name) any client entry loads. */
+export type Reached = { files: Set<string>; packages: Set<string> };
 
 // An opening tag may hold a ">" inside a quoted attribute value.
 const SCRIPT_BLOCK =
@@ -468,6 +802,13 @@ function codeFileAt(base: string): string | undefined {
 	);
 }
 
+/** True for a file the walker reads as code (and an .astro file). */
+function isCodeFile(file: string): boolean {
+	return [...EXTENSIONS, ".astro"].some((extension) =>
+		file.endsWith(extension),
+	);
+}
+
 /** True for a specifier that names something fetched from elsewhere (a URL, a data: URI): never part of the bundle. */
 function isExternal(specifier: string) {
 	return /^(https?:|data:|\/\/)/.test(specifier);
@@ -559,6 +900,24 @@ function dependencyOnForbidden(
 	return undefined;
 }
 
+/** The package a path inside a node_modules directory belongs to (the last node_modules segment names it), or undefined. */
+function packageOfPath(path: string): string | undefined {
+	const parts = path.split(sep).join("/").split("/");
+	const index = parts.lastIndexOf("node_modules");
+
+	if (index === -1 || index + 1 >= parts.length) return undefined;
+	const [first, second] = parts.slice(index + 1);
+
+	if (first === undefined || first.startsWith(".")) return undefined;
+
+	return first.startsWith("@") && second ? `${first}/${second}` : first;
+}
+
+/** The package a file belongs to, by its path or, when it is reached through a symlink, by its real path. */
+function packageOfFile(file: string): string | undefined {
+	return packageOfPath(file) ?? packageOfPath(realpathSync(file));
+}
+
 /** What one specifier leads to: files to walk, bare names to judge, and a reason when it cannot be followed. */
 type Resolved = { files: string[]; names: string[]; unresolved?: string };
 
@@ -608,12 +967,16 @@ function resolveSpecifier(
 	}
 
 	// A file under src/server is server code whatever its extension, so it is reported even when no walker reads it.
+	// A file that is not code (JSON, text, SVG, CSS, imported with or without `?raw` or `?url`) is still part of what the
+	// browser loads, so it is a reached file; it is listed, not read.
 	const files = bases.flatMap((base) => {
 		const code = codeFileAt(base);
 
 		if (code !== undefined) return [code];
 
-		return isServerFile(base, root) ? [base] : [];
+		if (isServerFile(base, root)) return [base];
+
+		return existsSync(base) && statSync(base).isFile() ? [base] : [];
 	});
 
 	const notInstalled = names.find(
@@ -697,6 +1060,7 @@ export function clientEntries(root: string): string[] {
 export function clientGraphViolations(
 	root: string,
 	allow: readonly string[] = [],
+	reached?: Reached,
 ): (ClientGraphViolation | UnresolvedLoad)[] {
 	const aliases = aliasesOf(root);
 	const violations: (ClientGraphViolation | UnresolvedLoad)[] = [];
@@ -719,6 +1083,7 @@ export function clientGraphViolations(
 
 			if (!current || seen.has(`${entry}|${current.file}`)) continue;
 			seen.add(`${entry}|${current.file}`);
+			reached?.files.add(shown(current.file));
 
 			for (const load of loadsOf(current.file, clientText(current.file))) {
 				if (load.kind === "unresolved") {
@@ -741,6 +1106,31 @@ export function clientGraphViolations(
 
 				const text = load.kind === "module" ? load.specifier : load.pattern;
 
+				if (load.kind === "module" && isServerSpecifier(text)) {
+					violations.push({ import: text, chain: current.chain });
+					continue;
+				}
+
+				// A file of an installed package reached by a relative path or an alias is that package's code, however the
+				// specifier was written: it is judged as a package, and not walked.
+				const projectFiles: string[] = [];
+
+				const named: { name: string; from: string }[] = found.names.map(
+					(name) => ({ name, from: current.file }),
+				);
+
+				for (const file of found.files) {
+					const owner = isServerFile(file, root)
+						? undefined
+						: packageOfFile(file);
+
+					if (owner === undefined) projectFiles.push(file);
+					else named.push({ name: owner, from: file });
+				}
+
+				for (const { name } of named)
+					if (!isBuiltin(name)) reached?.packages.add(packageOf(name));
+
 				if (found.unresolved !== undefined)
 					violations.push({
 						import: text,
@@ -750,17 +1140,22 @@ export function clientGraphViolations(
 					});
 
 				const forbidden =
-					[text, ...found.names].some((name) =>
+					[text, ...named.map(({ name }) => name)].some((name) =>
 						isForbiddenPackage(name, allow),
 					) || found.files.some((file) => isServerFile(file, root));
 
 				if (forbidden) violations.push({ import: text, chain: current.chain });
 
 				// An installed package browser code imports must not depend on Effect either: its own imports are in the bundle.
-				for (const name of found.names) {
-					if (isForbiddenPackage(name, allow) || isBuiltin(name)) continue;
+				for (const { name, from } of named) {
+					if (
+						isForbiddenPackage(name, allow) ||
+						allow.includes(name) ||
+						isBuiltin(name)
+					)
+						continue;
 
-					const directory = packageDirectory(packageOf(name), current.file);
+					const directory = packageDirectory(packageOf(name), from);
 
 					if (directory === undefined) continue;
 					const key = realpathSync(directory);
@@ -768,7 +1163,7 @@ export function clientGraphViolations(
 					if (!dependencies.has(key))
 						dependencies.set(
 							key,
-							dependencyOnForbidden(name, current.file, allow, new Set()),
+							dependencyOnForbidden(name, from, allow, new Set()),
 						);
 
 					const dependency = dependencies.get(key);
@@ -783,9 +1178,13 @@ export function clientGraphViolations(
 						});
 				}
 
-				for (const file of found.files)
-					if (!isServerFile(file, root) && !file.endsWith(".astro"))
+				for (const file of projectFiles) {
+					if (isServerFile(file, root)) continue;
+
+					if (!isCodeFile(file)) reached?.files.add(shown(file));
+					else if (!file.endsWith(".astro"))
 						queue.push({ file, chain: [...current.chain, shown(file)] });
+				}
 			}
 		}
 	}

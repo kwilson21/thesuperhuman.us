@@ -1,4 +1,5 @@
-import { evidenceTypes, softwareDate } from "~/lib/software-projects";
+import { safeHttpsUrl } from "~/lib/link-check";
+import { evidenceTypes, softwareDate } from "~/lib/software-project-display";
 import { addBusinessDays } from "~/lib/business-days";
 
 export function setupSoftwareComposer() {
@@ -15,19 +16,21 @@ export function setupSoftwareComposer() {
 	const email = form.querySelector<HTMLInputElement>("[name=email_client]")!,
 		alt = form.querySelector<HTMLInputElement>("[name=visual_alt]")!;
 
+	// The saved image, read once for its source and its size attributes.
+	const savedImage = preview.querySelector<HTMLImageElement>(
+		"[data-preview-image]",
+	);
+
 	let emailChosen = Boolean(root.dataset.id),
-		hasVisual = Boolean(
-			preview
-				.querySelector<HTMLImageElement>("[data-preview-image]")
-				?.getAttribute("src"),
-		);
+		hasVisual = Boolean(savedImage?.getAttribute("src"));
 
 	const updateId = root.dataset.id || crypto.randomUUID();
 
-	let savedVisual =
-		preview
-			.querySelector<HTMLImageElement>("[data-preview-image]")
-			?.getAttribute("src") || "";
+	let savedVisual = savedImage?.getAttribute("src") || "";
+
+	// The saved image's size attributes, put back when a chosen file is rejected; null when it had none.
+	let savedWidth = savedImage?.getAttribute("width") ?? null,
+		savedHeight = savedImage?.getAttribute("height") ?? null;
 
 	let objectUrl: string | undefined,
 		busy = false;
@@ -316,18 +319,8 @@ export function setupSoftwareComposer() {
 							"[name=link_url]",
 						)!.value;
 
-				let href = "";
-
-				try {
-					const parsed = new URL(url);
-
-					if (
-						parsed.protocol === "https:" &&
-						!parsed.username &&
-						!parsed.password
-					)
-						href = parsed.href;
-				} catch {}
+				// The server trims each field before it checks it, so the preview does too.
+				const href = safeHttpsUrl(url.trim()) ?? "";
 
 				row.hidden = linkRows[index].hidden || !href;
 				const anchor = row.querySelector("a")!;
@@ -369,16 +362,8 @@ export function setupSoftwareComposer() {
 			if (scope) scope.hidden = !delivery;
 			deliveryLinkList.replaceChildren(
 				...deliveryReferences.flatMap((reference) => {
-					let href = "";
-
-					try {
-						const url = new URL(reference.url);
-
-						if (url.protocol === "https:" && !url.username && !url.password)
-							href = url.href;
-					} catch {
-						/* Ignore until a valid HTTPS link is entered. */
-					}
+					// Nothing is shown until a valid HTTPS link is entered.
+					const href = safeHttpsUrl(reference.url.trim());
 
 					if (!href) return [];
 
@@ -437,16 +422,8 @@ export function setupSoftwareComposer() {
 			)!.hidden = !value(key);
 		}
 
-		let href = "";
-
-		try {
-			const url = new URL(value("preview_url"));
-
-			if (url.protocol === "https:" && !url.username && !url.password)
-				href = url.href;
-		} catch {
-			/* No preview until the URL is valid. */
-		}
+		// No preview until the URL is valid.
+		const href = safeHttpsUrl(value("preview_url").trim()) ?? "";
 
 		const link = preview.querySelector<HTMLAnchorElement>(
 			"[data-preview-link]",
@@ -565,8 +542,14 @@ export function setupSoftwareComposer() {
 				"[data-preview-image]",
 			)!;
 
-			if (savedVisual) previewImage.src = savedVisual;
-			else previewImage.removeAttribute("src");
+			if (savedVisual) {
+				previewImage.src = savedVisual;
+
+				if (savedWidth !== null) previewImage.setAttribute("width", savedWidth);
+
+				if (savedHeight !== null)
+					previewImage.setAttribute("height", savedHeight);
+			} else previewImage.removeAttribute("src");
 			preview.querySelector<HTMLElement>("[data-preview-figure]")!.hidden =
 				!savedVisual;
 			const name = form.querySelector("[data-visual-name]");
@@ -583,8 +566,15 @@ export function setupSoftwareComposer() {
 
 		if (objectUrl) URL.revokeObjectURL(objectUrl);
 		objectUrl = URL.createObjectURL(image);
-		preview.querySelector<HTMLImageElement>("[data-preview-image]")!.src =
-			objectUrl;
+
+		const previewImage = preview.querySelector<HTMLImageElement>(
+			"[data-preview-image]",
+		)!;
+
+		// The size on the page was the saved image's; the new file's is not known here.
+		previewImage.removeAttribute("width");
+		previewImage.removeAttribute("height");
+		previewImage.src = objectUrl;
 		preview.querySelector<HTMLElement>("[data-preview-figure]")!.hidden = false;
 		render();
 	});
@@ -728,6 +718,9 @@ export function setupSoftwareComposer() {
 				root!.dataset.updatedAt = result.updatedAt;
 				hasVisual = true;
 				savedVisual = `${root!.dataset.endpoint}/${root!.dataset.id}/visual`;
+				// The uploaded file's size is not known here, and the preview has shown it with no size attributes.
+				savedWidth = null;
+				savedHeight = null;
 				file.value = "";
 
 				if (result.cleanupPending) {

@@ -6,7 +6,7 @@ import { validateAgreementDetails } from "~/lib/agreement-fields";
 import AgreementLayout from "~/layouts/AgreementLayout.astro";
 import {
 	getLinkedOffer,
-	offerTermsSchema,
+	parseOfferTerms,
 	formatUSD,
 	offerTotal,
 } from "~/lib/software-offers";
@@ -17,16 +17,18 @@ import {
 	maskedAgreementEmail,
 } from "~/lib/agreement-access";
 import { offerAgreements } from "~/lib/software-agreements";
-import { consentText, intentText } from "~/lib/agreement-fields";
+import { consentText, intentText } from "~/lib/agreement-client-fields";
 import { templateVersionLabel } from "~/lib/agreement-templates";
+import {
+	loadAgreementDraft,
+	prefillAgreementDraft,
+} from "~/lib/agreement-draft";
 import {
 	businessTypes,
 	states,
 	resolveClientDetails,
-	loadAgreementDraft,
-	prefillAgreementDraft,
-} from "~/lib/agreement-draft";
-import { softwareDate } from "~/lib/software-projects";
+} from "~/lib/agreement-draft-fields";
+import { softwareDate } from "~/lib/software-project-display";
 
 const env = Astro.locals.runtime.env,
 	db = env.MUSIC_DB,
@@ -44,9 +46,7 @@ const docs = session ? await offerAgreements(db!, offer!.id) : [];
 const sow = docs.find((d) => d.kind === "sow"),
 	signed = sow && sow.status !== "review";
 
-const terms = offer
-	? offerTermsSchema.parse(JSON.parse(offer.terms_json))
-	: null;
+const terms = offer ? parseOfferTerms(JSON.parse(offer.terms_json)) : null;
 
 const request = offer ? await getOwnerRequest(db!, offer.request_id) : null;
 

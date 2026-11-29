@@ -13,10 +13,10 @@ it("keeps the footer landmark, class names and nav label", () => {
 	expect(footer).toContain(".footer-name { font-size: 1.5rem;");
 });
 
-it("defaults to the invitation with one Get in touch button to the contact section", () => {
+it("defaults to the invitation with one Get in touch button to the switchboard", () => {
 	expect(footer).toContain('variant = "invitation"');
 	expect(footer).toContain('buttonLabel = "Get in touch"');
-	expect(footer).toContain('buttonPath = "/#contact"');
+	expect(footer).toContain('buttonPath = "/contact"');
 	expect(footer).not.toMatch(/compact\?: boolean/);
 });
 
@@ -32,7 +32,7 @@ it("shows the name mark only in the quiet panel", () => {
 
 it("shows the panel button only in the invitation, before the nav", () => {
 	expect(footer).toContain(
-		"{variant === 'invitation' && <a class=\"site-button site-button-large\" href={mainHref(buttonPath)} data-closing-button>",
+		"{variant === 'invitation' && <a class=\"site-button site-button-large site-button-trailing\" href={mainHref(buttonPath)} data-closing-button>",
 	);
 	expect(footer.indexOf("data-closing-button")).toBeLessThan(
 		footer.indexOf('<nav aria-label="Elsewhere">'),
@@ -42,6 +42,14 @@ it("shows the panel button only in the invitation, before the nav", () => {
 it("puts the legal line after the nav", () => {
 	expect(footer.indexOf('<p class="closing-legal">')).toBeGreaterThan(
 		footer.indexOf('<nav aria-label="Elsewhere">'),
+	);
+});
+
+it("balances the legal line when it wraps, with markup unchanged", () => {
+	expect(footer).toMatch(/\.closing-legal \{[^}]*text-wrap: balance;[^}]*\}/);
+	expect(footer.split('<p class="closing-legal">').length - 1).toBe(1);
+	expect(footer).toContain(
+		'<p class="closing-legal">The Superhuman Group LLC · {year}</p>',
 	);
 });
 
@@ -63,7 +71,7 @@ it("draws the panel from tokens with no border, shadow or motion", () => {
 	expect(footer).toMatch(/\.closing-panel \{[^}]*padding: 3rem 2rem 2\.25rem;/);
 	expect(footer).not.toContain(".closing-panel--quiet { padding-top");
 	expect(footer).toMatch(
-		/@media \(max-width: 600px\) \{[^@]*\.closing-panel \{[^}]*border-radius: 28px;[^}]*padding: 3rem 1\.25rem 1\.75rem;/,
+		/@media \(max-width: 600px\) \{[^@]*\.closing-panel \{[^}]*border-radius: 28px;[^}]*padding: 3rem min\(1\.25rem, 6\.25vw\) 1\.75rem;/,
 	);
 	expect(footer).not.toMatch(
 		/border-top|box-shadow|data-reveal|animation|#[0-9a-fA-F]{3,6}\b/,
@@ -87,18 +95,24 @@ it("keeps the global pill button used by the closing panel", () => {
 	);
 });
 
-const quiet = [
-	"src/pages/index.astro",
-	"src/pages/privacy.astro",
-	"src/pages/404.astro",
-	"src/pages/software/start.astro",
-	"src/components/audio/AudioFooter.astro",
-];
+// The switchboard and the two intake forms are quiet: each is already where Get in touch leads.
+const quiet = ["src/pages/contact.astro", "src/pages/software/start.astro"];
 
 const invitation = [
+	"src/layouts/ServiceSheet.astro",
 	"src/pages/building.astro",
 	"src/pages/writing/ai-gives-you-speed.astro",
 	"src/layouts/ProjectLayout.astro",
+	"src/pages/privacy.astro",
+	"src/pages/404.astro",
+];
+
+const audioPages = [
+	"src/pages/audio/index.astro",
+	"src/pages/audio/portfolio.astro",
+	"src/pages/audio/releases.astro",
+	"src/pages/audio/services.astro",
+	"src/pages/music/[slug].astro",
 ];
 
 it("gives quiet pages the quiet panel", () => {
@@ -111,6 +125,20 @@ it("gives quiet pages the quiet panel", () => {
 it("gives invitation pages the default panel", () => {
 	for (const path of invitation)
 		expect(read(path), path).toContain('<Footer slot="footer" />');
+});
+
+it("ends the audio pages on the Get in touch button, and leaves the song intake quiet", () => {
+	const audioFooter = read("src/components/audio/AudioFooter.astro");
+	expect(audioFooter).toContain(
+		'const { variant = "invitation" } = Astro.props;',
+	);
+	expect(audioFooter).toContain("<Footer variant={variant} />");
+
+	for (const path of audioPages)
+		expect(read(path), path).toMatch(/<AudioFooter slot="footer" \/>/);
+	expect(read("src/pages/audio/start.astro")).toContain(
+		'<AudioFooter variant="quiet" slot="footer" />',
+	);
 });
 
 it("gives Work, About and Writing the default panel with no per-page copy", () => {
@@ -144,6 +172,38 @@ it("removes page-connect and the compact prop everywhere", () => {
 	]) {
 		expect(read(path), path).not.toContain("page-connect");
 		expect(read(path), path).not.toMatch(/<Footer[^>]* compact/);
+	}
+});
+
+it("gives Home the shared footer button, keeping its horizon and invitation copy without a duplicate CTA", () => {
+	const home = read("src/pages/index.astro");
+	expect(home).toContain('<Footer slot="footer" />');
+	expect(home).not.toContain("data-pinned-end");
+	expect(home).not.toContain(
+		'<a class="site-button" href="/contact">Get in touch</a>',
+	);
+	expect(home).toContain(
+		"Ideas, opportunities, or a conversation worth having.",
+	);
+	expect(home).toContain('class="horizon"');
+	expect(home).not.toContain("ContactForm");
+});
+
+it("sends every Get in touch link to the switchboard", () => {
+	const links = {
+		"src/components/SiteNav.astro":
+			'{ href: mainHref("/contact"), label: "Get in touch" }',
+		"src/layouts/ServiceSheet.astro":
+			"<a href={href('/contact')}>Get in touch</a>",
+		"src/layouts/ProjectLayout.astro":
+			'<a class="site-link" href="/contact">Get in touch',
+		"src/pages/software/start.astro":
+			"<a href={href('/contact')}>Get in touch</a>",
+	};
+
+	for (const [path, link] of Object.entries(links)) {
+		expect(read(path), path).toContain(link);
+		expect(read(path), path).not.toContain("/#contact");
 	}
 });
 
@@ -188,9 +248,10 @@ it("uses ink for readable footer link hover text on the panel", () => {
 	expect(footer).not.toMatch(/nav a:hover \{ color: var\(--accent\)/);
 });
 
-it("renders the pinned button only on invitation pages, hidden until the script shows it", () => {
+it("renders the pinned button on invitation pages and where a page asks for it, hidden until the script shows it", () => {
+	expect(footer).toContain('pinned = variant === "invitation"');
 	expect(footer).toContain(
-		"{variant === 'invitation' && <div class=\"pinned-contact\" data-pinned-contact hidden>",
+		'<div class="pinned-contact" data-pinned-contact hidden>',
 	);
 	expect(footer).toContain(
 		"<script>\n  import { setupPinnedContact } from '~/scripts/pinned-contact';",
@@ -209,8 +270,8 @@ it("hides the pinned button by default and shows it only on phones", () => {
 	expect(mobileStart).toBeGreaterThan(-1);
 	const mobile = footer.slice(mobileStart, footer.indexOf("@media print"));
 	expect(mobile).toContain(".pinned-contact:not([hidden])");
-	expect(mobile).toContain("position: fixed");
-	expect(mobile).toContain(".pinned-contact[data-at-end] { display: none; }");
+	expect(mobile).toContain("position: sticky");
+	expect(mobile).toContain("inset: 0 0 var(--contact-track-bottom, 0px)");
 	expect(mobile).toContain(
 		":global(body:has(.mobile-menu[open])) .pinned-contact",
 	);
@@ -224,7 +285,7 @@ it("hides the pinned button by default and shows it only on phones", () => {
 
 it("hides the pinned button in print", () => {
 	expect(footer).toContain(
-		"@media print { .pinned-contact { display: none !important; } }",
+		"@media print { .pinned-contact { display: none !important; } [data-closing-button][data-contact-proxy] { visibility: visible; } }",
 	);
 });
 
@@ -234,4 +295,30 @@ it("leaves the essay with one invitation, the panel button", () => {
 		'<nav class="essay-close" aria-label="Continue exploring"><a class="site-link" href="/writing">Back to Writing <span aria-hidden="true">←</span></a></nav>',
 	);
 	expect(essay).not.toContain("Get in touch");
+});
+
+it("aligns phone contact widths and limits handoff motion to visitors who allow it", () => {
+	expect(footer).toContain(
+		"calc(var(--contact-gutter) + var(--contact-panel-inset))",
+	);
+	expect(footer).toContain(
+		".closing-panel [data-closing-button] { width: min(100%, var(--contact-action-max)); box-sizing: border-box;",
+	);
+	expect(footer).toContain("@media (prefers-reduced-motion: no-preference)");
+	expect(footer).toContain(
+		".pinned-contact::before { transition: opacity var(--dur-hover) var(--ease-site); }",
+	);
+	expect(footer).toContain(
+		"[data-closing-button][data-contact-proxy] { visibility: hidden; }",
+	);
+	expect(footer).not.toContain("animation:");
+});
+
+it("keeps the owner-selected narrower contact pill equal in both positions", () => {
+	expect(footer).toContain("--contact-action-max: 15rem");
+	expect(
+		footer.match(/width: min\(100%, var\(--contact-action-max\)\)/g),
+	).toHaveLength(2);
+	expect(footer).toContain("margin-inline: auto;");
+	expect(global).toContain("min-height: 52px");
 });

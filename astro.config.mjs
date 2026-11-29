@@ -3,6 +3,7 @@ import { defineConfig } from "astro/config";
 import cloudflare from "@astrojs/cloudflare";
 import tailwindcss from "@tailwindcss/vite";
 import sitemap from "@astrojs/sitemap";
+import { clientBundleManifest } from "./scripts/client-bundle-manifest.mjs";
 import {
 	publicReleasePages,
 	shouldIncludeSitemapPage,
@@ -23,6 +24,8 @@ export default defineConfig({
 	adapter: cloudflare({
 		imageService: "compile",
 		platformProxy,
+		// Astro's own request handler, plus the daily scheduled market refresh (docs/plans/2026-11-market-refresh.md).
+		workerEntryPoint: { path: "src/worker.ts" },
 	}),
 	integrations: [
 		sitemap({
@@ -42,7 +45,7 @@ export default defineConfig({
 		}),
 	],
 	vite: {
-		plugins: [tailwindcss()],
+		plugins: [tailwindcss(), clientBundleManifest()],
 		server: {
 			allowedHosts: [
 				"thesuperhuman.us",

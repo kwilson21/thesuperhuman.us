@@ -7,6 +7,10 @@ import { readFileSync } from "node:fs";
 const hash = (text) => createHash("sha256").update(text).digest("hex");
 const quote = (value) => `'${String(value).replaceAll("'", "''")}'`;
 
+// Shown on each caption where the documents' SOW number and hash appear (see fixDisplayedAgreementIds).
+const FIXED_IDS_NOTE =
+	"SOW number and document hash shown as fixed fictional values";
+
 export default {
 	title: "Software agreement review, signatures and retained copies",
 	async run({ capture, sql, ownerFetch, templates }) {
@@ -99,7 +103,7 @@ export default {
    INSERT INTO software_agreement_sessions VALUES(${quote(hash(session))},'agreement','screenshot-signing-offer',${quote(hash(token))},'signer@example.com','screenshot-challenge',${quote(at)},'2099-01-01',NULL,'screenshot-csrf');`);
 		const steps = [];
 
-		async function shot(name, title, path, options = {}) {
+		async function shot(name, title, path, { note, ...options } = {}) {
 			for (const viewport of ["desktop", "phone"])
 				steps.push({
 					title: `${title}, ${viewport}`,
@@ -137,7 +141,7 @@ export default {
 									}
 								},
 							}),
-							caption: title,
+							caption: note ? `${title}. ${note}` : title,
 						},
 					],
 				});
@@ -168,6 +172,11 @@ export default {
 						.first()
 						.filter({ hasText: "Changes from v2026-09-30" })
 						.waitFor();
+					// The fill and the preview click scroll the textarea to its caret, which lands at the
+					// bottom or the top depending on focus timing. Show the start of the template every time.
+					await text.evaluate((element) => {
+						element.scrollTop = 0;
+					});
 				},
 			},
 		);
@@ -398,6 +407,53 @@ export default {
 						images: [{ file, caption: title }],
 					});
 				}
+
+				// A failure on the site's side: the links table is renamed for this one capture, so the page's read of the
+				// link fails as a database outage would, and the page answers 500 with its failure page. The table gets its
+				// name back whether or not the capture succeeds (SQLite then writes the name quoted in the schema's text,
+				// which changes nothing that reads it). A GET, because the page's Continue form cannot reach the consume
+				// batch from a browser: under the page's no-referrer policy the form posts Origin: null, which the
+				// middleware refuses.
+				const failure = "This link could not be opened.";
+				sql(
+					"ALTER TABLE software_agreement_links RENAME TO screenshot_links_offline;",
+				);
+
+				const file = await capture({
+					file: `software-signing-${archive ? "archive-" : ""}link-failed-${viewport}.png`,
+					path: `${route}?key=${`${archive ? "a" : "s"}f${viewport === "desktop" ? "d" : "p"}`.padEnd(43, "x")}`,
+					viewport,
+					status: 500,
+					prepare: async (page) => {
+						await page
+							.getByRole("heading", { name: failure, exact: true })
+							.waitFor();
+
+						if (
+							!(await page
+								.getByText(
+									"Something went wrong on my side. Try the link again in a few minutes.",
+									{ exact: true },
+								)
+								.isVisible())
+						)
+							throw new Error("Missing link failure copy.");
+					},
+				}).finally(() =>
+					sql(
+						"ALTER TABLE screenshot_links_offline RENAME TO software_agreement_links;",
+					),
+				);
+
+				steps.push({
+					title: `${failure}, ${viewport}`,
+					images: [
+						{
+							file,
+							caption: `${failure} Shown during a simulated database outage`,
+						},
+					],
+				});
 			}
 		}
 
@@ -651,6 +707,7 @@ export default {
 				cookie: { name: "studio_session", value: studio },
 				selector: "[data-terms-reader]",
 				prepare: (page) => prepareAgreedTerms(page, 3, true),
+				note: FIXED_IDS_NOTE,
 			},
 		);
 

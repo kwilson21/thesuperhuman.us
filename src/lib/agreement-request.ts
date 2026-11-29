@@ -2,6 +2,9 @@ import type { APIRoute } from "astro";
 import { escapeHtml } from "./email-template";
 import { musicRequest } from "./music-request";
 import { agreementJson } from "./agreement-access";
+import type { JsonValue } from "./json-value";
+import { isText } from "./type-guards";
+import { fromThisSite } from "./same-origin";
 
 /** Native forms use the same bounded JSON parser and Origin check as enhanced requests. */
 export async function agreementRequest(request: Request, max = 16384) {
@@ -10,7 +13,7 @@ export async function agreementRequest(request: Request, max = 16384) {
 			.get("content-type")
 			?.startsWith("application/x-www-form-urlencoded")
 	) {
-		if (request.headers.get("origin") !== new URL(request.url).origin)
+		if (!fromThisSite(request, new URL(request.url).origin))
 			return agreementJson({ ok: false, error: "Forbidden" }, 403);
 		const reader = request.body?.getReader();
 
@@ -41,7 +44,8 @@ export async function agreementRequest(request: Request, max = 16384) {
 			offset += c.length;
 		}
 
-		const fields = Object.fromEntries(
+		// Form fields start as text. The boolean and JSON steps below replace some of them with the parsed value.
+		const fields: { [key: string]: JsonValue } = Object.fromEntries(
 			new URLSearchParams(new TextDecoder().decode(bytes)),
 		);
 
@@ -57,17 +61,18 @@ export async function agreementRequest(request: Request, max = 16384) {
 			"held",
 		])
 			if (key in fields)
-				(fields as Record<string, unknown>)[key] =
-					fields[key] === "true" || fields[key] === "on";
+				fields[key] = fields[key] === "true" || fields[key] === "on";
 
-		for (const key of ["documents", "values", "manifest"])
-			if (fields[key]) {
+		for (const key of ["documents", "values", "manifest"]) {
+			const raw = fields[key];
+
+			if (isText(raw) && raw)
 				try {
-					(fields as Record<string, unknown>)[key] = JSON.parse(fields[key]);
+					fields[key] = JSON.parse(raw);
 				} catch {
 					return agreementJson({ ok: false, error: "Invalid fields" }, 400);
 				}
-			}
+		}
 
 		if (fields.action === "config" && !fields.values) {
 			const { action, expectedCurrentVersion, ...values } = fields;
@@ -92,12 +97,10 @@ export async function agreementRequest(request: Request, max = 16384) {
 			};
 		}
 
-		if (fields.action === "hold")
-			(fields as Record<string, unknown>).held =
-				(fields as Record<string, unknown>).held === true;
+		if (fields.action === "hold") fields.held = fields.held === true;
 
 		if (fields.action === "setting" && !("enabled" in fields))
-			(fields as Record<string, unknown>).enabled = false;
+			fields.enabled = false;
 
 		return fields;
 	}

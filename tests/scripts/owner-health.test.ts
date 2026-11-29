@@ -19,7 +19,7 @@ const requiredSchema = [
 	"stripe_invoice_attempts",
 	"stripe_unmatched_events",
 	"audio_projects",
-	"audio_client_codes",
+	"audio_client_signin_codes",
 	"audio_client_sessions",
 	"audio_client_access_audit",
 	"audio_project_messages",
@@ -128,7 +128,7 @@ function healthyFixture() {
 
 			if (sql.includes("stripe_unmatched_events")) return [{ total: 0 }];
 
-			if (sql.includes("audio_client_codes")) return [{ total: 0 }];
+			if (sql.includes("audio_client_signin_codes")) return [{ total: 0 }];
 
 			return [{ total: 2 }];
 		},
@@ -231,7 +231,7 @@ it("reports attention when the request audit trigger is missing", async () => {
 	);
 });
 
-it("detects incomplete schemas and passes only after 0026", async () => {
+it("detects incomplete schemas and passes only after 0028", async () => {
 	const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite");
 	const db = new DatabaseSync(":memory:");
 
@@ -352,8 +352,70 @@ it("detects incomplete schemas and passes only after 0026", async () => {
 			"utf8",
 		),
 	);
+	// 0027 adds the sign-in codes table the sign-in routes read.
+	expect((await ownerHealth(fixture)).checks).toContainEqual(
+		expect.objectContaining({ id: "schema", status: "attention" }),
+	);
+	db.exec(
+		readFileSync(
+			new URL(
+				"../../migrations/music/0027_audio_client_signin_codes.sql",
+				import.meta.url,
+			),
+			"utf8",
+		),
+	);
+	// 0028 adds the update image size columns that `sharedSoftwareUpdates` (client project page,
+	// owner update page, owner request project panel) and the owner image upload name.
+	expect((await ownerHealth(fixture)).checks).toContainEqual(
+		expect.objectContaining({ id: "schema", status: "attention" }),
+	);
+	db.exec(
+		readFileSync(
+			new URL(
+				"../../migrations/music/0028_software_update_visual_size.sql",
+				import.meta.url,
+			),
+			"utf8",
+		),
+	);
 	expect((await ownerHealth(fixture)).checks).toContainEqual(
 		expect.objectContaining({ id: "schema", status: "pass" }),
+	);
+	db.close();
+});
+
+it("reports the update image size migration missing on a database migrated only through 0027", async () => {
+	const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite");
+	const db = new DatabaseSync(":memory:");
+
+	const migrations = readdirSync(
+		new URL("../../migrations/music/", import.meta.url),
+	)
+		.filter((name) => name.endsWith(".sql"))
+		.sort();
+
+	for (const name of migrations.filter((name) => name < "0028"))
+		db.exec(
+			readFileSync(
+				new URL(`../../migrations/music/${name}`, import.meta.url),
+				"utf8",
+			),
+		);
+	const fixture = healthyFixture();
+	const baseQuery = fixture.query;
+	fixture.query = (sql) =>
+		sql.includes("sqlite_master") || sql.includes("pragma_table_info")
+			? Promise.resolve(nameRows(db, sql))
+			: baseQuery(sql);
+	expect((await ownerHealth(fixture)).checks).toContainEqual(
+		expect.objectContaining({
+			id: "schema",
+			status: "attention",
+			summary: expect.stringContaining(
+				"software_project_updates.visual_width (migration 0028)",
+			),
+		}),
 	);
 	db.close();
 });
@@ -408,7 +470,7 @@ it("flags overdue studio cleanup without revealing client details", async () => 
 	const fixture = healthyFixture();
 	const baseQuery = fixture.query;
 	fixture.query = async (sql: string) =>
-		sql.includes("audio_client_codes") ? [{ total: 3 }] : baseQuery(sql);
+		sql.includes("audio_client_signin_codes") ? [{ total: 3 }] : baseQuery(sql);
 	const report = await ownerHealth(fixture);
 	expect(report.checks).toContainEqual(
 		expect.objectContaining({ id: "studio-retention", status: "attention" }),
@@ -423,7 +485,7 @@ it("counts eligible software projects alongside audio retention items", async ()
 	const fixture = healthyFixture();
 	const baseQuery = fixture.query;
 	fixture.query = (sql) =>
-		sql.includes("audio_client_codes")
+		sql.includes("audio_client_signin_codes")
 			? Promise.resolve(db.prepare(sql).all())
 			: baseQuery(sql);
 
@@ -510,7 +572,7 @@ it.each(["creating", "open", "payment_failed", "uncollectible"])(
 			base = fixture.query;
 
 		fixture.query = (sql) =>
-			sql.includes("audio_client_codes")
+			sql.includes("audio_client_signin_codes")
 				? Promise.resolve(db.prepare(sql).all())
 				: base(sql);
 		expect((await ownerHealth(fixture)).checks).toContainEqual(
@@ -630,4 +692,32 @@ it("rejects a complete schema with a missing migration 0023 recipient snapshot c
 	} finally {
 		db.close();
 	}
+});
+
+// audio_client_codes is the retired sign-in codes table. Its old rows still count towards studio cleanup while it exists,
+// and the count is left out once it has been dropped.
+it("counts old rows of the retired sign-in codes table only while that table exists", async () => {
+	const fixture = healthyFixture();
+	const baseQuery = fixture.query;
+	let summary = "";
+
+	fixture.query = async (sql: string) => {
+		if (sql.includes("sqlite_master"))
+			return [
+				...requiredSchema.map((name) => ({ name })),
+				...(retired ? [{ name: "audio_client_codes" }] : []),
+			];
+
+		if (sql.includes("audio_client_signin_codes")) summary = sql;
+
+		return baseQuery(sql);
+	};
+
+	let retired = true;
+	await ownerHealth(fixture);
+	expect(summary).toContain("FROM audio_client_codes WHERE");
+	retired = false;
+	await ownerHealth(fixture);
+	expect(summary).not.toContain("audio_client_codes WHERE");
+	expect(summary).toContain("FROM audio_client_signin_codes WHERE");
 });

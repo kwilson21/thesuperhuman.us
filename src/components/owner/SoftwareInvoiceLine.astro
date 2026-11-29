@@ -1,11 +1,11 @@
 ---
-import { softwareDate } from "~/lib/software-projects";
+import { softwareDate } from "~/lib/software-project-display";
 import {
 	softwareInvoiceKindLabels,
 	softwareInvoiceStatusLabels,
 	type SoftwareInvoice,
-	type SoftwareInvoiceKind,
 } from "~/lib/software-invoices";
+import type { SoftwareInvoiceKind } from "~/lib/software-invoice-terms";
 
 type Props = {
 	offerId: string;

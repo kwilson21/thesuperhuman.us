@@ -30,10 +30,11 @@ import { tmpdir } from "node:os";
 import { createRequire } from "node:module";
 import { prepareWithDiagnostics } from "../../scripts/screenshots/prepare.mjs";
 import { POST as sendOffer } from "../../src/pages/api/owner/requests/[id]/software";
-import { contractorSchema } from "../../src/lib/agreement-fields";
+import { readContractor } from "../../src/lib/agreement-fields";
 import { partial } from "../helpers/doubles";
 import { fakeLocals } from "../helpers/runtime";
 import { sqliteD1 } from "../helpers/sqlite-d1";
+import { WAVE_SCENE_SEED } from "../../scripts/screenshots/random.mjs";
 import {
 	BARE_LINK_LANDINGS,
 	expectedResourceError,
@@ -214,7 +215,7 @@ it("seeds a completed send so missing details reach the real agreement validatio
 				.values_json,
 		);
 
-		expect(contractorSchema.safeParse(config).success).toBe(true);
+		expect(readContractor(config).ok).toBe(true);
 
 		const draft = sql
 			.prepare("SELECT updated_at FROM software_offers WHERE status='draft'")
@@ -388,6 +389,14 @@ describe("screenshot coverage", () => {
 								],
 							}
 						: {},
+				kvPut: (binding: string, key: string, value: string) => {
+					expect(binding).toBe("RESUME_STORE");
+					expect(key).toBe("req:screenshot-resume");
+					expect(JSON.parse(value)).toMatchObject({
+						name: "Sample Requester",
+						email: "requester@example.test",
+					});
+				},
 				capture: async ({ file, path }: { file: string; path: string }) => {
 					captured.push({ scenario, path });
 
@@ -451,13 +460,22 @@ describe("screenshot coverage", () => {
 		expect(captures).toHaveLength(22);
 	});
 
-	it("captures bare, expired and valid one-time landings with their document statuses and destinations", async () => {
+	it("captures bare, expired, valid and failed one-time landings with their document statuses and destinations", async () => {
 		const scenario = await import(
 			"../../scripts/screenshots/scenarios/software-signing.mjs"
 		);
 
 		const landings: { path: string; status: number }[] = [];
 		const seeds: string[] = [];
+
+		const offline =
+			"ALTER TABLE software_agreement_links RENAME TO screenshot_links_offline;";
+
+		const restored =
+			"ALTER TABLE screenshot_links_offline RENAME TO software_agreement_links;";
+
+		// Where each failed landing's capture fell among the seeds: the links table renamed just before it.
+		const failedAt: number[] = [];
 
 		const documents = [
 			{ id: "msa", kind: "msa", hash: "a".repeat(64) },
@@ -482,7 +500,32 @@ describe("screenshot coverage", () => {
 				if (!url.pathname.endsWith("/verify")) return file;
 				landings.push({ path, status });
 
-				if (url.searchParams.has("key")) {
+				if (url.searchParams.has("key") && file.includes("failed")) {
+					expect(status).toBe(500);
+					expect(seeds.at(-1)).toBe(offline);
+					failedAt.push(seeds.length);
+
+					await prepare({
+						getByRole: (
+							role: string,
+							options: { exact: boolean; name: string },
+						) => {
+							expect([role, options]).toEqual([
+								"heading",
+								{ name: "This link could not be opened.", exact: true },
+							]);
+
+							return { waitFor: async () => {} };
+						},
+						getByText: (text: string) => {
+							expect(text).toBe(
+								"Something went wrong on my side. Try the link again in a few minutes.",
+							);
+
+							return { isVisible: async () => true };
+						},
+					});
+				} else if (url.searchParams.has("key")) {
 					const expired = file.includes("expired");
 					expect(status).toBe(expired ? 401 : 200);
 					const key = url.searchParams.get("key")!;
@@ -557,7 +600,19 @@ describe("screenshot coverage", () => {
 				),
 			).toHaveLength(2);
 			expect(visits.filter((visit) => visit.status === 200)).toHaveLength(2);
+			expect(
+				visits.filter(
+					(visit) => visit.path.includes("?") && visit.status === 500,
+				),
+			).toHaveLength(2);
 		}
+
+		// Each failed landing renames the links table back right after its capture.
+		expect(failedAt).toHaveLength(4);
+
+		for (const at of failedAt) expect(seeds[at]).toBe(restored);
+		expect(seeds.filter((query) => query === offline)).toHaveLength(4);
+		expect(seeds.filter((query) => query === restored)).toHaveLength(4);
 	});
 
 	it("reports a seeded page whose scenario never captured it", () => {
@@ -1684,6 +1739,9 @@ describe("moved client modules", () => {
 	const manifest = {
 		pages: PAGES.map(({ name, path }) => ({ name, path })),
 		scenarios: [
+			"contact-switchboard",
+			"contact-hold",
+			"mobile-contact",
 			"journal-pagination",
 			"owner-details",
 			"services-print",
@@ -1731,13 +1789,19 @@ describe("moved client modules", () => {
 		["audio-portfolio-filter", ["audio-portfolio"], []],
 		["audio-releases-filter", ["audio-releases"], []],
 		["audio-services-links", ["audio-services"], []],
-		["contact-form", ["home"], []],
+		["contact-form", ["contact"], ["contact-hold"]],
+		["contact-message", ["contact"], ["contact-switchboard"]],
+		["contact-page", ["contact"], ["contact-switchboard"]],
 		["countersign-name", [], OWNER_REQUEST_WITH_SIGNING],
-		["home-contact", ["home"], []],
 		["music-detail-links", ["music-old-news"], []],
 		["open-details-links", [], ["software-project"]],
 		["owner-agreements", [], ["software-signing"]],
 		["payload-review-illustration", TIMELINE_PAGES, []],
+		[
+			"pinned-contact",
+			["home", "work", "audio", "not-found"],
+			["mobile-contact"],
+		],
 		["project-timeline", TIMELINE_PAGES, ["journal-pagination"]],
 		["project-updates-feed", BUILDING_PROJECT_PAGES, []],
 		["release-interest", ["music-old-news"], []],
@@ -1748,6 +1812,7 @@ describe("moved client modules", () => {
 		["software-offer-print", [], ["software-offer"]],
 		["studio-sign-in", ["studio-sign-in"], ["software-project"]],
 		["studio-sign-out", [], ["studio-client", "software-project"]],
+		["switchboard", ["contact"], ["contact-switchboard"]],
 		["work-experience", ["work"], []],
 	];
 
@@ -1781,4 +1846,91 @@ describe("moved client modules", () => {
 			).toEqual([...scenarios].sort());
 		},
 	);
+});
+
+describe("screenshot workflow triggers and concurrency", () => {
+	const workflow = readFileSync(".github/workflows/screenshots.yml", "utf8");
+
+	const publish = readFileSync(
+		".github/workflows/screenshots-publish.yml",
+		"utf8",
+	);
+
+	it("runs on changes to the browser checks under tests/browser, on pull requests and pushes", () => {
+		const paths = workflow.match(/ {4}paths:\n(?: {6}- .*\n)+/g) ?? [];
+
+		expect(paths).toHaveLength(2);
+
+		for (const block of paths) {
+			expect(block).toContain("      - 'tests/browser/**'\n");
+		}
+	});
+
+	it("lets a newer push wait for a capture in progress instead of cancelling it", () => {
+		expect(workflow).toMatch(/^ {2}cancel-in-progress: false$/m);
+
+		expect(workflow).not.toContain("cancel-in-progress: true");
+	});
+
+	it("keeps the label-aware concurrency group and the skip condition for other labels", () => {
+		expect(workflow).toContain(
+			"group: ${{ github.event.action == 'labeled' && github.event.label.name != 'full-screenshots' && format('screenshots-label-{0}', github.run_id) || format('screenshots-{0}', github.event.pull_request.number || github.ref) }}",
+		);
+		expect(workflow).toContain(
+			"if: github.event.action != 'labeled' || github.event.label.name == 'full-screenshots'",
+		);
+	});
+
+	it("runs every three days on a schedule, under on: and before permissions:", () => {
+		const on = workflow.indexOf("\non:");
+
+		const schedule = workflow.indexOf(
+			"\n  schedule:\n    - cron: '17 6 */3 * *'\n",
+		);
+
+		const permissions = workflow.indexOf("\npermissions:");
+
+		expect(on).toBeGreaterThan(-1);
+		expect(schedule).toBeGreaterThan(on);
+		expect(schedule).toBeLessThan(permissions);
+	});
+
+	it("can be started by hand", () => {
+		expect(workflow).toMatch(/\n {2}workflow_dispatch:\n/);
+	});
+
+	it("reads the full-screenshots label as off for a scheduled or manual run", () => {
+		expect(workflow).toContain(
+			"SCREENSHOTS_FULL: ${{ contains(github.event.pull_request.labels.*.name, 'full-screenshots') && '1' || '' }}",
+		);
+	});
+
+	it("publishes screenshots only for pull request runs", () => {
+		expect(publish).toContain(
+			"github.event.workflow_run.event == 'pull_request'",
+		);
+	});
+});
+
+describe("seeded page captures", () => {
+	it("captures the 404 page under both scenes, each under its own file name", () => {
+		const notFound = PAGES.filter(
+			(page) => page.path === "/this-page-does-not-exist",
+		);
+
+		expect(notFound.map((page) => page.name)).toEqual([
+			"not-found",
+			"not-found-wave",
+		]);
+		expect(notFound.map((page) => page.seed)).toEqual([
+			undefined,
+			WAVE_SCENE_SEED,
+		]);
+	});
+
+	it("gives every page a unique file name, so a seeded capture cannot overwrite another", () => {
+		const names = PAGES.map((page) => page.name);
+
+		expect(new Set(names).size).toBe(names.length);
+	});
 });

@@ -5,7 +5,7 @@ import OwnerLayout from "~/layouts/OwnerLayout.astro";
 import SoftwareAcceptanceChecks from "~/components/SoftwareAcceptanceChecks.astro";
 import SoftwareProjectUpdate from "~/components/SoftwareProjectUpdate.astro";
 import { getOwnerRequest, listOwnerRequests } from "~/lib/owner-requests";
-import { clientPortalEnabled } from "~/lib/audio-client-access";
+import { clientPortalEnabled } from "~/lib/client-portal";
 import {
 	clearUnmetRevisionEvidence,
 	deliveredIndexes,
@@ -13,12 +13,12 @@ import {
 	listSoftwareUpdates,
 	projectTerms,
 	projectAgreementDetails,
-	evidenceTypes,
 	softwareRevisionTargets,
 	softwareRevisionHistoryBody,
 	updateKinds,
 	sharedSoftwareUpdates,
 } from "~/lib/software-projects";
+import { evidenceTypes } from "~/lib/software-project-display";
 import {
 	listSoftwareInvoices,
 	payableSoftwareInvoice,
@@ -183,6 +183,8 @@ const update: ClientSoftwareUpdate = {
 	next_update_on: seed?.next_update_on ?? "",
 	shared_at: null,
 	has_visual: draft?.visual_key ? 1 : 0,
+	visual_width: draft?.visual_width ?? null,
+	visual_height: draft?.visual_height ?? null,
 	kind: seed?.kind ?? "progress",
 	links_json: JSON.stringify(links),
 };

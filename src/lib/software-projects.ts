@@ -1,6 +1,7 @@
 import { z } from "astro/zod";
-import { offerTermsSchema } from "./software-offers";
-import { validProjectDate } from "./audio-project-updates";
+import { safeHttpsUrl } from "./link-check";
+import { parseOfferTerms } from "./software-offers";
+import { validProjectDate } from "./project-dates";
 import { sendAudioMessage } from "./audio-resend";
 import {
 	softwareInvitationEmail,
@@ -9,6 +10,7 @@ import {
 	softwareHandoffEmail,
 } from "./client-emails";
 import { isText } from "./type-guards";
+import { softwareGuard } from "./software-guard";
 
 export const projectStates = {
 	preparing: "Preparing",
@@ -24,15 +26,6 @@ export const projectSteps = [
 	"review",
 	"handoff",
 ] as const;
-
-export const evidenceTypes = {
-	concept: "Concept",
-	prototype: "Prototype",
-	working_preview: "Working preview",
-	demonstration: "Demonstration",
-	investigation: "Investigation",
-	handoff: "Handoff",
-} as const;
 
 export const updateKinds = {
 	progress: "Progress",
@@ -69,17 +62,10 @@ export const updateInput = z.object({
 		"handoff",
 	]),
 	visual_alt: text(300),
-	preview_url: text(2000).refine((value) => {
-		if (!value) return true;
-
-		try {
-			const url = new URL(value);
-
-			return url.protocol === "https:" && !url.username && !url.password;
-		} catch {
-			return false;
-		}
-	}, "Use an HTTPS link the client is allowed to open."),
+	preview_url: text(2000).refine(
+		(value) => !value || safeHttpsUrl(value) !== null,
+		"Use an HTTPS link the client is allowed to open.",
+	),
 	what_changed: text(1000),
 	checks_limitations: text(1000),
 	next_step: text(300),
@@ -140,6 +126,8 @@ export type SoftwareUpdate = Omit<
 	status: "draft" | "shared" | "superseded";
 	visual_key: string | null;
 	visual_media_type: string | null;
+	visual_width: number | null;
+	visual_height: number | null;
 	shared_at: string | null;
 	updated_at: string;
 	notification_status: string;
@@ -148,7 +136,7 @@ export type SoftwareUpdate = Omit<
 };
 
 export const projectTerms = (project: { terms_json: string }) =>
-	offerTermsSchema.parse(JSON.parse(project.terms_json));
+	parseOfferTerms(JSON.parse(project.terms_json));
 
 function isNumber<T>(value: T): value is T & number {
 	return typeof value === "number";
@@ -188,16 +176,6 @@ export function softwareStateSentence(project: {
 		}[project.state] ?? "Getting set up."
 	);
 }
-
-export const softwareDate = (value: string) =>
-	new Date(
-		value.length === 10 ? `${value}T12:00:00Z` : value,
-	).toLocaleDateString("en-US", {
-		month: "short",
-		day: "numeric",
-		year: "numeric",
-		timeZone: "America/New_York",
-	});
 
 export async function getSoftwareProject(db: D1Database, id: string) {
 	return db
@@ -245,6 +223,8 @@ export type ClientSoftwareUpdate = Pick<
 	| "shared_at"
 > & {
 	has_visual: number;
+	visual_width?: number | null;
+	visual_height?: number | null;
 	kind?: SoftwareUpdate["kind"];
 	milestone_index?: number;
 	status?: SoftwareUpdate["status"];
@@ -474,11 +454,26 @@ export function clearUnmetRevisionEvidence(
 	return evidence.map((value, index) => (unmet.has(index) ? "" : value));
 }
 
+/** The width and height attributes for an update's image: both, when both are positive whole numbers, otherwise neither. */
+export function visualSize(update: {
+	visual_width?: number | null;
+	visual_height?: number | null;
+}) {
+	const { visual_width: width, visual_height: height } = update;
+
+	return Number.isInteger(width) &&
+		Number.isInteger(height) &&
+		width! > 0 &&
+		height! > 0
+		? { width: width!, height: height! }
+		: {};
+}
+
 export async function sharedSoftwareUpdates(db: D1Database, id: string) {
 	return (
 		await db
 			.prepare(`SELECT u.id,u.title,u.artifact_version,u.evidence_type,u.visual_alt,u.preview_url,u.what_changed,u.checks_limitations,
-    u.next_step,u.client_request,u.next_update_on,u.shared_at,u.visual_key IS NOT NULL AS has_visual,
+    u.next_step,u.client_request,u.next_update_on,u.shared_at,u.visual_key IS NOT NULL AS has_visual,u.visual_width,u.visual_height,
     u.kind,u.milestone_index,u.status,u.criteria_json,u.delivered_deliverables_json,u.links_json,COALESCE(u.review_window_days_extended,u.review_window_days) AS review_window_days,
     m.decision,m.created_at AS decided_at,m.body AS decision_body
     FROM software_project_updates u LEFT JOIN software_project_messages m ON m.update_id=u.id AND m.decision IS NOT NULL
@@ -487,20 +482,6 @@ export async function sharedSoftwareUpdates(db: D1Database, id: string) {
 			.all<ClientSoftwareUpdate>()
 	).results;
 }
-
-export const softwareAudit = (
-	db: D1Database,
-	id: string,
-	action: string,
-	actor: string,
-	at: string,
-	note = "",
-) =>
-	db
-		.prepare(
-			"INSERT INTO software_project_audit(request_id,action,actor,occurred_at,note) VALUES (?,?,?,?,?)",
-		)
-		.bind(id, action, actor, at, note);
 
 export function recordMilestonePayment(
 	db: D1Database,
@@ -576,18 +557,6 @@ export const acceptedDeliveryGuard = (
      AND latest.kind='delivery_review' AND latest.status='shared' ORDER BY latest.shared_at DESC,latest.id DESC LIMIT 1)`,
 		[id, milestone],
 	);
-
-/** Same atomic assertion as software offers: a stale write rolls back its whole batch. */
-export const softwareGuard = (
-	db: D1Database,
-	query: string,
-	values: (string | number | null)[],
-) =>
-	db
-		.prepare(
-			`SELECT CASE WHEN EXISTS(${query}) THEN 1 ELSE json_extract('Project changed. Reload and try again.','$') END`,
-		)
-		.bind(...values);
 
 export const priorMilestonePaymentGuard = (
 	db: D1Database,
@@ -745,7 +714,9 @@ export function softwareAccessRevocation(
 			)
 			.bind(at, id, at),
 		db
-			.prepare(`DELETE FROM audio_client_codes WHERE email=(${closedEmail})`)
+			.prepare(
+				`DELETE FROM audio_client_signin_codes WHERE email=(${closedEmail})`,
+			)
 			.bind(id, at),
 	];
 }

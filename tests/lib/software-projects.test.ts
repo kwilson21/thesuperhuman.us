@@ -1,13 +1,19 @@
+import { tinyImages } from "../fixtures/tiny-images";
 import type { APIContext } from "astro";
 import { partial } from "../helpers/doubles";
 import type { TestRuntime } from "../helpers/runtime";
 import { fakeR2Bucket } from "../helpers/r2";
+import { stripeFake } from "../helpers/stripe-fetch";
 import * as invoiceLib from "~/lib/software-invoices";
 import { POST as invoicePost } from "~/pages/api/owner/requests/[id]/invoices";
 import { createRequire } from "node:module";
 import { readFileSync, readdirSync } from "node:fs";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { changeOwnerRequest } from "~/lib/owner-requests";
+import {
+	failingRetiredCleanup,
+	retiredCleanupLogLine,
+} from "../helpers/retired-codes-failure";
 import { POST as requestPost } from "~/pages/api/owner/requests/[id]";
 import { POST as offerPost } from "~/pages/api/owner/requests/[id]/software";
 import { POST as messagesPost } from "~/pages/api/studio/software/[id]/messages";
@@ -23,10 +29,8 @@ import {
 	clientSoftwareProjectsForSession,
 	clientProjectForSession,
 	clientProjectsForSession,
-	issueClientCode,
-	completeClientCode,
-	discardUndeliveredCode,
 } from "~/lib/audio-client-access";
+import { signedInClient, studioSignin } from "../helpers/studio-signin";
 import {
 	clearUnmetRevisionEvidence,
 	sharedSoftwareUpdates,
@@ -102,7 +106,11 @@ const terms = {
 const termsJson = JSON.stringify(terms, null, 2),
 	secret = "studio-code-key-for-tests-32-characters";
 
-const visualBytes = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 0]);
+// A complete image: a visual must be whole (see src/lib/image-structure.ts).
+const visualBytes = Uint8Array.from(atob(tinyImages.png), (c) =>
+	c.charCodeAt(0),
+);
+
 const bucket = { put: vi.fn(), get: vi.fn(), delete: vi.fn(), list: vi.fn() };
 
 function request(
@@ -326,9 +334,7 @@ async function draft() {
 }
 
 async function session(email = "alex@example.com") {
-	const code = await issueClientCode(db, email, secret);
-
-	return (await completeClientCode(db, email, code!, secret))!;
+	return signedInClient(db, secret, email);
 }
 
 async function shareReview(
@@ -1677,9 +1683,15 @@ it("software-only codes and sessions are scoped across both project kinds and re
 		await clientSoftwareProjectForSession(db, token, "software"),
 	).toBeNull();
 	sql.exec("UPDATE owner_requests SET status='new' WHERE id='software'");
+	// A row left in the retired sign-in codes table goes with the access closure, and so does one for another address not.
+	sql.exec(`INSERT INTO audio_client_codes(email,code_hash,created_at,expires_at) VALUES
+    ('alex@example.com','old','2026-01-01','2026-01-01'),('other@example.com','old','2026-01-01','2026-01-01')`);
 	expect(
 		(await call(projectPost, { action: "revoke", confirmed: true })).status,
 	).toBe(200);
+	expect(sql.prepare("SELECT email FROM audio_client_codes").all()).toEqual([
+		{ email: "other@example.com" },
+	]);
 	expect(await clientSoftwareProjectsForSession(db, token)).toBeNull();
 	expect(
 		await clientSoftwareProjectForSession(db, other, "foreign-software"),
@@ -1688,8 +1700,10 @@ it("software-only codes and sessions are scoped across both project kinds and re
 
 it("refuses sign-in when the only project closes after code issuance, and audits undelivered software codes", async () => {
 	await start();
-	const code = (await issueClientCode(db, "alex@example.com", secret))!;
-	await discardUndeliveredCode(db, "alex@example.com", code, secret);
+	const signin = studioSignin(db, secret);
+
+	// Resend refuses the code's email, so the code is discarded and the failure audited.
+	await signin.issue("alex@example.com", new Date(), null, "refused");
 	expect(
 		sql
 			.prepare(
@@ -1697,10 +1711,10 @@ it("refuses sign-in when the only project closes after code issuance, and audits
 			)
 			.all(),
 	).toEqual([{ action: "code-delivery-failed" }]);
-	const second = (await issueClientCode(db, "alex@example.com", secret))!;
+	const second = (await signin.issue("alex@example.com"))!;
 	sql.exec("UPDATE software_projects SET revoked_at='now'");
 	expect(
-		await completeClientCode(db, "alex@example.com", second, secret),
+		await signin.enter("alex@example.com", second.code, second.nonce),
 	).toBeNull();
 });
 
@@ -1936,6 +1950,103 @@ it("limits visual uploads, guards replacement, deletes old objects and restricts
 	);
 });
 
+/** A complete PNG of the given size, optionally with an eXIf chunk that turns the picture by 90 degrees. */
+function sizedPng(width: number, height: number, rotated = false) {
+	const table = Array.from({ length: 256 }, (_, n) => {
+		let c = n;
+
+		for (let bit = 0; bit < 8; bit++)
+			c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+
+		return c >>> 0;
+	});
+
+	const crc = (data: number[]) => {
+		let value = 0xffffffff;
+
+		for (const byte of data)
+			value = table[(value ^ byte) & 0xff] ^ (value >>> 8);
+
+		return (value ^ 0xffffffff) >>> 0;
+	};
+
+	const u32 = (n: number) => [
+		(n >>> 24) & 0xff,
+		(n >>> 16) & 0xff,
+		(n >>> 8) & 0xff,
+		n & 0xff,
+	];
+
+	const chunk = (type: string, body: number[]) => {
+		const typed = [...type].map((c) => c.charCodeAt(0)).concat(body);
+
+		return [...u32(body.length), ...typed, ...u32(crc(typed))];
+	};
+
+	// A TIFF block, big endian, with one Orientation entry set to 6.
+	const exif = [
+		0x4d, 0x4d, 0, 42, 0, 0, 0, 8, 0, 1, 1, 0x12, 0, 3, 0, 0, 0, 1, 0, 6, 0, 0,
+		0, 0, 0, 0,
+	];
+
+	return Uint8Array.from([
+		137,
+		80,
+		78,
+		71,
+		13,
+		10,
+		26,
+		10,
+		...chunk("IHDR", [...u32(width), ...u32(height), 8, 2, 0, 0, 0]),
+		...(rotated ? chunk("eXIf", exif) : []),
+		...chunk("IDAT", [1, 2, 3]),
+		...chunk("IEND", []),
+	]);
+}
+
+it("stores the pixel size of each upload, or NULL when it is not certain", async () => {
+	await start();
+
+	const saved = await draft();
+
+	const size = () =>
+		sql
+			.prepare(
+				"SELECT visual_width,visual_height FROM software_project_updates WHERE id=?",
+			)
+			.get(saved.id);
+
+	expect(size()).toMatchObject({ visual_width: null, visual_height: null });
+
+	const first = await readJson<{ updatedAt: string }>(
+		await visualCall(uploadVisual, saved.id, {
+			version: saved.updatedAt,
+			bytes: sizedPng(640, 480),
+		}),
+	);
+
+	expect(size()).toMatchObject({ visual_width: 640, visual_height: 480 });
+
+	const second = await readJson<{ ok: boolean; updatedAt: string }>(
+		await visualCall(uploadVisual, saved.id, {
+			version: first.updatedAt,
+			bytes: sizedPng(1200, 300),
+		}),
+	);
+
+	expect(size()).toMatchObject({ visual_width: 1200, visual_height: 300 });
+
+	const third = await visualCall(uploadVisual, saved.id, {
+		version: second.updatedAt,
+		bytes: sizedPng(640, 480, true),
+	});
+
+	expect(third.status).toBe(200);
+	expect((await readJson<{ ok: boolean }>(third)).ok).toBe(true);
+	expect(size()).toMatchObject({ visual_width: null, visual_height: null });
+});
+
 it("client projection excludes private notes, drafts, audit and all owner fields", async () => {
 	await start();
 	await draft();
@@ -2157,6 +2268,72 @@ it("withdrawal records access closure and its retention clock in the same transa
 		sql.prepare("SELECT revoked_at FROM audio_client_sessions").get()
 			.revoked_at,
 	).toBeTruthy();
+});
+
+it("withdrawal succeeds and logs a fixed line when the retired-table cleanup fails", async () => {
+	await start();
+	const log = vi.spyOn(console, "error").mockImplementation(() => {});
+
+	await changeOwnerRequest(failingRetiredCleanup(db), {
+		id: "software",
+		action: "withdraw",
+		actor: "owner@example.com",
+	});
+	expect(
+		sql.prepare("SELECT revoked_at FROM software_projects").get().revoked_at,
+	).toBeTruthy();
+	expect(log).toHaveBeenCalledWith(retiredCleanupLogLine);
+	log.mockRestore();
+});
+
+it("a failed withdrawal batch still fails and does not run the retired-table cleanup", async () => {
+	await start();
+	const log = vi.spyOn(console, "error").mockImplementation(() => {});
+	sql.exec("DROP TABLE audio_client_sessions");
+
+	await expect(
+		changeOwnerRequest(failingRetiredCleanup(db), {
+			id: "software",
+			action: "withdraw",
+			actor: "owner@example.com",
+		}),
+	).rejects.toThrow();
+	expect(log).not.toHaveBeenCalled();
+	log.mockRestore();
+});
+
+it("the access revoke route answers success, keeps the revocation and logs a fixed line when the retired-table cleanup fails", async () => {
+	await start();
+	const real = db;
+	const log = vi.spyOn(console, "error").mockImplementation(() => {});
+
+	env.MUSIC_DB = failingRetiredCleanup(real);
+
+	const response = await call(projectPost, {
+		action: "revoke",
+		confirmed: true,
+	});
+
+	env.MUSIC_DB = real;
+	expect(response.status).toBe(200);
+	expect(await response.json()).toEqual({ ok: true });
+	expect(
+		sql.prepare("SELECT revoked_at FROM software_projects").get().revoked_at,
+	).toBeTruthy();
+	expect(log).toHaveBeenCalledWith(retiredCleanupLogLine);
+	log.mockRestore();
+});
+
+it("the access revoke route still answers its error when the revocation batch fails", async () => {
+	await start();
+	sql.exec("DROP TABLE audio_client_sessions");
+
+	const response = await call(projectPost, {
+		action: "revoke",
+		confirmed: true,
+	});
+
+	expect(response.status).not.toBe(200);
 });
 
 it("rejects offer actions after project start before sending any email", async () => {
@@ -3190,12 +3367,10 @@ it("applies ordered software statuses, rejects conflicting identities and replac
 });
 
 it("releases offer blocks only after an explicit full pre-start refund record and lets old absent attempts recover", async () => {
-	const {
-		reserveSoftwareInvoice,
-		depositOfferBlock,
-		paidFirstDeposit,
-		listSoftwareInvoices,
-	} = await import("~/lib/software-invoices");
+	const { reserveSoftwareInvoice, paidFirstDeposit, listSoftwareInvoices } =
+		await import("~/lib/software-invoices");
+
+	const { depositOfferBlock } = await import("~/lib/software-offer-deposit");
 
 	const { reconciliationStatements } = await import(
 		"../../scripts/stripe-reconciliation.mjs"
@@ -3398,8 +3573,8 @@ it("cannot restore invoice references when retention runs between webhook lookup
 
 it("authorizes invoice creation and preserves a recoverable attempt after provider failure", async () => {
 	env.STRIPE_PAYMENTS_ENABLED = "true";
-	env.STRIPE_SECRET_KEY = "test";
-	env.STRIPE_WEBHOOK_SECRET = "test";
+	env.STRIPE_SECRET_KEY = "sk_test_fake";
+	env.STRIPE_WEBHOOK_SECRET = "whsec_fake";
 
 	const body = {
 		offer_id: "software-offer",
@@ -3415,49 +3590,67 @@ it("authorizes invoice creation and preserves a recoverable attempt after provid
 	expect(
 		sql.prepare("SELECT count(*) AS n FROM software_invoices").get(),
 	).toEqual({ n: 0 });
-	const provider = vi.spyOn(invoiceLib, "createSoftwareInvoice");
-	provider.mockRejectedValueOnce(new Error("Provider uncertain"));
-	provider.mockResolvedValueOnce({
-		stripeCustomerId: "cus_test",
-		invoiceId: "in_test",
-		hostedInvoiceUrl: "https://example.com/pay",
-		dueAt: "2026-10-07T12:00:00Z",
-		status: "open",
+
+	// Stripe refuses the first invoice creation, so the provider fails after the attempt is reserved.
+	const stripe = stripeFake({
+		invoiceIds: ["in_test"],
+		refuseFirstInvoices: 1,
+		dueDate: "2026-10-07T12:00:00Z",
 	});
 
-	try {
-		expect((await call(invoicePost, body)).status).toBe(502);
-		const row = sql.prepare("SELECT * FROM software_invoices").get();
-		expect(row.status).toBe("creating");
-		sql.exec("UPDATE software_invoices SET creation_started_at=NULL");
+	vi.stubGlobal("fetch", stripe.fetch);
+
+	expect((await call(invoicePost, body)).status).toBe(502);
+	const row = sql.prepare("SELECT * FROM software_invoices").get();
+	expect(row.status).toBe("creating");
+	expect(
+		sql.prepare("SELECT allow_card,attempt FROM software_invoices").get(),
+	).toEqual({ allow_card: 1, attempt: 0 });
+	sql.exec("UPDATE software_invoices SET creation_started_at=NULL");
+	expect(
+		(
+			await call(invoicePost, {
+				...body,
+				allow_card: false,
+				retry_id: row.id,
+			})
+		).status,
+	).toBe(200);
+
+	const creates = stripe
+		.calls()
+		.filter(
+			(request) => request.method === "POST" && request.path === "/v1/invoices",
+		);
+
+	expect(creates).toHaveLength(2);
+
+	for (const create of creates) {
+		expect(create.idempotencyKey).toMatch(/:attempt-0:invoice$/);
+		expect(create.form.get("metadata[software_invoice_id]")).toBe(row.id);
 		expect(
-			(
-				await call(invoicePost, {
-					...body,
-					allow_card: false,
-					retry_id: row.id,
-				})
-			).status,
-		).toBe(200);
-		expect(provider.mock.calls[0][3]).toMatchObject({
-			id: row.id,
-			allow_card: 1,
-			attempt: 0,
-		});
-		expect(provider.mock.calls[1][3]).toMatchObject({
-			id: row.id,
-			allow_card: 1,
-			attempt: 0,
-		});
-		expect(
-			sql.prepare("SELECT status,due_at FROM software_invoices").get(),
-		).toEqual({ status: "open", due_at: "2026-10-07T12:00:00Z" });
-		expect(
-			sql.prepare("SELECT count(*) AS n FROM software_invoices").get(),
-		).toEqual({ n: 1 });
-	} finally {
-		provider.mockRestore();
+			[...create.form.entries()].flatMap(([key, value]) =>
+				key.startsWith("payment_settings[payment_method_types]") ? [value] : [],
+			),
+		).toEqual(["us_bank_account", "card"]);
 	}
+
+	expect(creates[1].idempotencyKey).toBe(creates[0].idempotencyKey);
+	expect(
+		sql
+			.prepare(
+				"SELECT status,stripe_invoice_id,hosted_invoice_url,due_at FROM software_invoices",
+			)
+			.get(),
+	).toEqual({
+		status: "open",
+		stripe_invoice_id: "in_test",
+		hosted_invoice_url: "https://invoice.stripe.com/in_test",
+		due_at: "2026-10-07T12:00:00.000Z",
+	});
+	expect(
+		sql.prepare("SELECT count(*) AS n FROM software_invoices").get(),
+	).toEqual({ n: 1 });
 });
 
 it("requires prior full payment before advancing an Invoice Terms milestone", async () => {
@@ -3658,6 +3851,9 @@ it.each(["balance", "milestone"])(
 it.each([false, true])(
 	"atomically blocks offer changes or declines for an uncollectible deposit (decline=%s)",
 	async (decline) => {
+		// A decline without the mail settings is refused before any write; with them it reaches the batch under test.
+		env.OWNER_EMAIL = "owner@example.com";
+
 		const saved = await call(offerPost, {
 			action: "draft",
 			terms: { ...terms, summary: "Updated" },

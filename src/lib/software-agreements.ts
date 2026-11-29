@@ -1,18 +1,20 @@
 import { agreementEvent } from "./agreement-events";
 import {
 	hashOfferToken,
-	offerTermsSchema,
+	parseOfferTerms,
 	type SoftwareOffer,
 } from "./software-offers";
-import { softwareGuard } from "./software-projects";
+import { softwareGuard } from "./software-guard";
 import {
 	agreementValues,
 	validateAgreementDetails,
-	clientAgreementSchema,
-	contractorSchema,
+	parseContractor,
+} from "./agreement-fields";
+import {
+	parseClientAgreement,
 	consentText,
 	intentText,
-} from "./agreement-fields";
+} from "./agreement-client-fields";
 import {
 	renderAgreement,
 	templateVersionLabel,
@@ -21,6 +23,13 @@ import {
 } from "./agreement-templates";
 import { liveSigningGuard, type AgreementSession } from "./agreement-access";
 import casefold from "./agreement-casefold.json";
+import type { RawValue } from "./fields";
+import {
+	LostRace,
+	ReaderMessage,
+	StoreRejected,
+	stored,
+} from "./reader-message";
 
 export const legalNameKey = (value: string) =>
 	[...value.trim().normalize("NFC")]
@@ -110,19 +119,106 @@ export function sessionGuard(db: D1Database, s: AgreementSession) {
 	);
 }
 
+/**
+ * Positive evidence that another request changed the client row this review named, read after the batch failed with a
+ * foreign key error. For a client that was new to this review, a row with the same natural key (the table's unique key:
+ * recipient email, legal name key, entity type and jurisdiction) now exists under another id, so this batch's insert of
+ * its own row was skipped. For a client that already existed, that row is gone. Anything else, and any failure to read,
+ * is no evidence: the caller rethrows the original error, which is then a fault.
+ */
+async function otherRequestChangedClient(
+	db: D1Database,
+	earlierId: string | undefined,
+	clientId: string,
+	key: {
+		recipient_email: string;
+		legal_name_key: string;
+		entity_type: string;
+		jurisdiction: string;
+	},
+) {
+	try {
+		if (earlierId)
+			return !(await db
+				.prepare("SELECT 1 FROM software_agreement_clients WHERE id=?")
+				.bind(earlierId)
+				.first());
+
+		return Boolean(
+			await db
+				.prepare(
+					"SELECT id FROM software_agreement_clients WHERE recipient_email=? AND legal_name_key=? AND entity_type=? AND jurisdiction=? AND id<>?",
+				)
+				.bind(
+					key.recipient_email,
+					key.legal_name_key,
+					key.entity_type,
+					key.jurisdiction,
+					clientId,
+				)
+				.first(),
+		);
+	} catch {
+		return false;
+	}
+}
+
+/** How many times a review reads, decides and writes before another request's change is answered as before (409). */
+const REVIEW_TRIES = 3;
+
+/** The review batch lost a fact it decided from to another request, with tries left: read and decide again. */
+class ReviewChanged extends Error {}
+
+/**
+ * The unique index that allows one pending MSA per client and template (`software_agreements_pending_msa`), which
+ * re-checks the pending MSA read before the batch. SQLite names the index by its columns.
+ */
+const PENDING_MSA_TAKEN =
+	/UNIQUE constraint failed: software_agreements\.client_id, software_agreements\.template_id/;
+
+/**
+ * The documents for review, written in one batch. Two failures of that batch mean another request changed a fact the
+ * review decided from, so the review is read and decided again from its first read, three tries in all (behaviour fix B7
+ * of docs/plans/2026-11-signing-conversion.md, as offers F7 did for its unique index): the one pending MSA per client and
+ * template, taken since the pending MSA read, and the client row the review chose, created by another request under its
+ * own id or gone, recognised as before by the evidence read after the foreign key failure. A third such failure answers
+ * as before: the unique index as a stale batch, the client as a `LostRace` (both 409). Each try reads the clock and draws
+ * its ids where the code always has.
+ */
 export async function reviewAgreements(
 	db: D1Database,
 	offer: SoftwareOffer,
 	session: AgreementSession,
-	input: unknown,
+	input: RawValue,
 ) {
-	const client = clientAgreementSchema.parse(input),
-		terms = offerTermsSchema.parse(JSON.parse(offer.terms_json)),
+	for (let attempt = 1; ; attempt += 1)
+		try {
+			return await reviewOnce(
+				db,
+				offer,
+				session,
+				input,
+				attempt < REVIEW_TRIES,
+			);
+		} catch (error) {
+			if (!(error instanceof ReviewChanged)) throw error;
+		}
+}
+
+async function reviewOnce(
+	db: D1Database,
+	offer: SoftwareOffer,
+	session: AgreementSession,
+	input: RawValue,
+	triesLeft: boolean,
+) {
+	const client = parseClientAgreement(input),
+		terms = parseOfferTerms(JSON.parse(offer.terms_json)),
 		details = validateAgreementDetails(
 			JSON.parse(offer.agreement_details_json!),
 			terms,
 		),
-		contractor = contractorSchema.parse(
+		contractor = parseContractor(
 			(({ config_version, ...values }) => values)(
 				JSON.parse(offer.contractor_snapshot_json!),
 			),
@@ -131,7 +227,7 @@ export async function reviewAgreements(
 	const existing = await offerAgreements(db, offer.id);
 
 	if (existing.some((a) => a.status !== "review"))
-		throw new Error(
+		throw new ReaderMessage(
 			"A signature is already saved. These documents cannot change.",
 		);
 
@@ -177,7 +273,7 @@ export async function reviewAgreements(
 		: null;
 
 	if (offer.reused_msa_id && !reused)
-		throw new Error(
+		throw new ReaderMessage(
 			"The confirmed MSA does not match this legal party. Ask Kazon for a new offer.",
 		);
 
@@ -192,7 +288,7 @@ export async function reviewAgreements(
 		.first<AgreementTemplate>();
 
 	if (!msaTemplate || !sowTemplate)
-		throw new Error("The pinned templates are unavailable.");
+		throw new ReaderMessage("The pinned templates are unavailable.");
 
 	const msaId = reused?.id ?? crypto.randomUUID(),
 		sowId = crypto.randomUUID();
@@ -252,10 +348,11 @@ export async function reviewAgreements(
 		.first<Agreement>();
 
 	if (pending)
-		throw new Error(
+		throw new ReaderMessage(
 			"Another offer has a pending MSA for this party. Ask Kazon to resolve it.",
 		);
-	await db.batch([
+
+	const batch = [
 		liveSigningGuard(db, offer.id, session.link_hash!, session.recipient_email),
 		sessionGuard(db, session),
 		softwareGuard(
@@ -316,7 +413,29 @@ export async function reviewAgreements(
 				]
 			: []),
 		agreementEvent(db, "reviewed", session.token_hash, at, null, offer.id),
-	]);
+	];
+
+	try {
+		await db.batch(batch);
+	} catch (error) {
+		if (
+			triesLeft &&
+			error instanceof Error &&
+			PENDING_MSA_TAKEN.test(error.message)
+		)
+			throw new ReviewChanged();
+
+		if (
+			error instanceof Error &&
+			/FOREIGN KEY/.test(error.message) &&
+			(await otherRequestChangedClient(db, previous?.id, clientId, identity))
+		)
+			throw triesLeft
+				? new ReviewChanged()
+				: new LostRace("Another request changed the client row.");
+
+		throw error;
+	}
 
 	return {
 		documents,
@@ -333,6 +452,12 @@ export const signatureIds = (documents: { id: string; hash: string }[]) =>
 			.sort((a, b) => a.id.localeCompare(b.id)),
 	);
 
+/**
+ * The client's signatures on the reviewed documents, in one batch; answers the receipt id. A read or the batch that the
+ * database rejects throws a StoreRejected carrying the rejection (the route answers a guard or a unique index as a
+ * changed agreement, anything else as a fault of the site), except a foreign key failure of the batch, a LostRace (see
+ * signingBatchRejected); every refusal the code makes throws as itself.
+ */
 export async function signAgreements(
 	db: D1Database,
 	offer: SoftwareOffer,
@@ -340,7 +465,7 @@ export async function signAgreements(
 	documents: { id: string; hash: string }[],
 	request: Request,
 ) {
-	const agreements = await offerAgreements(db, offer.id),
+	const agreements = await stored(offerAgreements(db, offer.id)),
 		toSign = agreements.filter((a) => a.status !== "executed");
 
 	if (
@@ -348,36 +473,42 @@ export async function signAgreements(
 		signatureIds(toSign.map((a) => ({ id: a.id, hash: a.text_sha256 }))) !==
 			signatureIds(documents)
 	)
-		throw new Error("The reviewed documents changed. Review them again.");
+		throw new ReaderMessage(
+			"The reviewed documents changed. Review them again.",
+		);
 
 	if (toSign.every((a) => a.status === "client_signed")) {
-		const saved = await db
-			.prepare(
-				"SELECT receipt_id,session_token_hash FROM software_agreement_signatures WHERE agreement_id=? AND party='client'",
-			)
-			.bind(toSign[0].id)
-			.first<{ receipt_id: string; session_token_hash: string }>();
+		const saved = await stored(
+			db
+				.prepare(
+					"SELECT receipt_id,session_token_hash FROM software_agreement_signatures WHERE agreement_id=? AND party='client'",
+				)
+				.bind(toSign[0].id)
+				.first<{ receipt_id: string; session_token_hash: string }>(),
+		);
 
 		if (saved?.session_token_hash !== session.token_hash)
-			throw new Error("A different signing action is already saved.");
+			throw new ReaderMessage("A different signing action is already saved.");
 
 		return saved.receipt_id;
 	}
 
 	const values = JSON.parse(toSign[0].values_json),
-		client = clientAgreementSchema.parse(values.client),
+		client = parseClientAgreement(values.client),
 		at = new Date().toISOString(),
 		receipt = crypto.randomUUID();
 
-	const draft = await db
-		.prepare(
-			"SELECT values_json FROM software_agreement_drafts WHERE offer_id=? AND recipient_email=?",
-		)
-		.bind(offer.id, session.recipient_email)
-		.first<{ values_json: string }>();
+	const draft = await stored(
+		db
+			.prepare(
+				"SELECT values_json FROM software_agreement_drafts WHERE offer_id=? AND recipient_email=?",
+			)
+			.bind(offer.id, session.recipient_email)
+			.first<{ values_json: string }>(),
+	);
 
 	if (draft) {
-		const { resolveClientDetails } = await import("./agreement-draft");
+		const { resolveClientDetails } = await import("./agreement-draft-fields");
 
 		const resolved = resolveClientDetails(
 			JSON.parse(draft.values_json),
@@ -388,10 +519,14 @@ export async function signAgreements(
 			!resolved.ok ||
 			JSON.stringify(resolved.client) !== JSON.stringify(client)
 		)
-			throw new Error("Your details changed. Review the agreement again.");
+			throw new ReaderMessage(
+				"Your details changed. Review the agreement again.",
+			);
 	}
 
-	await db.batch([
+	// The statements are built first, so a refusal while building one (the evidence, the signer's characters) throws as
+	// itself; only the batch's own rejection is sorted by signingBatchRejected.
+	const statements = [
 		liveSigningGuard(db, offer.id, session.link_hash!, session.recipient_email),
 		sessionGuard(db, session),
 		...(draft
@@ -473,9 +608,23 @@ export async function signAgreements(
 				toSign.find((a) => a.kind === "sow")!.id,
 				values.contractor.notice_email,
 			),
-	]);
+	];
+
+	await db.batch(statements).catch(signingBatchRejected);
 
 	return receipt;
+}
+
+/**
+ * Sorts a rejected signing batch. Every row the batch refers to (the documents and their client) was read just before
+ * it, so a foreign key fails only when another request deleted one since (another tab's review replaces the documents
+ * this one reviewed): a lost race. Any other rejection is marked as the store's, for the route to sort.
+ */
+function signingBatchRejected<Failure>(failure: Failure): never {
+	if (failure instanceof Error && /FOREIGN KEY/.test(failure.message))
+		throw new LostRace("The reviewed documents were deleted since the read.");
+
+	throw new StoreRejected(failure);
 }
 
 function reusedMsaGuard(db: D1Database, offer: SoftwareOffer) {
@@ -512,7 +661,7 @@ function signatureInsert(
 		ua = request.headers.get("user-agent") ?? "";
 
 	if (ip.length > 100 || ua.length > 2000 || /[\x00-\x1f\x7f]/.test(ip + ua))
-		throw new Error("Browser evidence exceeds its limits.");
+		throw new ReaderMessage("Browser evidence exceeds its limits.");
 
 	return db
 		.prepare(
@@ -575,6 +724,12 @@ export function closeObsoleteAgreementNotifications(
 	];
 }
 
+/**
+ * The owner's countersignature on the client-signed documents, in one batch; answers the SOW's id. The read and the batch
+ * that the database rejects throw a StoreRejected carrying the rejection, which the owner route sorts (a guard, a unique
+ * index, a foreign key, a NOT NULL value or a trigger's raise keep its 409; anything else is a fault of the site); every
+ * refusal the code makes throws as itself.
+ */
 export async function countersignAgreements(
 	db: D1Database,
 	offer: SoftwareOffer,
@@ -583,7 +738,7 @@ export async function countersignAgreements(
 	actor: string,
 	request: Request,
 ) {
-	const agreements = await offerAgreements(db, offer.id),
+	const agreements = await stored(offerAgreements(db, offer.id)),
 		pending = agreements.filter((a) => a.status === "client_signed");
 
 	if (
@@ -591,20 +746,22 @@ export async function countersignAgreements(
 		signatureIds(pending.map((a) => ({ id: a.id, hash: a.text_sha256 }))) !==
 			signatureIds(documents)
 	)
-		throw new Error(
+		throw new ReaderMessage(
 			"The pending documents changed. Reload before countersigning.",
 		);
 
 	const at = new Date().toISOString(),
 		receipt = crypto.randomUUID(),
-		config = contractorSchema.parse(
+		config = parseContractor(
 			(({ config_version, ...values }) => values)(
 				JSON.parse(offer.contractor_snapshot_json!),
 			),
 		),
 		sow = pending.find((a) => a.kind === "sow")!;
 
-	await db.batch([
+	// The statements are built first, so a refusal while building one (the evidence, the signer's characters) throws as
+	// itself; only the batch's own rejection is marked as the store's.
+	const statements = [
 		softwareGuard(
 			db,
 			"SELECT 1 FROM software_offers o JOIN owner_requests r ON r.id=o.request_id WHERE o.id=? AND o.status='sent' AND r.status NOT IN ('withdrawn','resolved') AND EXISTS(SELECT 1 FROM software_signing_settings WHERE software_signing_enabled=1)",
@@ -661,7 +818,9 @@ export async function countersignAgreements(
 						: config.notice_email,
 				),
 		),
-	]);
+	];
+
+	await stored(db.batch(statements));
 
 	return sow.id;
 }

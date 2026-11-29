@@ -7,10 +7,10 @@
 //
 // The fixture files in tests/golden/fixtures are the answers of the routes as they were before the Effect conversion.
 // A test compares against them and never writes them. They are written only when UPDATE_GOLDEN=1, and a converted
-// route that differs from them is wrong: change the route, not the fixture.
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+// route that differs from them is wrong: change the route, not the fixture. The one allowed re-record for a conversion
+// is a behaviour-neutral one that `pnpm run golden:neutral` passes (tests/golden/README.md).
 import type { APIContext } from "astro";
-import { expect, vi } from "vitest";
+import { vi } from "vitest";
 import { double, partial } from "../helpers/doubles";
 import type { JsonValue } from "../helpers/json";
 import type { TestRuntime } from "../helpers/runtime";
@@ -73,6 +73,8 @@ type EnvText = Pick<
 export type Case = {
 	readonly name: string;
 	readonly steps: readonly Step[];
+	/** Owner identity installed by the existing Access middleware for a protected owner-page route. */
+	readonly owner?: { readonly email: string };
 	/** Env members to add or change on top of the defaults. */
 	readonly env?: Partial<EnvText>;
 	/** Env members to remove, as a deployment that never set them. */
@@ -169,15 +171,24 @@ function fakeNamespace(
 	log: Log,
 	step: () => number,
 	store: Map<string, string | ArrayBuffer>,
+	fired: Set<string>,
 ) {
 	const fails = setup.fails ?? {};
+
+	const failIf = (op: "get" | "put" | "delete") => {
+		if (!fails[op]) return;
+
+		fired.add(`kv ${label} fails ${op}`);
+
+		throw new Error(`kv ${op} failed`);
+	};
 
 	return double<KVNamespace>({
 		// SAFETY: the routes call get with a key and, for the PDF, the "arrayBuffer" type; the fake answers the string or the bytes the store holds, which is what the overload they pick returns.
 		get: (async (key: string, type?: string) => {
 			log.push({ step: step(), kv: label, op: "get", key, type: type ?? null });
 
-			if (fails.get) throw new Error("kv get failed");
+			failIf("get");
 			const held = store.get(key);
 
 			if (held === undefined) return null;
@@ -201,13 +212,13 @@ function fakeNamespace(
 				options: options ?? null,
 			});
 
-			if (fails.put) throw new Error("kv put failed");
+			failIf("put");
 			store.set(key, value);
 		},
 		delete: async (key: string) => {
 			log.push({ step: step(), kv: label, op: "delete", key });
 
-			if (fails.delete) throw new Error("kv delete failed");
+			failIf("delete");
 			store.delete(key);
 		},
 	});
@@ -292,6 +303,12 @@ function contextFor(
 
 	if (namespaces.RESUME_STORE) env.RESUME_STORE = namespaces.RESUME_STORE;
 
+	const locals = partial<APIContext["locals"]>({
+		runtime: partial<TestRuntime>({ env: partial<TestRuntime["env"]>(env) }),
+	});
+
+	if (c.owner) locals.owner = c.owner;
+
 	return partial<APIContext>({
 		request: new Request(step.url, {
 			method: step.method ?? "POST",
@@ -299,9 +316,7 @@ function contextFor(
 			body: step.body,
 		}),
 		url: new URL(step.url),
-		locals: partial<APIContext["locals"]>({
-			runtime: partial<TestRuntime>({ env: partial<TestRuntime["env"]>(env) }),
-		}),
+		locals,
 	});
 }
 
@@ -336,10 +351,19 @@ export async function record(
 		Object.entries(c.resumeStore?.seed ?? {}),
 	);
 
+	const fired = new Set<string>();
+
 	const namespaces = {
 		RATE_LIMIT: c.rateLimit?.missing
 			? undefined
-			: fakeNamespace("RATE_LIMIT", c.rateLimit ?? {}, log, step, rateStore),
+			: fakeNamespace(
+					"RATE_LIMIT",
+					c.rateLimit ?? {},
+					log,
+					step,
+					rateStore,
+					fired,
+				),
 		RESUME_STORE: c.resumeStore?.missing
 			? undefined
 			: fakeNamespace(
@@ -348,6 +372,7 @@ export async function record(
 					log,
 					step,
 					resumeStore,
+					fired,
 				),
 	};
 
@@ -376,50 +401,26 @@ export async function record(
 		}
 	}
 
+	// A declared KV failure that never fired leaves a case recording the happy path under the name of an outage.
+	const unfired = (
+		[
+			["RATE_LIMIT", c.rateLimit?.fails],
+			["RESUME_STORE", c.resumeStore?.fails],
+		] as const
+	).flatMap(([label, declared]) =>
+		(["get", "put", "delete"] as const).flatMap((op) =>
+			declared?.[op] && !fired.has(`kv ${label} fails ${op}`)
+				? [`kv ${label} fails ${op}`]
+				: [],
+		),
+	);
+
+	if (unfired.length > 0)
+		throw new Error(
+			`golden recorder: case "${c.name}" declared triggers that did not fire: ${unfired.join("; ")}.`,
+		);
+
 	return { name: c.name, answers, effects: log };
 }
 
-const UPDATING = process.env.UPDATE_GOLDEN === "1";
-
-function fixturePath(area: string) {
-	return new URL(`./fixtures/${area}.json`, import.meta.url);
-}
-
-function readFixture(area: string): Recorded[] {
-	const path = fixturePath(area);
-
-	if (!existsSync(path)) return [];
-
-	// SAFETY: this file is written only by `settleFixture` below, as a JSON array of Recorded.
-	return JSON.parse(readFileSync(path, "utf8")) as Recorded[];
-}
-
-const written = new Map<string, Recorded[]>();
-
-/** Compares one recorded case with the fixture (or, with UPDATE_GOLDEN=1, keeps it to be written). */
-export function expectRecorded(area: string, got: Recorded) {
-	if (UPDATING) {
-		written.set(area, [...(written.get(area) ?? []), got]);
-
-		return;
-	}
-
-	const want = readFixture(area).find((entry) => entry.name === got.name);
-
-	expect(want, `no recorded answer for "${got.name}"`).toBeDefined();
-	expect(got).toEqual(want);
-}
-
-/** With UPDATE_GOLDEN=1, writes the fixture for the area. Otherwise checks it records exactly these case names. */
-export function settleFixture(area: string, names: readonly string[]) {
-	if (UPDATING) {
-		writeFileSync(
-			fixturePath(area),
-			`${JSON.stringify(written.get(area) ?? [], null, "\t")}\n`,
-		);
-
-		return;
-	}
-
-	expect(readFixture(area).map((entry) => entry.name)).toEqual([...names]);
-}
+export { expectRecorded, settleFixture } from "./harness/fixtures";

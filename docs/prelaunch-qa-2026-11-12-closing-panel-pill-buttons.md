@@ -5,7 +5,7 @@ Repository: `kwilson21/thesuperhuman.us`
 Branch: `claude/design-inspiration-portfolio-b75d50`, from `main` at `a96411f5`, with `main` at `54c7627e` merged in
 Pull request: [#233](https://github.com/kwilson21/thesuperhuman.us/pull/233)
 Target: production `https://thesuperhuman.us` after merge, including the audio pages on `audio.thesuperhuman.us`, which share the footer and stylesheets.
-Reviewer: Claude Haiku 5.5 subagents built, tests first (one fix commit, `2c29391f`, was written by Codex at a subagent's request). Independent Claude Opus and Sonnet subagents reviewed. The coordinating Claude session checked the pages in a browser and collected this evidence for owner Kazon Wilson. This record does not certify the checks listed as UNVERIFIED.
+Reviewer: Claude Code built this, tests first (one fix commit, `2c29391f`, was written by Codex). Independent review passes were also done with Claude Code. The pages were checked in a browser and this evidence was collected for owner Kazon Wilson. This record does not certify the checks listed as UNVERIFIED.
 Rollback revision: `54c7627e` (`origin/main` after the lint and format stack, #239, merged; this branch merged that `main` in at `115f0bf2`). The PR adds no migration and writes no stored data.
 
 ## Scope
@@ -41,7 +41,7 @@ After `main` (the Biome and Oxlint stack) was merged in at `115f0bf2`, on that h
 
 - `pnpm test`: 156 files, 1,923 passed, 1 skipped.
 - `pnpm run format:check`: no fixes needed, 524 files.
-- `pnpm run check`: 0 errors. `pnpm run design:check`, `pnpm run copy:check` and `pnpm run build`: passed (builder's run).
+- `pnpm run check`: 0 errors. `pnpm run design:check`, `pnpm run copy:check` and `pnpm run build`: passed (local run while the change was built).
 - `pnpm run lint`: 66 findings, the deferred set recorded in `docs/prelaunch-qa-2026-11-12-lint-format-stack.md`. None is in code this branch added; one, `src/pages/owner/requests/[id].astro:181`, is in a file where this branch changed CSS only. Lint is not a CI check.
 - The merge conflicted in `src/components/Footer.astro` only (main reformatted its frontmatter); the branch's version was kept and formatted.
 - The pages were not re-checked in a browser after the merge. The earlier runs below are from before it.
@@ -65,7 +65,7 @@ Browser checks, in the Claude desktop app's Chromium pane against `astro dev` wi
 
 CI on the pull request: Validate and Workers Builds passed on `c242936f`; the screenshot capture and Greptile review were still running when this record was written. All four checks passed on the earlier head `62047c42`.
 
-Reviews: a task review after each build task; a whole-branch correctness and security review (Opus); a UI, copy and repo-rules review (Sonnet); a read-only Hallmark audit; Greptile (three findings, fixed, then 5 of 5 on `5f2e8c24`); Codex (two findings on `2c29391f`, fixed); an independent Sonnet review of the one-button and pinned-button commit `8225652e` (no code defects; two `design.md` wording slips, fixed in `c242936f`).
+Reviews: a task review after each build task; a whole-branch correctness and security review; a UI, copy and repo-rules review; a read-only Hallmark audit; Greptile (three findings, fixed, then 5 of 5 on `5f2e8c24`); Codex (two findings on `2c29391f`, fixed); an independent review of the one-button and pinned-button commit `8225652e` (no code defects; two `design.md` wording slips, fixed in `c242936f`).
 
 Limits:
 
@@ -74,7 +74,7 @@ Limits:
 - The Cloudflare branch preview is behind Cloudflare Access and was not opened.
 - `pnpm run screenshots` was not run locally (the Playwright browser is not installed on this machine); the Screenshots workflow covers every page.
 - Greptile and Codex have not reviewed `8225652e` or `c242936f`.
-- Nothing was checked in production.
+- Production was checked only as listed under section 7 (the merge session's live check on 2026-11-13). The owner, studio and agreement pages, a second browser, a real phone, 200% text zoom and tabbing under the pinned button were not checked live.
 
 ## 1. Purpose and content
 
@@ -120,8 +120,11 @@ Limits:
 - **PASS · Diff review.** 27 files against `main`: the footer, its callers, five stylesheets, one script, tests and docs. No secrets, no dependency changes, no generated files. `docs/handoffs/` and `.jolli/` are untracked and not in the PR.
 - **N/A · Bindings, secrets, migrations.** None change.
 - **PASS · Rollback version.** `54c7627e`.
-- **UNVERIFIED · Production verification after deploy.** To be done after an authorized merge: the panel on an invitation page and a quiet page, the pinned button on a phone-width screen, the 404, and the audio host.
-- **PASS · Receipt and evidence.** This record. Status: implemented and verified locally; not deployed; not verified live.
+- **PASS, with limits · Production verification after deploy.** The merge session reported on 2026-11-13 (an observation relayed to this record, not re-run here): PR #233 merged to `main` as `531ec1df` at 01:04 UTC, which deploys production. About two minutes later, production was checked live: the closing panels on both hosts, the pinned button on the Work page at phone width, the 404 page returning HTTP 404, and Home's contact section intact. The audio host renders only the quiet panel (`src/components/audio/AudioFooter.astro`), so the invitation panel was seen on the main host; the report does not name the pages or say which quiet pages were opened on each host.
+- **PASS, with limits · CI and reviews on the final head.** On the merged head `e1237618`, the `validate` and `capture` checks, the Greptile Review check and the Workers build all succeeded before the merge (GitHub check results, read on 2026-11-13). Limit: Codex reviewed only the head the PR opened with (`2c29391f`) and did not review the later commits.
+- **UNVERIFIED · The rest of the post-deployment check.** Not recorded for this release on either host: the production revision actually served, the main journeys, sitemap and robots, metadata, OG images and icons, the forms, and monitoring.
+- **UNVERIFIED · Live check of the remaining pages.** The owner pages, the studio pages and the agreement pages were not checked live. The checks marked UNVERIFIED in section 3 (a second browser and a real phone, 200% text zoom, tabbing through a page while the pinned button shows) were not run live either.
+- **PASS · Receipt and evidence.** This record. Status: implemented and verified locally; deployed by the merge on 2026-11-13; verified live in part (see the production verification entries above); the rest of the post-deployment check, the owner, studio and agreement pages and the section 3 UNVERIFIED items remain UNVERIFIED.
 
 ## 8. Private owner center
 
@@ -130,6 +133,7 @@ Limits:
 
 ## Remaining work
 
-- CI and bot reviews on the final head.
+- A Codex review of the commits after `2c29391f`, if wanted.
 - Two controls the inventory left unsorted: `.saved-reference` picker cards and the GitHub sign-in submit.
-- Production checks after deploy (section 7).
+- The rest of the post-deployment check on both hosts: served revision, main journeys, sitemap and robots, metadata, OG images and icons, forms and monitoring (section 7).
+- Live checks of the owner, studio and agreement pages (section 7).

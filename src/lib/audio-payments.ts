@@ -1,4 +1,6 @@
 import { audioOffers } from "./audio-intake";
+import { guardTime, invoiceEventDecision } from "./invoice-event-order";
+import type { RequestDetails } from "./owner-model";
 import { isText } from "./type-guards";
 
 export const invoiceStatuses = [
@@ -522,12 +524,16 @@ export async function recoverInvoiceFromWebhook(
 		totalAmountCents: number;
 		currency: string;
 	},
-): Promise<"recovered" | "discarded" | "unmatched"> {
+): Promise<"recovered" | "current" | "discarded" | "unmatched"> {
 	const payment = await getAudioPayment(db, input.requestId);
 
 	if (payment?.externalRefsDeletedAt) return "discarded";
 	const prefix = input.installment;
 	const currentId = payment?.[`${prefix}InvoiceId`];
+
+	// The row was linked to this very invoice since the webhook read it (the creation response, or an earlier event's
+	// recovery). The event belongs to the linked invoice, so the caller applies it through the normal guarded path.
+	if (payment && currentId === input.invoiceId) return "current";
 	const receivedAt = new Date().toISOString();
 	const expectedAmount = payment?.[`${prefix}AmountCents`];
 
@@ -588,6 +594,7 @@ export async function recoverInvoiceFromWebhook(
       SELECT ?,?,?,?,? WHERE EXISTS (
         SELECT 1 FROM audio_payments WHERE request_id=? AND ${prefix}_invoice_id=? AND ${prefix}_recovery_event_id IS NOT ?
           AND ${prefix}_status<>'paid' AND (${prefix}_status_updated_at IS NULL OR ${prefix}_status_updated_at<=?)
+          AND NOT EXISTS (SELECT 1 FROM stripe_webhook_events WHERE id=?)
       )`)
 			.bind(
 				input.requestId,
@@ -598,12 +605,14 @@ export async function recoverInvoiceFromWebhook(
 				input.requestId,
 				input.invoiceId,
 				input.eventId,
-				input.occurredAt,
+				guardTime(input.status, input.occurredAt),
+				input.eventId,
 			),
 		db
 			.prepare(`UPDATE audio_payments SET ${prefix}_status=?,${prefix}_status_updated_at=?,updated_at=?
       WHERE request_id=? AND ${prefix}_invoice_id=? AND ${prefix}_recovery_event_id IS NOT ?
-        AND ${prefix}_status<>'paid' AND (${prefix}_status_updated_at IS NULL OR ${prefix}_status_updated_at<=?)`)
+        AND ${prefix}_status<>'paid' AND (${prefix}_status_updated_at IS NULL OR ${prefix}_status_updated_at<=?)
+        AND NOT EXISTS (SELECT 1 FROM stripe_webhook_events WHERE id=?)`)
 			.bind(
 				input.status,
 				input.occurredAt,
@@ -611,7 +620,8 @@ export async function recoverInvoiceFromWebhook(
 				input.requestId,
 				input.invoiceId,
 				input.eventId,
-				input.occurredAt,
+				guardTime(input.status, input.occurredAt),
+				input.eventId,
 			),
 		db
 			.prepare(`INSERT OR IGNORE INTO stripe_invoice_attempts(invoice_id,request_id,installment,created_at)
@@ -722,8 +732,17 @@ export async function applyStripeInvoiceEvent(
 	const currentEventAt = row[`${installment}_status_updated_at`];
 
 	const shouldApply =
-		currentStatus !== "paid" &&
-		(!currentEventAt || input.occurredAt >= currentEventAt);
+		invoiceEventDecision({
+			storedStatus: currentStatus,
+			storedAt: currentEventAt,
+			incomingStatus: input.status,
+			incomingAt: input.occurredAt,
+			sameTime: "latest",
+		}) === "apply";
+
+	// The guards below are that rule's compare-and-set: a paid event is bound later than any stored time, whatever this read saw.
+	// The decision above is the audio copy of the rule; the software copy is the SQL in applySoftwareInvoiceEvent.
+	const guardAt = guardTime(input.status, input.occurredAt);
 
 	const statements = [
 		db
@@ -755,7 +774,7 @@ export async function applyStripeInvoiceEvent(
 					processedAt,
 					row.request_id,
 					input.invoiceId,
-					input.occurredAt,
+					guardAt,
 				),
 			db
 				.prepare(`UPDATE audio_payments SET ${installment}_status=?,${installment}_status_updated_at=?,updated_at=?
@@ -768,7 +787,7 @@ export async function applyStripeInvoiceEvent(
 					processedAt,
 					row.request_id,
 					input.invoiceId,
-					input.occurredAt,
+					guardAt,
 				),
 		);
 	await db.batch(statements);
@@ -790,7 +809,7 @@ function isOfferId(value: string): value is keyof typeof audioOffers {
  */
 export function paymentDefaults(
 	serviceId: string | null | undefined,
-	details: Record<string, unknown>,
+	details: RequestDetails,
 ) {
 	const offer =
 		serviceId && isOfferId(serviceId) ? audioOffers[serviceId] : null;
