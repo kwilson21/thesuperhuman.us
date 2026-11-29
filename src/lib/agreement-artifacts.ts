@@ -76,15 +76,6 @@ export type SigningCertificate = {
 	}[];
 };
 
-export type AgreementArtifact = {
-	status: string;
-	attempt_id: string | null;
-	pdf_key: string | null;
-	pdf_sha256: string | null;
-	bytes: number | null;
-	certificate_key: string | null;
-};
-
 export const newYorkTime = (value: string | null | undefined) =>
 	isText(value)
 		? new Date(value).toLocaleString("en-US", {

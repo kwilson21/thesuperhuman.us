@@ -13,10 +13,14 @@
 //   otherwise refused unless the owner confirmed it and the packet is rendering under that attempt, started at least a
 //   minute before `now` (RECOVER). Re-checked at write time by the recovery's compare-and-set (A17); a recovery whose
 //   write changes no row is answered with the same refusal, as today.
+// - `preflightOriginal`, `preflightFits`: the send's preflight of a packet (today's `preflightAgreementPacket`,
+//   src/lib/agreement-pdf.ts): the original MSA an offer reuses is executed with its archive open, and the rendered
+//   sample packet leaves 1 MiB of room for the signer evidence under the 25 MiB copy limit. The offers area answers
+//   either refusal as a packet that is not ready (its send's 400), never with this sentence.
 // Pure: the time and the attempt id are inputs.
 import * as Data from "effect/Data";
 import { PACKET_MOVES, type PacketStatus } from "../machines/agreement-packet";
-import { rule, term, unless } from "../terms";
+import { alwaysWrites, rule, term, unless } from "../terms";
 
 /** How old an attempt must be before the owner may recover it as stale. */
 export const PACKET_STALE_MS = 60_000;
@@ -152,4 +156,63 @@ export const packetRecoverable = rule({
 	}),
 	writesText:
 		"the packet failed at render, for the attempt the owner saw and the cutoff its write compares",
+});
+
+/** The send's preflight refused the packet: the original MSA is unavailable, or the packet would not fit a copy. */
+export class PreflightRefused extends Data.TaggedError("PreflightRefused")<{
+	readonly problem:
+		| "Original MSA unavailable."
+		| "Complete packet exceeds the copy limit.";
+}> {
+	get say() {
+		return this.problem;
+	}
+}
+
+/** The preflight's original MSA: the one the offer reuses, read only while it is executed and its archive is open. */
+export const preflightOriginal = alwaysWrites({
+	name: "preflight: the original MSA the offer reuses is there",
+	given: (_request: null, facts: { readonly original: object | null }) => facts,
+	refusals: [
+		unless(
+			term(
+				"the reused MSA is executed and its archive is open",
+				(given: { readonly original: object | null }) =>
+					given.original !== null,
+			),
+			() => new PreflightRefused({ problem: "Original MSA unavailable." }),
+		),
+	],
+	writes: () => ({}),
+	writesText: "nothing: the original MSA takes the template MSA's place",
+});
+
+/** The room a preflighted packet leaves for the signer evidence it will carry. */
+export const PREFLIGHT_RESERVE_BYTES = 1024 * 1024;
+
+/** The largest signed copy an email attaches, which a preflighted packet must fit with its reserve. */
+export const COPY_LIMIT_BYTES = 25 * 1024 * 1024;
+
+type FitsGiven = { readonly bytes: number };
+
+/** The preflight's packet, with 1 MiB of room for the signer evidence, fits the 25 MiB copy limit. */
+export const preflightFits = alwaysWrites({
+	name: "preflight: the sample packet fits a copy",
+	given: (_request: null, facts: { readonly bytes: number }): FitsGiven => ({
+		bytes: facts.bytes + PREFLIGHT_RESERVE_BYTES,
+	}),
+	refusals: [
+		unless(
+			term(
+				"the packet and its reserve fit the copy limit",
+				(given: FitsGiven) => !(given.bytes > COPY_LIMIT_BYTES),
+			),
+			() =>
+				new PreflightRefused({
+					problem: "Complete packet exceeds the copy limit.",
+				}),
+		),
+	],
+	writes: () => ({}),
+	writesText: "nothing: the packet is ready to send",
 });

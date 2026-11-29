@@ -17,11 +17,11 @@ import { inflateSync } from "node:zlib";
 import { PDFDocument, PDFArray, PDFDict, PDFName } from "pdf-lib";
 import {
 	PreflightReadFailed,
-	preflightAgreementPacket,
 	renderAgreementPacket,
 } from "~/lib/agreement-pdf";
 import { canonicalJson, hashBytes } from "~/lib/agreement-artifacts";
 import type { Agreement } from "~/lib/software-agreements";
+import { preflightOf } from "../helpers/agreement-flows";
 import { double, partial } from "../helpers/doubles";
 import { fakeD1First, fakeFirst } from "../helpers/d1";
 import { fakeR2Bytes } from "../helpers/r2";
@@ -279,17 +279,10 @@ it("preflights exact attachment merge inputs and rejects a missing original MSA 
 	});
 
 	await expect(
-		preflightAgreementPacket(env, terms, details, contractor, templates, null),
+		preflightOf(env, { terms, details, contractor, templates }, null),
 	).resolves.toBeUndefined();
 	await expect(
-		preflightAgreementPacket(
-			env,
-			terms,
-			details,
-			contractor,
-			templates,
-			"missing",
-		),
+		preflightOf(env, { terms, details, contractor, templates }, "missing"),
 	).rejects.toThrow("Original MSA unavailable");
 	details.attachments = [
 		{
@@ -303,7 +296,7 @@ it("preflights exact attachment merge inputs and rejects a missing original MSA 
 	];
 	env.AUDIO = fakeR2Bytes(new TextEncoder().encode("%PDF-broken"));
 	await expect(
-		preflightAgreementPacket(env, terms, details, contractor, templates, null),
+		preflightOf(env, { terms, details, contractor, templates }, null),
 	).rejects.toThrow("Attachment hash mismatch");
 }, 30000);
 
@@ -340,6 +333,36 @@ describe("a D1 or R2 read that rejects while the packet is rendered", () => {
 
 		const msa = document("msa", "Original MSA", "previous");
 
+		// The original MSA as the preflight's read of it gives it: every column of its row.
+		const stored = {
+			id: "msa",
+			kind: "msa",
+			offer_id: "previous",
+			request_id: "r0",
+			client_id: "c0",
+			template_id: "template-msa",
+			msa_id: null,
+			sow_number: null,
+			status: "executed",
+			canonical_text: "Original MSA",
+			text_sha256: "0".repeat(64),
+			render_version: 1,
+			values_json: "{}",
+			attachment_manifest_json: "[]",
+			created_at: "2026-01-01T00:00:00.000Z",
+			client_signed_at: null,
+			executed_at: null,
+			effective_on: "2026-01-01",
+			ended_at: null,
+			retain_until: null,
+			legal_hold: 0,
+			terminated_at: null,
+			abandoned_at: null,
+			abandoned_reason: null,
+			review_session_hash: "0".repeat(64),
+			archive_closed_at: null,
+		};
+
 		const env = partial<Env>({
 			ASSETS: assets,
 			MUSIC_DB: double<D1Database>({
@@ -347,6 +370,12 @@ describe("a D1 or R2 read that rejects while the packet is rendered", () => {
 					double<D1PreparedStatement>({
 						bind: () =>
 							double<D1PreparedStatement>({
+								// SAFETY: all() is generic; the one statement that calls it is the preflight's read of the original MSA.
+								all: (async () => ({
+									results: [stored],
+									success: true,
+									meta: {},
+								})) as D1PreparedStatement["all"],
 								first: fakeFirst(async () =>
 									query.startsWith("SELECT pdf_key")
 										? (
@@ -417,12 +446,9 @@ describe("a D1 or R2 read that rejects while the packet is rendered", () => {
 					},
 				];
 
-			const preflight = preflightAgreementPacket(
+			const preflight = preflightOf(
 				env,
-				terms,
-				details,
-				contractor,
-				templates,
+				{ terms, details, contractor, templates },
 				sources.attachments ? null : "msa",
 			);
 
@@ -450,12 +476,9 @@ describe("a D1 or R2 read that rejects while the packet is rendered", () => {
 
 			const { terms, details, contractor, templates } = preflightInputs();
 
-			const preflight = preflightAgreementPacket(
+			const preflight = preflightOf(
 				env,
-				terms,
-				details,
-				contractor,
-				templates,
+				{ terms, details, contractor, templates },
 				"msa",
 			);
 

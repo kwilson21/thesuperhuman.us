@@ -79,7 +79,15 @@ export function fakeD1First<Row>(row: Row | null): D1Database {
 		prepare: () =>
 			double<D1PreparedStatement>({
 				bind: () =>
-					double<D1PreparedStatement>({ first: fakeFirst(() => row) }),
+					double<D1PreparedStatement>({
+						first: fakeFirst(() => row),
+						// SAFETY: all() is generic; the fake answers the one row (or none) whatever the caller's row type.
+						all: (async () => ({
+							results: row === null ? [] : [row],
+							success: true,
+							meta: {},
+						})) as D1PreparedStatement["all"],
+					}),
 			}),
 	});
 }

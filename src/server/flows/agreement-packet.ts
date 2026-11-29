@@ -22,6 +22,8 @@ import { hashBytes } from "../../lib/agreement-artifacts";
 import {
 	AgreementPacket,
 	type CertificateReads,
+	PacketPreflight,
+	type PreflightInputs,
 	certificateReadsNeeded,
 	hashing,
 	type StoredPacketBytes,
@@ -34,6 +36,7 @@ import {
 	readDocumentSignatures,
 	readPacketClaim,
 	readPacketDocuments,
+	readPreflightMsa,
 	readTemplateLabel,
 	readTemplateSourceRevision,
 	recoverPacket,
@@ -41,6 +44,8 @@ import {
 import {
 	packetClaimable,
 	packetRecoverable,
+	preflightFits,
+	preflightOriginal,
 	StaleAttemptUnconfirmed,
 } from "../rules/agreement-packet";
 import { AudioBucket } from "../services";
@@ -293,4 +298,35 @@ export const recoverStaleAttempt = (request: RecoveryRequest) =>
 
 		if (!(yield* recoverPacket(request.agreementId, recovery.value)))
 			return yield* Effect.fail(new StaleAttemptUnconfirmed());
+	});
+
+/**
+ * The send's preflight of the packet a signed offer will make (today's `preflightAgreementPacket`): the module loaded, the
+ * sample MSA and SOW the templates make, the original MSA in the template MSA's place when the offer reuses one
+ * (`preflightOriginal`), the sample packet rendered with the widest certificates and its reads marked, and its size with
+ * the room the signer evidence needs (`preflightFits`). The offers area's AgreementPreflight
+ * (src/server/offers-services.ts) answers its failures: a read that rejected is its PacketReadFailed, anything else a
+ * packet that is not ready.
+ */
+export const preflightPacket = (
+	inputs: PreflightInputs & { readonly reusedMsaId: string | null },
+) =>
+	Effect.gen(function* () {
+		const preflight = yield* PacketPreflight;
+
+		yield* preflight.load;
+
+		const documents = yield* preflight.documents(inputs);
+
+		if (inputs.reusedMsaId) {
+			const original = yield* readPreflightMsa(inputs.reusedMsaId);
+
+			yield* preflightOriginal.decide(null, { original });
+
+			if (original !== null) documents[0] = original;
+		}
+
+		const bytes = yield* preflight.render(documents);
+
+		yield* preflightFits.decide(null, { bytes: bytes.length });
 	});

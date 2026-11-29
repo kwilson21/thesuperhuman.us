@@ -408,15 +408,17 @@ const preflightRead: PacketRead = (work) =>
 		throw new PreflightReadFailed(failure);
 	});
 
-/** Validate the actual merge inputs before sending. Reserve space for bounded signer evidence. */
-export async function preflightAgreementPacket(
-	env: Env,
+/**
+ * The preflight's documents: the MSA and the SOW rendered from the templates with the widest sample client the fields
+ * allow, as the send has always checked them (the packet flow's `preflightPacket`, src/server/flows/agreement-packet.ts,
+ * puts the original MSA first when the offer reuses one). Pure: a value the templates cannot render throws as it did.
+ */
+export function preflightDocuments(
 	terms: OfferTerms,
 	details: AgreementDetails,
 	contractor: Contractor,
-	templates: AgreementTemplate[],
-	reusedMsaId: string | null,
-) {
+	templates: readonly AgreementTemplate[],
+): PacketAgreement[] {
 	const client: ClientAgreement = {
 		legal_name: "W".repeat(200),
 		entity_type: "W".repeat(200),
@@ -435,7 +437,7 @@ export async function preflightAgreementPacket(
 
 	const [msaTemplate, sowTemplate] = templates;
 
-	const documents: Agreement[] = templates.map((template) => {
+	return templates.map((template) => {
 		const values = agreementValues(terms, details, client, contractor, {
 			effective_on: details.planned_start,
 			msa_version: `${details.planned_start} / template ${templates[0].version}`,
@@ -459,23 +461,17 @@ export async function preflightAgreementPacket(
 			),
 		} as Agreement;
 	});
+}
 
-	if (reusedMsaId) {
-		const original = await preflightRead(
-			env
-				.MUSIC_DB!.prepare(
-					"SELECT * FROM software_agreements WHERE id=? AND status='executed' AND archive_closed_at IS NULL",
-				)
-				.bind(reusedMsaId)
-				.first<Agreement>(),
-		);
-
-		if (!original) throw new Error("Original MSA unavailable.");
-		documents[0] = original;
-	}
-
-	// Labels are at most 40 characters, so the header and certificate row reserve the widest label.
-	const packet = await renderAgreementPacket(
+/**
+ * The preflight's packet: the documents rendered with the widest certificates (labels are at most 40 characters, so the
+ * header and certificate row reserve the widest label), the renderer's reads marked (`PreflightReadFailed`).
+ */
+export function renderPreflightPacket(
+	env: Env,
+	documents: readonly PacketAgreement[],
+) {
+	return renderAgreementPacket(
 		env,
 		documents,
 		documents.map(() => ({
@@ -494,7 +490,4 @@ export async function preflightAgreementPacket(
 		})),
 		preflightRead,
 	);
-
-	if (packet.length + 1024 * 1024 > 25 * 1024 * 1024)
-		throw new Error("Complete packet exceeds the copy limit.");
 }

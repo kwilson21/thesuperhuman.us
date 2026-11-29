@@ -15,9 +15,12 @@ import { siteOrigin } from "~/lib/site-origin.mjs";
 import type { PacketAgreement } from "~/lib/software-agreements";
 import type { SoftwareOffer } from "~/lib/software-offers";
 import type { AgreementKind } from "~/lib/agreement-templates";
+import { PreflightReadFailed } from "~/lib/agreement-pdf";
 import {
 	liveAgreementMail,
 	liveAgreementPacket,
+	livePacketPreflight,
+	type PreflightInputs,
 } from "~/server/agreement-services";
 import { countersignAndStore } from "~/server/flows/agreement-countersign";
 import {
@@ -33,6 +36,7 @@ import {
 	deliverNotices,
 } from "~/server/flows/agreement-messages";
 import {
+	preflightPacket,
 	preparePacket,
 	recoverStaleAttempt,
 } from "~/server/flows/agreement-packet";
@@ -286,4 +290,31 @@ export const ownerCopyOf = (env: TestRuntime["env"], id: string) =>
 				runtime: partial<TestRuntime>({ env }),
 			},
 		}),
+	);
+
+/**
+ * The send's preflight (`preflightPacket`), with today's `preflightAgreementPacket` arguments, rejecting as it did: a read
+ * that rejected as `PreflightReadFailed` with its failure, anything the templates or the renderer threw as itself, and a
+ * refused packet with its sentence.
+ */
+export const preflightOf = (
+	env: Env,
+	inputs: PreflightInputs,
+	reusedMsaId: string | null,
+) =>
+	Effect.runPromise(
+		preflightPacket({ ...inputs, reusedMsaId }).pipe(
+			Effect.catchTags({
+				PreflightReadRejected: (rejected) =>
+					Effect.fail(new PreflightReadFailed(rejected.failure)),
+				AgreementStoreFailed: (rejected) =>
+					Effect.fail(new PreflightReadFailed(rejected.failure)),
+				PacketNotRendered: (refused) => Effect.fail(refused.failure),
+				PreflightRefused: (refused) => Effect.fail(new Error(refused.say)),
+				PreflightNotLoaded: () => Effect.fail(new Error("PreflightNotLoaded")),
+			}),
+			// SAFETY: every test env these helpers are handed binds MUSIC_DB.
+			Effect.provideService(MusicDb, env.MUSIC_DB as D1Database),
+			Effect.provideContext(livePacketPreflight(env)),
+		),
 	);
