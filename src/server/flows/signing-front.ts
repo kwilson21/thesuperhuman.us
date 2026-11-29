@@ -1,13 +1,12 @@
 // What the signing form's routes read before anything else (the draft, the review's GET and POST, the sign;
 // docs/plans/2026-11-signing-conversion.md, section 3): the sent offer the page's token names, and the visitor's signing
-// session for it. Plain reads; the rules decide (`linkedOffer`, src/server/rules/signing-offer.ts; `openSession` and
-// `signingIsLive`, src/server/rules/agreement-session.ts, through `visitorSession`). Each route reads the signing setting
-// itself, at the point it always has.
+// session for it. Plain reads; the rules decide (`linkedOffer`, src/server/rules/signing-offer.ts; `openSession`,
+// `sessionOfOffer` and `signingIsLive`, src/server/rules/agreement-session.ts, through `visitorSession`). Each route reads
+// the signing setting itself, at the point it always has.
 import * as Effect from "effect/Effect";
 import { hashOfferToken } from "../../lib/software-offers";
 import { hashing } from "../agreement-services";
 import { readLinkedOffer } from "../agreement-store";
-import type { StoredAgreementSession } from "../rules/agreement-session";
 import { type LinkedOfferRow, linkedOffer } from "../rules/signing-offer";
 import { visitorSession } from "./agreement-session";
 
@@ -32,16 +31,11 @@ export const offerOfToken = (token: string | undefined) =>
 	});
 
 /**
- * The visitor's open signing session for this offer, or null: none, not open, its offer no longer sent to it, or a
- * session of another offer.
+ * The visitor's open signing session for this offer, or null: none, not open, a session of another offer (decided before
+ * any offer is read, as today), or its offer no longer sent to it.
  */
 export const offerSession = (
 	request: Request,
 	offer: LinkedOfferRow,
 	now: () => Date,
-) =>
-	visitorSession(request, "agreement", now).pipe(
-		Effect.map((session): StoredAgreementSession | null =>
-			session !== null && session.offer_id === offer.id ? session : null,
-		),
-	);
+) => visitorSession(request, "agreement", now, offer.id);
