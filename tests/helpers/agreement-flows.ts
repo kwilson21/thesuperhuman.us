@@ -4,6 +4,7 @@
 // They stand where today's `prepareAgreementArtifact`, `deliverAgreementCopies` and `deliverAgreementNotifications`
 // (src/lib/agreement-artifacts.ts) and `countersignAgreements` (src/lib/software-agreements.ts) stood in the older tests,
 // with the same arguments.
+import type { APIContext } from "astro";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import type {
@@ -42,6 +43,9 @@ import type {
 import type { RetentionManifest } from "~/server/rules/agreement-retention";
 import { LabelUsed } from "~/server/rules/agreement-templates";
 import { AudioBucket, MusicDb } from "~/server/services";
+import { GET as ownerCopyRoute } from "~/pages/api/owner/agreements/[id]/file";
+import { partial } from "./doubles";
+import type { TestRuntime } from "./runtime";
 
 /** A renderer as the packet service calls it. */
 export type PacketRender = (
@@ -267,4 +271,19 @@ export const applyRetentionOf = (
 				Context.make(MusicDb, db).pipe(Context.add(AudioBucket, bucket)),
 			),
 		),
+	);
+
+/** The owner's download of a signed copy, through its route (GET /api/owner/agreements/[id]/file), signed in as the owner. */
+export const ownerCopyOf = (env: TestRuntime["env"], id: string) =>
+	ownerCopyRoute(
+		partial<APIContext>({
+			params: { id },
+			request: new Request(
+				`https://example.test/api/owner/agreements/${id}/file`,
+			),
+			locals: {
+				owner: { email: "owner@example.test" },
+				runtime: partial<TestRuntime>({ env }),
+			},
+		}),
 	);
