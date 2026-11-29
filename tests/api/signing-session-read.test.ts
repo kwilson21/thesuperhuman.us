@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { POST as DRAFT } from "~/pages/api/offer/[token]/draft";
+import { POST as LINK } from "~/pages/api/offer/[token]/link";
 import {
 	GET as REVIEW_GET,
 	POST as REVIEW,
@@ -19,11 +20,13 @@ import {
 import * as access from "../golden/areas/agreement-access";
 import * as signing from "../golden/areas/signing";
 
-// How the signing form's four routes (the draft, the review's GET and POST, the sign) read the visitor's signing session,
-// as today's `agreementSession` (src/lib/agreement-access.ts) reads it, on the golden harness (the real schema on SQLite):
+// How the signing form's four routes (the draft, the review's GET and POST, the sign) and the signing link read the
+// visitor's signing session, as today's `agreementSession` (src/lib/agreement-access.ts) reads it, on the golden harness
+// (the real schema on SQLite):
 //   1. A session of another offer is no session, decided before the offer it names is read: a read of that offer that
-//      would fail is never made, so the route answers its "no session" answer, not a 500. The control beside it fails the
-//      same read for the offer's own session, which answers the route's 500, so the hook is shown to reach the read.
+//      would fail is never made, so the route answers its "no session" answer (the link: its receipt, with the address
+//      masked), not a 500. The control beside it fails the same read for the offer's own session, which answers the
+//      route's 500, so the hook is shown to reach the read.
 //   2. The instant the session must be open at is read before the session is: a session that expires while it is being
 //      read still counts at read time, and what comes after decides (the batch's A2 for the draft, the review's POST and
 //      the sign: their 409; the review's GET, which has no batch, sends the document).
@@ -222,6 +225,54 @@ describe.each(accessRoutes)("$name", (route) => {
 		});
 
 		expect(answered(record)).toEqual(route.expired);
+	});
+});
+
+// ---- the signing link, on the agreement-access world ----
+
+const linkStep = (): Step => ({
+	as: asVisitor({ ip: access.IP }),
+	path: `/api/offer/${access.TOKEN}/link`,
+	params: { token: access.TOKEN },
+	json: { turnstileToken: "tok" },
+	headers: { ...access.SAME_ORIGIN, ...access.cookie() },
+	dump: { music: access.LINK_TABLES },
+});
+
+describe("POST /api/offer/[token]/link", () => {
+	it("answers a session of another offer with the masked receipt, without reading that offer", async () => {
+		const record = await run(LINK, {
+			...access.agreementWorld(anotherOffers),
+			fetches: access.mail,
+			...offerNeverRead,
+			steps: [linkStep()],
+		});
+
+		expect(answered(record)).toEqual({
+			status: 200,
+			body: JSON.stringify({
+				ok: true,
+				message:
+					"I sent a link to g•••@example.test. Tap it on any device to open your agreement.",
+			}),
+		});
+	});
+
+	it("answers 500 when the read of its own offer fails (the control: the hook reaches the read)", async () => {
+		const record = await run(LINK, {
+			...access.agreementWorld(),
+			fetches: access.mail,
+			...offerReadFails,
+			steps: [linkStep()],
+		});
+
+		expect(answered(record)).toEqual({
+			status: 500,
+			body: json({
+				ok: false,
+				error: "Agreement sign-in is temporarily unavailable.",
+			}),
+		});
 	});
 });
 
