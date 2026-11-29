@@ -120,10 +120,13 @@ On the integration branch's tree (identical to `claude/signing-store-10` at `c96
 ### 7. Release and final QA
 
 - **PASS · Checks and reviews.** Above.
-- **UNVERIFIED · CI on #408's merge head.** To be recorded with the merge facts.
-- **UNVERIFIED · Production revision and live check.** After merge: the Workers build of the merge revision, and a live
-  check of `https://thesuperhuman.us/` and of the archive link route's answer to a request without a valid address,
-  compared with its golden fixture.
+- **PASS · Merge.** Owner, 2026-11-29, in conversation: "Merge it now". #408 merged at 20:53:17 UTC as `ffa80163`
+  (head `b6cd75cd`, whose 20 check runs had all succeeded).
+- **PASS · CI on the merge revision.** All 19 check runs on `ffa80163` succeeded; `validate` at 20:58:24 UTC.
+- **PASS · Production revision and live check.** The Workers build of `ffa80163` succeeded at 20:54:54 UTC. Live check
+  at 21:03:42 UTC: `https://thesuperhuman.us/` answered 200, and `POST /api/agreements/link` with
+  `{"email":"not-an-address","turnstileToken":""}` answered 400 `{"ok":false,"error":"Complete the security check."}`,
+  the reader's refusal its golden corpus records, before anything is counted.
 - **N/A · Bindings, migrations.** None.
 
 ### 8. Private owner center
@@ -137,8 +140,7 @@ On the integration branch's tree (identical to `claude/signing-store-10` at `c96
 
 ## Remaining work
 
-- After the merge: its facts (merge revision, head, time), CI on the merge revision, the Workers build and the live
-  check above, recorded in the next pull request.
+- Done: the merge facts and live check above, recorded in landing 2's pull request.
 - Landing 2 (the client signing routes) and landing 3 (the owner agreement routes), each its own stack and release
   record.
 - The non-blocking notes in #410 and #421.

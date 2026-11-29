@@ -132,8 +132,8 @@ export type SigningLinkRequest = {
 	/** The recipient, as `linkRecipient` answered it. */
 	readonly recipient: string;
 	/**
-	 * The visitor's open signing session (`visitorSession`: open, and its offer still sent to it), or null. Read once,
-	 * before `at`, for the receipt only.
+	 * The visitor's open signing session for the offer (`visitorSession` with the offer's id: open, the offer's, and its
+	 * offer still sent to it), or null. Read once, before `at`, for the receipt only.
 	 */
 	readonly session: Pick<StoredAgreementSession, "offer_id"> | null;
 };
