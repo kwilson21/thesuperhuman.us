@@ -26,9 +26,9 @@ import {
  * The visitor's open session of this purpose, or null when they have none (no cookie, not found, expired, or not live).
  * The instant the session must be open at is read once the token is hashed and before the session is read, as today's
  * `agreementSession` (src/lib/agreement-access.ts) bound it into its query: a session that expires while it is being read
- * still counts here, and a later guard decides it. With `offerId` (the signing form's routes), a session of another
- * offer is none, decided before the offer it names is read, as today; without it, every session of the purpose is read
- * through.
+ * still counts here, and a later guard decides it. With `offerId` (the signing link and the signing form's routes), a
+ * session of another offer is none, decided before the offer it names is read, as today; without it (the downloads and
+ * the attachments), every session of the purpose is read through.
  */
 export const visitorSession = (
 	request: Request,
