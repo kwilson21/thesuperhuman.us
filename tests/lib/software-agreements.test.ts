@@ -71,6 +71,7 @@ import { double, partial, fakeD1 } from "../helpers/doubles";
 import type { TestRuntime } from "../helpers/runtime";
 import { readJson } from "../helpers/json";
 import { fakeR2Bucket } from "../helpers/r2";
+import { deliverNoticesOf, recoverAttemptOf } from "../helpers/agreement-flows";
 import { sqliteD1 } from "../helpers/sqlite-d1";
 
 type TestEnv = TestRuntime["env"];
@@ -1515,10 +1516,6 @@ it("runs private source templates through one, two and three milestones in both 
 });
 
 it("recovers only an owner-confirmed stale artifact attempt", async () => {
-	const { recoverAgreementRendering } = await import(
-		"~/lib/agreement-artifacts"
-	);
-
 	const result = await signed(),
 		id = await countersignAgreements(
 			db,
@@ -1535,9 +1532,9 @@ it("recovers only an owner-confirmed stale artifact attempt", async () => {
 			"UPDATE software_agreement_artifacts SET status='rendering',attempt_id=?,attempted_at='2020-01-01' WHERE agreement_id=?",
 		)
 		.run(attempt, id);
-	expect(await recoverAgreementRendering(db, id, attempt, false)).toBe(false);
-	expect(await recoverAgreementRendering(db, id, "wrong", true)).toBe(false);
-	expect(await recoverAgreementRendering(db, id, attempt, true)).toBe(true);
+	expect(await recoverAttemptOf(db, id, attempt, false)).toBe(false);
+	expect(await recoverAttemptOf(db, id, "wrong", true)).toBe(false);
+	expect(await recoverAttemptOf(db, id, attempt, true)).toBe(true);
 	await prepareAgreementArtifact(env, id, async () =>
 		new TextEncoder().encode("%PDF-recovered"),
 	);
@@ -1889,10 +1886,6 @@ it("records changed notice details separately from the immutable party snapshot"
 });
 
 it("queues signature receipts atomically and keeps uncertain notifications visible without repeating them", async () => {
-	const { deliverAgreementNotifications } = await import(
-		"~/lib/agreement-artifacts"
-	);
-
 	await signed();
 	const id = (await offerAgreements(db, "o")).find((d) => d.kind === "sow")!.id;
 	expect(
@@ -1905,7 +1898,7 @@ it("queues signature receipts atomically and keeps uncertain notifications visib
 			throw new Error("unknown provider outcome");
 		}),
 	);
-	await deliverAgreementNotifications(env, id);
+	await deliverNoticesOf(env, id);
 	expect(
 		sql
 			.prepare(
@@ -1914,7 +1907,7 @@ it("queues signature receipts atomically and keeps uncertain notifications visib
 			.get().n,
 	).toBe(2);
 	const count = vi.mocked(fetch).mock.calls.length;
-	await deliverAgreementNotifications(env, id);
+	await deliverNoticesOf(env, id);
 	expect(vi.mocked(fetch).mock.calls.length).toBe(count);
 });
 
@@ -4962,10 +4955,6 @@ it("leaves a newer saved attachment cursor alone when applying an old preview", 
 });
 
 it("emails the client signature receipt rather than the agreement ID", async () => {
-	const { deliverAgreementNotifications } = await import(
-		"~/lib/agreement-artifacts"
-	);
-
 	await signed();
 
 	const signature = sql
@@ -4978,7 +4967,7 @@ it("emails the client signature receipt rather than the agreement ID", async () 
 		"fetch",
 		vi.fn(async () => Response.json({ id: "message" })),
 	);
-	await deliverAgreementNotifications(env, signature.agreement_id);
+	await deliverNoticesOf(env, signature.agreement_id);
 
 	const payload = vi
 		.mocked(fetch)
@@ -5279,10 +5268,6 @@ it.each(["resolve", "withdraw"] as const)(
 it.each(["executed", "abandoned"])(
 	"does not send waiting notices for %s agreements",
 	async (status) => {
-		const { deliverAgreementNotifications } = await import(
-			"~/lib/agreement-artifacts"
-		);
-
 		await signed();
 		sql.prepare("UPDATE software_agreements SET status=?").run(status);
 		vi.stubGlobal(
@@ -5291,7 +5276,7 @@ it.each(["executed", "abandoned"])(
 		);
 
 		for (const a of await offerAgreements(db, "o"))
-			await deliverAgreementNotifications(env, a.id);
+			await deliverNoticesOf(env, a.id);
 		expect(fetch).not.toHaveBeenCalled();
 	},
 );
@@ -5409,10 +5394,6 @@ it("retries genuinely failed current signing notices", async () => {
 it.each(["executed", "abandoned"])(
 	"settles uncertain waiting notices when %s and allows retention",
 	async (status) => {
-		const { deliverAgreementNotifications } = await import(
-			"~/lib/agreement-artifacts"
-		);
-
 		const { previewAgreementRetention, applyAgreementRetention } = await import(
 			"~/lib/agreement-retention"
 		);
@@ -5429,7 +5410,7 @@ it.each(["executed", "abandoned"])(
 				throw new Error("unknown provider outcome");
 			}),
 		);
-		await deliverAgreementNotifications(env, id);
+		await deliverNoticesOf(env, id);
 		expect(
 			sql
 				.prepare(
@@ -5537,7 +5518,7 @@ it.each(["executed", "abandoned"])(
 				.get().n,
 		).toBe(2);
 		vi.mocked(fetch).mockClear();
-		await deliverAgreementNotifications(env, id);
+		await deliverNoticesOf(env, id);
 		expect(fetch).not.toHaveBeenCalled();
 
 		if (status === "executed") {

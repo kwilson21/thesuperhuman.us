@@ -22,9 +22,9 @@ import type { StoredAgreementValues } from "../lib/agreement-fields";
 import { templateVersionLabel } from "../lib/agreement-version-label";
 import { sendAudioMessage } from "../lib/audio-resend";
 import { codeKeyUsable, keyedHash } from "../lib/client-portal";
-import type { Agreement } from "../lib/software-agreements";
+import type { PacketAgreement } from "../lib/software-agreements";
 import { hashOfferToken } from "../lib/software-offers";
-import { isText } from "../lib/type-guards";
+import { isObject, isText } from "../lib/type-guards";
 import type { CountedUse } from "./rules/signing-link";
 import { allowanceTimes, takeAllowance } from "./rules/studio-allowance";
 import { MusicDb } from "./services";
@@ -276,7 +276,7 @@ export class AgreementPacket extends Context.Service<
 		 */
 		readonly certify: (
 			id: string,
-			documents: readonly Agreement[],
+			documents: readonly PacketAgreement[],
 			reads: readonly CertificateReads[],
 		) => Effect.Effect<CertifiedPacket, PacketNotRendered>;
 		/**
@@ -284,15 +284,52 @@ export class AgreementPacket extends Context.Service<
 		 * the renderer's, then its size check, its hash and its manifest, as today. Nothing is written.
 		 */
 		readonly render: (
-			documents: readonly Agreement[],
+			documents: readonly PacketAgreement[],
 			certified: CertifiedPacket,
 			stored: StoredPacketBytes | null,
 		) => Effect.Effect<RenderedPacket, PacketNotRendered>;
 	}
 >()("site/AgreementPacket") {}
 
+/**
+ * Which template rows a document's certificate reads, as today's code reads them: its source revision only for a SOW
+ * whose stored values lack one, its label only where the stored values lack it. Stored values that are not JSON, not an
+ * object, or with no contractor need neither: today's certificate throws on them (the contractor's `config_version` is
+ * read first) before either read, and the certificate still throws there.
+ */
+export type CertificateReadsNeeded = {
+	readonly sourceRevision: boolean;
+	readonly label: boolean;
+};
+
+export function certificateReadsNeeded(
+	document: PacketAgreement,
+): CertificateReadsNeeded {
+	let values: (StoredAgreementValues & { contractor?: unknown }) | null;
+
+	try {
+		values = JSON.parse(document.values_json);
+	} catch {
+		values = null;
+	}
+
+	if (!isObject(values) || values.contractor == null)
+		return { sourceRevision: false, label: false };
+
+	const own = document.kind === "msa" ? values.msa : values.sow;
+
+	return {
+		sourceRevision:
+			document.kind !== "msa" && !isText(values.sow?.source_revision),
+		label: !own?.version_label,
+	};
+}
+
 /** Each document's own label. Older stored values lack it, so the pinned template row the flow read supplies it (today's code). */
-async function documentVersionLabel(d: Agreement, read: CertificateReads) {
+async function documentVersionLabel(
+	d: PacketAgreement,
+	read: CertificateReads,
+) {
 	// SAFETY: agreementValues (agreement-fields.ts) writes values_json with msa and sow objects that include version_label for rows new enough to have one.
 	const values: StoredAgreementValues = JSON.parse(d.values_json);
 
@@ -305,7 +342,10 @@ async function documentVersionLabel(d: Agreement, read: CertificateReads) {
 }
 
 /** Each document's template source revision. Older stored SOW values lack it, so the pinned template row the flow read supplies it (today's code). */
-async function documentSourceRevision(d: Agreement, read: CertificateReads) {
+async function documentSourceRevision(
+	d: PacketAgreement,
+	read: CertificateReads,
+) {
 	// SAFETY: agreementValues (agreement-fields.ts) also stores source_revision on those msa and sow objects, for rows new enough to have one.
 	const values: StoredAgreementValues = JSON.parse(d.values_json);
 
@@ -327,7 +367,7 @@ async function documentSourceRevision(d: Agreement, read: CertificateReads) {
  */
 async function certifyPacket(
 	id: string,
-	documents: readonly Agreement[],
+	documents: readonly PacketAgreement[],
 	reads: readonly CertificateReads[],
 ): Promise<CertifiedPacket> {
 	const certificates = await Promise.all(
@@ -390,7 +430,7 @@ async function certifyPacket(
 async function renderPacket(
 	env: Env,
 	renderer: PacketModule,
-	documents: readonly Agreement[],
+	documents: readonly PacketAgreement[],
 	certified: CertifiedPacket,
 	stored: StoredPacketBytes | null,
 ): Promise<RenderedPacket> {

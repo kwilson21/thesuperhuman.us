@@ -13,8 +13,12 @@ import {
 } from "../../src/server/machines/agreement-message";
 import { next } from "../../src/server/machines/next";
 import {
+	COPY_PACKET_LIMIT,
 	type CopyClaimFacts,
 	copyClaimable,
+	copyMessage,
+	copyPacketIntact,
+	copyPacketReady,
 	copySigned,
 	MESSAGE_STALE_MS,
 	type MessageAgreement,
@@ -196,6 +200,52 @@ describe("claiming a signing notice", () => {
 			}),
 		).toEqual({ nothing: true });
 		expect(claimNotice({ agreement: null })).toEqual({ nothing: true });
+	});
+});
+
+describe("the packet a copy attaches", () => {
+	const ready = { pdf_key: "agreements/a/p.pdf", pdf_sha256: "f".repeat(64) };
+
+	it("sends nothing without a ready packet naming an object, or without the mail and the bucket", () => {
+		expect(said(copyPacketReady.decide({ configured: true }, null))).toEqual({
+			nothing: true,
+		});
+		expect(
+			said(
+				copyPacketReady.decide(
+					{ configured: true },
+					{ ...ready, pdf_key: null },
+				),
+			),
+		).toEqual({ nothing: true });
+		expect(said(copyPacketReady.decide({ configured: false }, ready))).toEqual({
+			nothing: true,
+		});
+		expect(said(copyPacketReady.decide({ configured: true }, ready))).toEqual({
+			wrote: ready,
+		});
+	});
+
+	it("attaches the object only when it is there, within 25 MiB, with the packet's digest", () => {
+		const expected = ready.pdf_sha256;
+
+		const decide = (facts: Parameters<typeof copyPacketIntact.decide>[1]) =>
+			said(copyPacketIntact.decide({ expected }, facts));
+
+		expect(decide(null)).toEqual({ nothing: true });
+		expect(decide({ size: COPY_PACKET_LIMIT + 1 })).toEqual({ nothing: true });
+		expect(decide({ size: COPY_PACKET_LIMIT })).toEqual({ wrote: {} });
+		expect(decide({ size: 10, sha256: "0".repeat(64) })).toEqual({
+			nothing: true,
+		});
+		expect(decide({ size: 10, sha256: expected })).toEqual({ wrote: {} });
+	});
+
+	it("writes today's words, with the archive's link and the receipt", () => {
+		expect(copyMessage("receipt-1", "https://example.com")).toEqual({
+			subject: "Your signed agreement",
+			text: "Both signatures are saved. A complete signed PDF is attached. Keep this copy. Your agreement archive: https://example.com/agreements\nReceipt: receipt-1\nEmail acceptance is not proof of inbox receipt.",
+		});
 	});
 });
 

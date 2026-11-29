@@ -44,6 +44,10 @@ const OPEN_MSA =
 const OFFER_LOOKUP =
 	/SELECT \* FROM software_offers WHERE request_id=\? AND status='sent'/;
 
+/** The request's offers as a converted action reads them (`readRequestOffers`), in place of the sent offer's lookup. */
+const OFFERS_READ =
+	/SELECT \* FROM software_offers WHERE request_id=\? ORDER BY version DESC/;
+
 const DEPOSIT_CHECK = /^SELECT 1 FROM software_invoices WHERE offer_id=\?/;
 const MSA_USE = /^SELECT 1 FROM software_offers o JOIN owner_requests r/;
 const SIGNATURE_INSERT = /INSERT INTO software_agreement_signatures/;
@@ -155,17 +159,14 @@ const interleaved = (on: RegExp, sql: string) => ({
 
 describe("POST /api/owner/requests/[id]/agreement", () => {
 	it.each([
-		["countersign", pending, countersign],
-		["abandon", pending, abandon],
-		["hold", executed, hold],
-		["retry-copy", executed, signing.forAgreement("retry-copy")],
+		["countersign", pending, countersign, OFFER_LOOKUP],
+		["abandon", pending, abandon, OFFER_LOOKUP],
+		["hold", executed, hold, OFFER_LOOKUP],
+		["retry-copy", executed, signing.forAgreement("retry-copy"), OFFERS_READ],
 	])(
 		"answers a failed offer lookup (%s) 500 with its sentence, logged once (B2)",
-		async (_name, sc, body) => {
-			const record = await run(
-				AGREEMENT,
-				owner(sc, body, failing(OFFER_LOOKUP)),
-			);
+		async (_name, sc, body, lookup) => {
+			const record = await run(AGREEMENT, owner(sc, body, failing(lookup)));
 
 			expect(seen(record)).toEqual({
 				status: 500,

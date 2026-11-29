@@ -1,10 +1,17 @@
 import type { APIRoute } from "astro";
+import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
 import {
 	nativeAgreementRoute,
 	agreementRequest,
 	nativeAgreementResponse,
 } from "~/lib/agreement-request";
-import { agreementJson, signingEnabled } from "~/lib/agreement-access";
+import {
+	agreementJson,
+	ownerRequestAgreementFailed,
+	ownerRequestAgreementUnavailable,
+	signingEnabled,
+} from "~/lib/agreement-access";
 import {
 	countersignAgreements,
 	offerAgreements,
@@ -12,18 +19,28 @@ import {
 	closeObsoleteAgreementNotifications,
 } from "~/lib/software-agreements";
 import { agreementEvent } from "~/lib/agreement-events";
-import { readOwnerAgreementAction } from "~/lib/agreement-owner-input";
+import {
+	type OwnerAgreementAction,
+	readOwnerAgreementAction,
+} from "~/lib/agreement-owner-input";
 import {
 	prepareAgreementArtifact,
 	deliverAgreementCopies,
-	deliverAgreementNotifications,
-	currentSigningNotification,
-	recoverAgreementRendering,
 } from "~/lib/agreement-artifacts";
+import { siteOrigin } from "~/lib/site-origin.mjs";
 import { softwareGuard } from "~/lib/software-guard";
 import type { SoftwareOffer } from "~/lib/software-offers";
 import { StoreRejected, stored } from "~/lib/reader-message";
+import {
+	liveAgreementMail,
+	liveAgreementPacket,
+} from "~/server/agreement-services";
+import { loggedAnswer } from "~/server/answers";
 import { classifyFailure, logUnexpected } from "~/server/failure";
+import { retryArtifact, retryCopy } from "~/server/flows/agreement-retry";
+import { CHANGED_OR_FAILED } from "~/server/rules/agreement-countersign";
+import { runRoute } from "~/server/run";
+import { bindingsOrUnavailable, type MusicDb } from "~/server/services";
 
 export const prerender = false;
 
@@ -67,12 +84,90 @@ function failed<Failure>(failure: Failure) {
 	return agreementJson({ ok: false, error: changedOrFailed }, 500);
 }
 
+/** A converted action's failure on the site's side: the same 500, logged once. */
+const storeFailed = loggedAnswer(
+	ownerRequestAgreementFailed.route,
+	ownerRequestAgreementFailed.answer,
+);
+
+/** A refusal with no sentence. */
+const bare = (status: number) => () =>
+	Effect.succeed(agreementJson({ ok: false }, status));
+
+/** A refusal with its own sentence. */
+const said = (status: number) => (refusal: { readonly say: string }) =>
+	Effect.succeed(agreementJson({ ok: false, error: refusal.say }, status));
+
+/** The two retries, on their flows (src/server/flows/agreement-retry.ts). */
+const retry = (
+	env: Env,
+	services: Context.Context<MusicDb>,
+	request: Request,
+	requestId: string | undefined,
+	action: Extract<
+		OwnerAgreementAction,
+		{ action: "retry-copy" | "retry-artifact" }
+	>,
+) => {
+	// The emails go out only when the mail is configured (a Resend key and a sender), as they always have.
+	const withMail =
+		env.RESEND_API_KEY && env.CONTACT_FROM_EMAIL
+			? Context.merge(services, liveAgreementMail(env.RESEND_API_KEY))
+			: services;
+
+	const asked = {
+		requestId: requestId || null,
+		agreementId: action.agreement_id,
+		from: env.CONTACT_FROM_EMAIL ?? "",
+		origin: siteOrigin(env.SITE_ORIGIN),
+		now: () => new Date(),
+		newId: () => crypto.randomUUID(),
+	};
+
+	const program =
+		action.action === "retry-copy"
+			? retryCopy({ ...asked, confirmedNotSent: action.confirmedNotSent })
+			: retryArtifact({
+					...asked,
+					expectedAttempt: action.expectedAttempt,
+					confirmedStale: action.confirmedStale,
+				});
+
+	return runRoute(
+		Context.merge(withMail, liveAgreementPacket(env)),
+		program.pipe(
+			Effect.map(() => agreementJson({ ok: true })),
+			Effect.catchTags({
+				AgreementNotFound: bare(404),
+				StaleAttemptUnconfirmed: said(409),
+				StorageUnavailable: () =>
+					Effect.succeed(ownerRequestAgreementUnavailable()),
+				// Today the renderer's import is not a store call, so its failure gets the generic 409.
+				RendererNotLoaded: () =>
+					Effect.succeed(
+						agreementJson({ ok: false, error: CHANGED_OR_FAILED }, 409),
+					),
+				AgreementStoreFailed: (failure) => storeFailed(failure.failure),
+				CopyPacketReadFailed: (failure) => storeFailed(failure.failure),
+				HashFailed: (failure) => storeFailed(failure.failure),
+				AgreementMailFailed: (failure) => storeFailed(failure.failure),
+			}),
+		),
+		ownerRequestAgreementFailed,
+	).then((response) =>
+		nativeAgreementResponse(request, response, `/owner/requests/${requestId}`),
+	);
+};
+
 const post: APIRoute = async ({ request, locals, params }) => {
-	const db = locals.runtime.env.MUSIC_DB;
+	const env = locals.runtime.env;
+	const db = env.MUSIC_DB;
 
 	if (!locals.owner) return agreementJson({ ok: false }, 403);
 
-	if (!db) return agreementJson({ ok: false }, 503);
+	const bindings = bindingsOrUnavailable(env, ["MUSIC_DB"]);
+
+	if (!bindings.ok || !db) return ownerRequestAgreementUnavailable();
 	const body = await agreementRequest(request);
 
 	if (body instanceof Response) return body;
@@ -84,8 +179,12 @@ const post: APIRoute = async ({ request, locals, params }) => {
 			400,
 		);
 
-	const c = parsed.value,
-		at = new Date().toISOString();
+	const c = parsed.value;
+
+	if (c.action === "retry-copy" || c.action === "retry-artifact")
+		return retry(env, bindings.services, request, params.id, c);
+
+	const at = new Date().toISOString();
 
 	// A missing or empty id matches no request, as an unknown one does (B3, as offers F6 decided): no offer and no agreement
 	// is read for it, and each action answers what an unknown id gets.
@@ -256,93 +355,6 @@ const post: APIRoute = async ({ request, locals, params }) => {
 				: null;
 
 			if (!agreement) return agreementJson({ ok: false }, 404);
-
-			// The notices, the copies, the recovery and the packet reject only when one of their database or bucket calls does
-			// (a packet's other failures are logged and marked failed inside it), so each call is marked whole.
-			if (c.action === "retry-copy") {
-				await stored(
-					db
-						.prepare(
-							"UPDATE software_agreement_deliveries SET status='pending' WHERE agreement_id=? AND (status='failed' OR (status='sending' AND ?=1 AND attempted_at<=?))",
-						)
-						.bind(
-							c.agreement_id,
-							c.confirmedNotSent ? 1 : 0,
-							new Date(Date.now() - 60000).toISOString(),
-						)
-						.run(),
-				);
-				await stored(
-					db
-						.prepare(
-							`UPDATE software_agreement_notifications SET status='pending' WHERE agreement_id=? AND ${currentSigningNotification} AND (status='failed' OR (status='sending' AND ?=1 AND attempted_at<=?))`,
-						)
-						.bind(
-							c.agreement_id,
-							c.confirmedNotSent ? 1 : 0,
-							new Date(Date.now() - 60000).toISOString(),
-						)
-						.run(),
-				);
-				await stored(
-					deliverAgreementNotifications(locals.runtime.env, c.agreement_id),
-				);
-				await stored(
-					deliverAgreementCopies(locals.runtime.env, c.agreement_id),
-				);
-			}
-
-			if (c.action === "retry-artifact") {
-				if (
-					c.expectedAttempt &&
-					!(await stored(
-						recoverAgreementRendering(
-							db,
-							c.agreement_id,
-							c.expectedAttempt,
-							c.confirmedStale,
-						),
-					))
-				)
-					return agreementJson(
-						{
-							ok: false,
-							error: "Check the stale preparation attempt before recovery.",
-						},
-						409,
-					);
-				// Loading the renderer is kept separate from committing legal execution.
-				const { renderAgreementPacket } = await import("~/lib/agreement-pdf");
-
-				const msa = await stored(
-					db
-						.prepare("SELECT msa_id FROM software_agreements WHERE id=?")
-						.bind(c.agreement_id)
-						.first<{ msa_id: string | null }>(),
-				);
-
-				// No bucket is a known unavailable dependency: 503 where the packet would be claimed, as the 409 was (B3).
-				if (!locals.runtime.env.AUDIO) return agreementJson({ ok: false }, 503);
-
-				if (msa?.msa_id)
-					await stored(
-						prepareAgreementArtifact(
-							locals.runtime.env,
-							msa.msa_id,
-							renderAgreementPacket,
-						),
-					);
-				await stored(
-					prepareAgreementArtifact(
-						locals.runtime.env,
-						c.agreement_id,
-						renderAgreementPacket,
-					),
-				);
-				await stored(
-					deliverAgreementCopies(locals.runtime.env, c.agreement_id),
-				);
-			}
 
 			if (c.action === "record-alternate-copy")
 				await stored(

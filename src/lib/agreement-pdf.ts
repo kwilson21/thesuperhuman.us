@@ -3,7 +3,7 @@ import fontkit from "@pdf-lib/fontkit";
 import interBase64 from "~/assets/agreement-fonts/Inter-400.base64?raw";
 // Headings use Libron, the site serif; scripts/build-agreement-heading-font.py builds this file.
 import libronBase64 from "~/assets/agreement-fonts/Libron-400.base64?raw";
-import type { Agreement } from "./software-agreements";
+import type { Agreement, PacketAgreement } from "./software-agreements";
 import {
 	canonicalJson,
 	hashBytes,
@@ -86,7 +86,7 @@ const asItComes: PacketRead = (work) => work;
 
 export async function renderAgreementPacket(
 	env: Env,
-	documents: Agreement[],
+	documents: readonly PacketAgreement[],
 	certificates: SigningCertificate[],
 	read: PacketRead = asItComes,
 ): Promise<Uint8Array> {

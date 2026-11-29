@@ -10,7 +10,7 @@ import {
 	it,
 	vi,
 } from "vitest";
-import { recoverAgreementRendering } from "../../src/lib/agreement-artifacts";
+import { PACKET_SQL } from "../../src/server/agreement-store";
 import {
 	agreementPacket,
 	PACKET_STATUSES,
@@ -28,8 +28,29 @@ import { DatabaseSync, sqliteD1 } from "../helpers/sqlite-d1";
 
 // The packet rules as stories (the claim and the owner's recovery of a stale attempt), and the guards that re-check them
 // at write time held to them on sqlite: the claim (A15) and the outcome written by attempt (A16), whose SQL is copied
-// below from `prepareAgreementArtifact` (src/lib/agreement-artifacts.ts), and the recovery (A17), run through today's
-// exported `recoverAgreementRendering` itself. The packet table is the migration's own CREATE statement.
+// below from `prepareAgreementArtifact` (src/lib/agreement-artifacts.ts), and the recovery (A17), run through a copy of
+// today's `recoverAgreementRendering` (deleted once the owner's retry ran on the packet flow), whose statement the
+// store keeps text for text. The packet table is the migration's own CREATE statement.
+
+/** Today's `recoverAgreementRendering` (src/lib/agreement-artifacts.ts before the packet flow), as it was. */
+async function recoverAgreementRendering(
+	db: D1Database,
+	id: string,
+	expectedAttempt: string,
+	confirmed: boolean,
+) {
+	if (!confirmed) return false;
+
+	return Boolean(
+		await db
+			.prepare(TODAY_RECOVER)
+			.bind(id, expectedAttempt, new Date(Date.now() - 60000).toISOString())
+			.first(),
+	);
+}
+
+const TODAY_RECOVER =
+	"UPDATE software_agreement_artifacts SET status='failed',error_code='render' WHERE agreement_id=? AND status='rendering' AND attempt_id=? AND attempted_at<=? RETURNING agreement_id";
 
 type Said =
 	| { refused: string; say: string }
@@ -449,6 +470,10 @@ describe("the recovery (A17) and its rule", () => {
 					}
 
 		expect(recovered).toBe(2);
+	});
+
+	it("keep today's recovery statement in the store", () => {
+		expect(PACKET_SQL.recover).toBe(TODAY_RECOVER);
 	});
 
 	it("agree that a recovery of no packet changes nothing", async () => {

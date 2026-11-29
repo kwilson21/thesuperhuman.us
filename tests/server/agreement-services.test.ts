@@ -11,7 +11,10 @@ import {
 } from "../../src/lib/agreement-artifacts";
 import { sendAudioMessage } from "../../src/lib/audio-resend";
 import { keyedHash } from "../../src/lib/client-portal";
-import type { Agreement } from "../../src/lib/software-agreements";
+import type {
+	Agreement,
+	PacketAgreement,
+} from "../../src/lib/software-agreements";
 import {
 	AgreementAllowance,
 	AgreementAllowanceFailed,
@@ -548,7 +551,7 @@ function packetWorld(world: PacketWorld = {}) {
 /** A renderer that records what it was handed and answers fixed bytes. */
 function recordingRenderer(bytes = new TextEncoder().encode("%PDF-packet")) {
 	const calls: {
-		documents: Agreement[];
+		documents: readonly PacketAgreement[];
 		certificates: SigningCertificate[];
 	}[] = [];
 
