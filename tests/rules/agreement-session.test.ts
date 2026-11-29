@@ -3,13 +3,14 @@ import { describe, expect, it } from "vitest";
 import {
 	openSession,
 	openStudioSession,
+	sessionOfOffer,
 	signingIsLive,
 	type SigningOfferRow,
 	type StoredAgreementSession,
 } from "../../src/server/rules/agreement-session";
 
-// The session rules as stories: a session counts until it expires or is revoked, and a signing session only while its
-// offer is still sent to the same address.
+// The session rules as stories: a session counts until it expires or is revoked, read for an offer only when it is that
+// offer's, and a signing session only while its offer is still sent to the same address.
 
 const NOW = new Date("2026-11-13T12:00:00.000Z");
 
@@ -75,6 +76,23 @@ describe("an open session", () => {
 					session({ revoked_at: "2026-11-13T11:30:00.000Z" }),
 				),
 			),
+		).toEqual({ refused: "SessionNotOpen" });
+	});
+});
+
+describe("a session read for an offer", () => {
+	it("is kept when it is that offer's", () => {
+		expect(run(sessionOfOffer.decide({ offerId: "o1" }, session()))).toEqual({
+			kept: session(),
+		});
+	});
+
+	it.each([
+		["another offer's", { offer_id: "o2" }],
+		["an archive session's, which names no offer", { offer_id: null }],
+	])("is refused when it is %s", (_name, over) => {
+		expect(
+			run(sessionOfOffer.decide({ offerId: "o1" }, session(over))),
 		).toEqual({ refused: "SessionNotOpen" });
 	});
 });
