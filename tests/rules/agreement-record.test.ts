@@ -1,16 +1,12 @@
 import { readFileSync } from "node:fs";
-import type { APIContext } from "astro";
 import * as Effect from "effect/Effect";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { softwareGuard } from "../../src/lib/software-guard";
-import { POST } from "../../src/pages/api/owner/requests/[id]/agreement";
 import { AGREEMENT_MOVES } from "../../src/server/machines/agreement-document";
 import { CHANGED_OR_FAILED } from "../../src/server/rules/agreement-countersign";
 import {
 	afterRefusedEnd,
 	agreementOfRequest,
-	type EndFacts,
-	type EndRequest,
 	endAgreement,
 	endFront,
 	holdAgreement,
@@ -20,14 +16,13 @@ import {
 	type ReusingOfferRow,
 } from "../../src/server/rules/agreement-record";
 import type { Refusal } from "../../src/server/terms";
-import { double, partial } from "../helpers/doubles";
-import { testRuntime } from "../helpers/runtime";
+import { double } from "../helpers/doubles";
 import { DatabaseSync, sqliteD1 } from "../helpers/sqlite-d1";
 
 // The owner's records on an agreement as stories: an end in today's order (the agreement, its status, the days it may
 // end, the MSA's use, a day that does not exist, a closed archive) with the values it writes, a hold and a copy record.
-// Then today's route runs on sqlite beside the rules over the same rows, for every status, kind, signing time, archive,
-// reuse and end date that matters, and the guards that re-check them (A13, A14 and the cleanup lock) run against the rules.
+// Then the guards that re-check them (A13, A14 and the cleanup lock) run against the rules on sqlite. Today's route ran
+// beside the rules here until it ran on the flows; the owner request corpora now hold the flows to it.
 
 const said = <W, E extends Refusal>(decided: Effect.Effect<W, E>) =>
 	Effect.runSync(
@@ -396,7 +391,7 @@ describe("a hold and a copy record", () => {
 	});
 });
 
-// ---- today's route and the guards, on sqlite ----
+// ---- the guards, on sqlite ----
 
 const migration = readFileSync(
 	new URL("../../migrations/music/0023_software_signing.sql", import.meta.url),
@@ -413,7 +408,7 @@ const CLEANUP_LOCK = migration
 const database = new DatabaseSync(":memory:");
 const real = sqliteD1(database);
 
-/** The statements today's route prepared, in order. */
+/** The statements prepared, in order. */
 let prepared: string[] = [];
 
 const db = double<D1Database>({
@@ -516,327 +511,9 @@ const readReusing = async () =>
 			.all<ReusingOfferRow>()
 	).results;
 
-/** Calls today's route as the signed-in owner at `now`, with the action's body. */
-async function route(now: string, body: { [field: string]: string | boolean }) {
-	vi.useFakeTimers({ toFake: ["Date"] });
-	vi.setSystemTime(new Date(now));
-	prepared = [];
-
-	const response = await POST(
-		partial<APIContext>({
-			params: { id: "r1" },
-			request: new Request(
-				"https://example.test/api/owner/requests/r1/agreement",
-				{
-					method: "POST",
-					headers: {
-						origin: "https://example.test",
-						"content-type": "application/json",
-					},
-					body: JSON.stringify(body),
-				},
-			),
-			locals: {
-				owner: { email: "Owner@Example.TEST" },
-				runtime: testRuntime({ MUSIC_DB: db }),
-			},
-		}),
-	);
-
-	vi.useRealTimers();
-
-	return { status: response.status, body: await response.json() };
-}
-
-/** The answer today's route gives for a rule's refusal or write, as the converted route will map it. */
-const answerFor = (
-	rule: { refused: string; say: string } | { wrote: unknown },
-) => {
-	if ("wrote" in rule) return { status: 200, body: { ok: true } };
-
-	if (rule.refused === "AgreementNotFound")
-		return { status: 404, body: { ok: false } };
-
-	if (rule.refused === "NotEndable")
-		return { status: 409, body: { ok: false } };
-
-	return { status: 409, body: { ok: false, error: rule.say } };
-};
-
 /** Today's plain read of the MSA's use (not the guard that wraps it). */
 const MSA_USE =
 	"SELECT 1 FROM software_offers o JOIN owner_requests r ON r.id=o.request_id WHERE o.reused_msa_id=? AND o.status IN ('draft','sent') AND r.status NOT IN ('resolved','withdrawn') AND NOT EXISTS(SELECT 1 FROM software_projects p WHERE p.offer_id=o.id)";
-
-describe("today's route and the rules, over the same rows", () => {
-	const NOW = "2026-11-23T15:00:00.000Z";
-
-	it("end: the same answer, the same row written, and the MSA's use read where endFront says", async () => {
-		const times: Partial<RecordAgreementRow>[] = [
-			{},
-			{ executed_at: null, client_signed_at: "2026-11-05T12:00:00.000Z" },
-			{ executed_at: null, client_signed_at: null, effective_on: "2026-11-10" },
-			{ executed_at: "not a time" },
-			{ executed_at: "2026-11-13T04:59:59.000Z" },
-			{ executed_at: "2025-01-01T12:00:00.000Z" },
-		];
-
-		const days = [
-			"2026-11-01",
-			"2026-10-31",
-			"2026-11-12",
-			TODAY,
-			"2026-11-24",
-			"2026-02-30",
-			"2026-11-31",
-			"2026-13-01",
-		];
-
-		let runs = 0;
-
-		for (const kind of ["sow", "msa"])
-			for (const status of ["client_signed", "executed", "abandoned"])
-				for (const time of times)
-					for (const archive of [null, "2026-11-20T00:00:00.000Z"])
-						for (const reusing of [[], [OPEN]])
-							for (const day of days) {
-								const stored = row({
-									kind,
-									status,
-									archive_closed_at: archive,
-									...time,
-								});
-
-								store(stored, reusing);
-
-								const agreement = await readAgreement();
-								const reusingOffers = await readReusing();
-
-								const request: EndRequest = {
-									agreementId: ID,
-									endedOn: day,
-									today: newYorkDay(new Date(NOW)),
-								};
-
-								const facts: EndFacts = { agreement, reusingOffers };
-								const rule = said(endAgreement.decide(request, facts));
-								const first = said(endFront.decide(request, { agreement }));
-
-								const label = JSON.stringify({
-									kind,
-									status,
-									time,
-									archive,
-									reusing,
-									day,
-								});
-
-								const today = await route(NOW, {
-									action: "end",
-									agreement_id: ID,
-									ended_on: day,
-									confirmed: true,
-								});
-
-								expect(today, label).toEqual(answerFor(rule));
-								runs += 1;
-
-								const after = database
-									.prepare(
-										"SELECT ended_at,retain_until,terminated_at FROM software_agreements WHERE id=?",
-									)
-									.get(ID);
-
-								if ("wrote" in rule)
-									expect(after, label).toEqual({
-										ended_at: rule.wrote.endedOn,
-										retain_until: rule.wrote.retainUntil,
-										terminated_at: rule.wrote.terminatedOn ?? "2020-01-01",
-									});
-								else
-									expect(after, label).toEqual({
-										ended_at: null,
-										retain_until: null,
-										terminated_at: "2020-01-01",
-									});
-
-								// Today the use is read (once or more) exactly where endFront says it is read.
-								const readUse = prepared.includes(MSA_USE);
-
-								expect(readUse, label).toBe(
-									"wrote" in first && first.wrote.readsMsaUse,
-								);
-							}
-
-		expect(runs).toBe(1152);
-	});
-
-	it("end: an agreement of another request is not found", async () => {
-		store(null);
-
-		const rule = said(
-			endAgreement.decide(
-				{ agreementId: ID, endedOn: TODAY, today: TODAY },
-				{ agreement: await readAgreement(), reusingOffers: [] },
-			),
-		);
-
-		expect(rule).toEqual(NOT_FOUND);
-		expect(
-			await route(NOW, {
-				action: "end",
-				agreement_id: ID,
-				ended_on: TODAY,
-				confirmed: true,
-			}),
-		).toEqual(answerFor(rule));
-	});
-
-	it("hold and copy record: the same answer and the same rows, for every status and archive", async () => {
-		for (const status of ["review", "client_signed", "executed", "abandoned"])
-			for (const archive of [null, "2026-11-20T00:00:00.000Z"])
-				for (const held of [true, false]) {
-					const label = `${status} ${archive} ${held}`;
-					store(row({ status, archive_closed_at: archive }));
-
-					const holding = said(
-						holdAgreement.decide(
-							{ agreementId: ID, held, actor: "Owner@Example.TEST", at: NOW },
-							{ agreement: await readAgreement() },
-						),
-					);
-
-					expect(
-						await route(NOW, { action: "hold", agreement_id: ID, held }),
-						label,
-					).toEqual(answerFor(holding));
-					expect(
-						database
-							.prepare("SELECT legal_hold FROM software_agreements WHERE id=?")
-							.get(ID),
-						label,
-					).toEqual({ legal_hold: "wrote" in holding ? (held ? 1 : 0) : 0 });
-					expect(
-						database
-							.prepare(
-								"SELECT agreement_id,offer_id,action,actor,occurred_at,reason FROM software_agreement_events",
-							)
-							.all(),
-						label,
-					).toEqual(
-						"wrote" in holding
-							? [
-									{
-										agreement_id: ID,
-										offer_id: null,
-										action: "hold-changed",
-										actor: "Owner@Example.TEST",
-										occurred_at: NOW,
-										reason: null,
-									},
-								]
-							: [],
-					);
-
-					store(row({ status, archive_closed_at: archive }));
-
-					const copying = said(
-						recordCopy.decide(
-							{
-								agreementId: ID,
-								role: "client",
-								method: "Sent by post",
-								actor: "Owner@Example.TEST",
-								at: NOW,
-							},
-							{ agreement: await readAgreement() },
-						),
-					);
-
-					expect(
-						await route(NOW, {
-							action: "record-alternate-copy",
-							agreement_id: ID,
-							role: "client",
-							method: "Sent by post",
-							confirmed: true,
-						}),
-						label,
-					).toEqual(answerFor(copying));
-					expect(
-						database
-							.prepare(
-								"SELECT alternate_delivered_at,alternate_method FROM software_agreement_deliveries",
-							)
-							.all(),
-						label,
-					).toEqual([
-						{ alternate_delivered_at: NOW, alternate_method: "Sent by post" },
-					]);
-					expect(
-						database
-							.prepare(
-								"SELECT agreement_id,action,actor,occurred_at FROM software_agreement_events WHERE action='copy-delivered'",
-							)
-							.all(),
-						label,
-					).toEqual(
-						"wrote" in copying
-							? [
-									{
-										agreement_id: ID,
-										action: "copy-delivered",
-										actor: "Owner@Example.TEST",
-										occurred_at: NOW,
-									},
-								]
-							: [],
-					);
-				}
-	});
-
-	it("hold and copy record: an agreement of another request is not found", async () => {
-		store(null);
-
-		const agreement = await readAgreement();
-
-		expect(
-			await route(NOW, { action: "hold", agreement_id: ID, held: true }),
-		).toEqual(
-			answerFor(
-				said(
-					holdAgreement.decide(
-						{ agreementId: ID, held: true, actor: "o", at: NOW },
-						{ agreement },
-					),
-				),
-			),
-		);
-		expect(
-			await route(NOW, {
-				action: "record-alternate-copy",
-				agreement_id: ID,
-				role: "client",
-				method: "Sent by post",
-				confirmed: true,
-			}),
-		).toEqual(
-			answerFor(
-				said(
-					recordCopy.decide(
-						{
-							agreementId: ID,
-							role: "client",
-							method: "Sent by post",
-							actor: "o",
-							at: NOW,
-						},
-						{ agreement },
-					),
-				),
-			),
-		);
-	});
-});
 
 describe("the guards, on sqlite", () => {
 	/** Whether a guard refuses: it raises, and its batch rolls back. */

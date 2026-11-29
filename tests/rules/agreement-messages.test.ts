@@ -3,7 +3,6 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { beforeEach, describe, expect, it } from "vitest";
 import { currentSigningNotification } from "../../src/lib/agreement-artifacts";
-import { closeObsoleteAgreementNotifications } from "../../src/lib/software-agreements";
 import type { MailOutcome } from "../../src/server/agreement-services";
 import {
 	agreementMessage,
@@ -38,8 +37,38 @@ import { DatabaseSync, sqliteD1 } from "../helpers/sqlite-d1";
 // outcome (A19), the two reset statements (A20) and the obsolete notices (A21). The SQL of A18, A19's outcome and A20 is
 // copied below from `deliverAgreementCopies` and `deliverAgreementNotifications` (src/lib/agreement-artifacts.ts) and from
 // the retry-copy action (src/pages/api/owner/requests/[id]/agreement.ts); A19's claim and the notices' reset join it with
-// today's exported `currentSigningNotification`; A21 runs today's exported `closeObsoleteAgreementNotifications`. The
+// today's exported `currentSigningNotification`; A21 runs a copy of today's `closeObsoleteAgreementNotifications` (deleted once
+// the owner route ran on its flows; the store's `obsoleteNotices` builds the same two statements). The
 // three message tables and the events are the migration's own CREATE statements.
+
+/** Today's `closeObsoleteAgreementNotifications` (src/lib/software-agreements.ts before the owner route's flows), as it was. */
+function closeObsoleteAgreementNotifications(
+	db: D1Database,
+	agreementId: string,
+	state: "executed" | "abandoned",
+	actor: string,
+	at: string,
+) {
+	return [
+		db
+			.prepare(
+				"INSERT INTO software_agreement_events(id,agreement_id,action,actor,occurred_at,reason) SELECT ?,?,'delivery-failed',?,?,? WHERE EXISTS(SELECT 1 FROM software_agreement_notifications WHERE agreement_id=? AND status='sending')",
+			)
+			.bind(
+				crypto.randomUUID(),
+				agreementId,
+				actor,
+				at,
+				`obsolete-signing-notice:${state}`,
+				agreementId,
+			),
+		db
+			.prepare(
+				"UPDATE software_agreement_notifications SET status='failed' WHERE agreement_id=? AND status='sending'",
+			)
+			.bind(agreementId),
+	];
+}
 
 type Said = { nothing: true } | { wrote: unknown };
 

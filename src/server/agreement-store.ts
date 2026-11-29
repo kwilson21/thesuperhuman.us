@@ -1798,7 +1798,11 @@ const countersignRefused = (cause: unknown) =>
 		? new GuardRefused()
 		: refusedBatch(cause);
 
-/** A hold's or a copy record's refusals: the cleanup lock (`refusedBatch`), or the agreement deleted since the read. */
+/**
+ * An abandon's, a hold's or a copy record's refusals: a guard or the cleanup lock (`refusedBatch`), or a row the batch
+ * refers to deleted since the read (golden abandon "the agreements are deleted before the batch", hold and record-copy
+ * "the agreement is deleted before the batch"), which the route has always answered as a lost race.
+ */
 const recordRefused = (cause: unknown) =>
 	foreignKeyFailed(cause) ? new GuardRefused() : refusedBatch(cause);
 
@@ -2059,7 +2063,7 @@ export const abandonBatch = (write: AbandonWrite, ids: readonly AbandonIds[]) =>
 					.prepare("DELETE FROM software_agreement_drafts WHERE offer_id=?")
 					.bind(write.offerId),
 			],
-			refusedBatch,
+			recordRefused,
 		);
 	});
 
