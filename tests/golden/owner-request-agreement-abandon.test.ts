@@ -460,7 +460,7 @@ const fail = (
 const outages: Case[] = [
 	fail(
 		"outage: the offer lookup",
-		/SELECT \* FROM software_offers WHERE request_id=\? AND status='sent'/,
+		/SELECT \* FROM software_offers WHERE request_id=\? ORDER BY version DESC/,
 	),
 	fail(
 		"outage: the read of the agreements",
@@ -468,21 +468,21 @@ const outages: Case[] = [
 	),
 	fail(
 		"outage: the first deposit check",
-		/SELECT 1 FROM software_invoices WHERE offer_id=\?/,
+		/^SELECT milestone_index,kind,status,refunded_at FROM software_invoices/,
 	),
 	// Since behaviour fix B2 the first failure answers the 500 at once and the recheck is never made; the name is kept so
 	// the case compares as the same one.
 	fail(
 		"outage: the first deposit check and the recheck after it",
-		/^SELECT 1 FROM software_invoices WHERE offer_id=\?/,
+		/^SELECT milestone_index,kind,status,refunded_at FROM software_invoices/,
 		{
 			failures: [
 				{
-					on: /^SELECT 1 FROM software_invoices WHERE offer_id=\?/,
+					on: /^SELECT milestone_index,kind,status,refunded_at FROM software_invoices/,
 					message: "d1 unavailable",
 				},
 				{
-					on: /^SELECT 1 FROM software_invoices WHERE offer_id=\?/,
+					on: /^SELECT milestone_index,kind,status,refunded_at FROM software_invoices/,
 					nth: 2,
 					message: "d1 unavailable",
 				},
@@ -490,7 +490,7 @@ const outages: Case[] = [
 			optionalTriggers: [
 				{
 					trigger:
-						"d1 failure on /^SELECT 1 FROM software_invoices WHERE offer_id=\\?/ (match 2)",
+						"d1 failure on /^SELECT milestone_index,kind,status,refunded_at FROM software_invoices/ (match 2)",
 					reason:
 						"the first deposit check's failure is a store failure, which answers 500 at once (behaviour fix B2), so the recheck after it is never made",
 				},
@@ -521,7 +521,7 @@ const outages: Case[] = [
 
 outages[2] = fail(
 	"outage: the first deposit check only",
-	/SELECT 1 FROM software_invoices WHERE offer_id=\?/,
+	/^SELECT milestone_index,kind,status,refunded_at FROM software_invoices/,
 );
 
 const sequences: Case[] = [

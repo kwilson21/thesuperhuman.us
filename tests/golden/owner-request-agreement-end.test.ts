@@ -522,7 +522,7 @@ const fail = (
 const outages: Case[] = [
 	fail(
 		"outage: the offer lookup",
-		/SELECT \* FROM software_offers WHERE request_id=\? AND status='sent'/,
+		/SELECT \* FROM software_offers WHERE request_id=\? ORDER BY version DESC/,
 	),
 	fail("outage: the agreement lookup", /SELECT status,kind,effective_on/),
 	fail("outage: the batch", END),
@@ -535,7 +535,7 @@ const outages: Case[] = [
 	),
 	fail(
 		"outage: the open-offer check of an MSA",
-		/SELECT 1 FROM software_offers o JOIN owner_requests r/,
+		/^SELECT o\.status,r\.status AS request_status,p\.offer_id AS project_offer_id FROM software_offers o JOIN owner_requests r/,
 		{},
 		executed(),
 		MSA_ID,
@@ -549,7 +549,7 @@ const outages: Case[] = [
 			failures: [
 				{ on: END, message: "d1 unavailable" },
 				{
-					on: /^SELECT 1 FROM software_offers o JOIN owner_requests r/,
+					on: /^SELECT o\.status,r\.status AS request_status,p\.offer_id AS project_offer_id FROM software_offers o JOIN owner_requests r/,
 					nth: 2,
 					message: "d1 unavailable",
 				},
@@ -557,7 +557,7 @@ const outages: Case[] = [
 			optionalTriggers: [
 				{
 					trigger:
-						"d1 failure on /^SELECT 1 FROM software_offers o JOIN owner_requests r/ (match 2)",
+						"d1 failure on /^SELECT o\\.status,r\\.status AS request_status,p\\.offer_id AS project_offer_id FROM software_offers o JOIN owner_requests r/ (match 2)",
 					reason:
 						"the batch's failure is a store failure, which answers 500 at once (behaviour fix B2), so the recheck of the MSA's use after it is never made",
 				},
