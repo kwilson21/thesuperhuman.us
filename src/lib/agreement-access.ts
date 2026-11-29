@@ -183,23 +183,6 @@ export const ownerCopyFailed: FailureAnswer = {
 	answer: () => agreementText("Signed copy unavailable. Contact Kazon.", 500),
 };
 
-export async function cleanupAgreementAccess(db: D1Database) {
-	const before = new Date(Date.now() - 30 * 86400000).toISOString();
-	// Successful verification evidence lives in immutable signatures, independently of these short-lived rows.
-	await db.batch([
-		db
-			.prepare(
-				"DELETE FROM software_agreement_sessions WHERE expires_at<? OR revoked_at<?",
-			)
-			.bind(before, before),
-		db
-			.prepare(
-				"DELETE FROM software_agreement_links WHERE expires_at<? AND NOT EXISTS(SELECT 1 FROM software_agreement_sessions s WHERE s.link_id=software_agreement_links.id)",
-			)
-			.bind(before),
-	]);
-}
-
 export async function signingEnabled(db: D1Database) {
 	return Boolean(
 		(
