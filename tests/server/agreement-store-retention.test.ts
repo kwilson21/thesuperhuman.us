@@ -144,27 +144,26 @@ for (const recorded of allRecorded)
 			);
 	}
 
-/** The one text today's code ran alone that starts so. */
-function todaysText(start: string): string {
-	const found = [...recordedSingles].filter((sql) => sql.startsWith(start));
-	const [text] = found;
-
-	if (found.length !== 1 || text === undefined)
-		throw new Error(`${found.length} recorded texts start "${start}".`);
-
-	return text;
-}
-
+/**
+ * The reads of today's retention (src/lib/agreement-retention.ts, deleted once the owner route ran on the retention flow),
+ * as the corpora recorded them before their re-record: each replaced by a store read below, and held to the hooks that
+ * picked it.
+ */
 const TODAY = {
-	preview: todaysText("SELECT a.* FROM software_agreements a WHERE"),
-	shared: todaysText("SELECT 1 FROM software_agreements other,"),
-	offered: todaysText("SELECT 1 FROM software_offers o,json_each"),
-	evidence: todaysText(
-		"SELECT request_id,external_signature_details_json FROM software_projects",
-	),
-	unattached: todaysText("SELECT attachment.id,attachment.object_key AS key"),
-	orphan: todaysText("SELECT 1 WHERE"),
-	metadata: todaysText("SELECT id,request_id,filename"),
+	preview:
+		"SELECT a.* FROM software_agreements a WHERE a.status IN ('executed','abandoned') AND a.ended_at IS NOT NULL AND a.retain_until IS NOT NULL AND a.retain_until<=? AND a.legal_hold=0\n AND NOT EXISTS(SELECT 1 FROM software_agreement_artifacts f WHERE f.agreement_id=a.id AND f.status='rendering')\n AND NOT EXISTS(SELECT 1 FROM software_agreement_deliveries d WHERE d.agreement_id=a.id AND d.status='sending')\n AND NOT EXISTS(SELECT 1 FROM software_agreement_notifications n WHERE n.agreement_id=a.id AND n.status='sending')\n AND NOT EXISTS(SELECT 1 FROM software_projects p WHERE p.agreement_id=a.id AND p.content_deleted_at IS NULL)\n AND NOT EXISTS(SELECT 1 FROM software_projects p WHERE p.offer_id=a.offer_id AND p.content_deleted_at IS NULL)\n AND NOT EXISTS(SELECT 1 FROM software_offers o WHERE o.reused_msa_id=a.id AND (EXISTS(SELECT 1 FROM software_projects p WHERE p.offer_id=o.id AND p.content_deleted_at IS NULL) OR EXISTS(SELECT 1 FROM software_agreements sow WHERE sow.offer_id=o.id) OR (o.status IN ('sent','draft') AND NOT EXISTS(SELECT 1 FROM software_projects p WHERE p.offer_id=o.id AND p.content_deleted_at IS NOT NULL))))\n AND NOT EXISTS(SELECT 1 FROM software_agreements s WHERE s.msa_id=a.id)\n AND (a.kind='sow' OR a.terminated_at IS NOT NULL OR NOT EXISTS(SELECT 1 FROM software_agreement_signatures sig WHERE sig.agreement_id=a.id)) ORDER BY a.id LIMIT 20",
+	shared:
+		"SELECT 1 FROM software_agreements other,json_each(other.attachment_manifest_json) attachment WHERE other.id NOT IN (SELECT value FROM json_each(?)) AND json_extract(attachment.value,'$.key')=?",
+	offered:
+		"SELECT 1 FROM software_offers o,json_each(json_extract(o.agreement_details_json,'$.attachments')) attachment\n WHERE o.status IN ('draft','sent') AND CASE WHEN json_valid(attachment.value) THEN json_extract(attachment.value,'$.key') END=?\n AND NOT EXISTS(SELECT 1 FROM software_projects p WHERE p.offer_id=o.id)",
+	evidence:
+		"SELECT request_id,external_signature_details_json FROM software_projects WHERE offer_id=? ORDER BY request_id",
+	unattached:
+		"SELECT attachment.id,attachment.object_key AS key,attachment.sha256,attachment.created_at\n    FROM software_agreement_attachments attachment\n    WHERE attachment.created_at<=?\n      AND NOT EXISTS(SELECT 1 FROM software_agreements agreement,json_each(agreement.attachment_manifest_json) item\n        WHERE json_extract(item.value,'$.key')=attachment.object_key)\n      AND NOT EXISTS(SELECT 1 FROM software_offers o,json_each(json_extract(o.agreement_details_json,'$.attachments')) attachment\n WHERE o.status IN ('draft','sent') AND CASE WHEN json_valid(attachment.value) THEN json_extract(attachment.value,'$.key') END=attachment.object_key\n AND NOT EXISTS(SELECT 1 FROM software_projects p WHERE p.offer_id=o.id))\n    ORDER BY attachment.id LIMIT 100",
+	orphan:
+		"SELECT 1 WHERE\n        EXISTS(SELECT 1 FROM software_agreement_attachments WHERE object_key=?)\n        OR EXISTS(SELECT 1 FROM software_agreements agreement,json_each(agreement.attachment_manifest_json) item\n          WHERE json_extract(item.value,'$.key')=?)\n        OR EXISTS(SELECT 1 FROM software_offers o,json_each(json_extract(o.agreement_details_json,'$.attachments')) attachment\n WHERE o.status IN ('draft','sent') AND CASE WHEN json_valid(attachment.value) THEN json_extract(attachment.value,'$.key') END=?\n AND NOT EXISTS(SELECT 1 FROM software_projects p WHERE p.offer_id=o.id))",
+	metadata:
+		"SELECT id,request_id,filename,version,document_date,object_key,sha256,bytes,created_at,created_by\n      FROM software_agreement_attachments WHERE id=? AND object_key=? AND sha256=? AND created_at=?",
 };
 
 function recordedCase(corpus: (typeof CORPORA)[number], name: string) {
@@ -225,10 +224,23 @@ type Write =
 			}[];
 	  };
 
-/** A recorded step's writes: every batch, and every statement run alone that is not a read (reads are the flow's to replay). */
+/** A plain read, not a guard (a guard is `SELECT CASE WHEN EXISTS(...)`, which raises). */
+const plainRead = (sql: string) =>
+	/^\s*SELECT/i.test(sql) && !sql.startsWith("SELECT CASE WHEN EXISTS(");
+
+/**
+ * A recorded step's writes: every batch that is not reads alone (the flow's read batches, the scan's, the unattached
+ * facts' and the orphan references', are the flow's to replay), and every statement run alone that is not a read.
+ */
 function recordedWrites(recorded: RecordedCase, step = 1): Write[] {
 	return recorded.effects.flatMap((effect): Write[] => {
 		if (effect.step !== step) return [];
+
+		if (
+			effect.kind === "d1-batch" &&
+			(effect.statements ?? []).every((statement) => plainRead(statement.sql))
+		)
+			return [];
 
 		if (effect.kind === "d1-batch") {
 			const committed = effect.result === "committed";
@@ -1592,15 +1604,15 @@ describe("the SQL against the golden corpora's hooks", () => {
 	const DIFFERENCES = [
 		{
 			call: "readRetentionFacts",
-			hook: String.raw`/SELECT a\.\* FROM software_agreements a/`,
+			hook: String.raw`/^SELECT id,kind,offer_id,msa_id,/`,
 			reason:
-				'today\'s eligibility query read `SELECT a.*`; the scan reads only the columns the condition reads, so the pattern of the preview case "the eligibility query fails" and the apply case "the fresh scan during apply fails" (nth: 2) changes in PR 4 to `REPOINTED`\'s, which the scan\'s first statement (the same SELECT on software_agreements) meets',
+				'today\'s eligibility query read `SELECT a.*`; the scan reads only the columns the condition reads, so the preview case "the eligibility query fails" and the apply case "the fresh scan during apply fails" (nth: 2) were re-pointed to `REPOINTED`, which the scan\'s first statement (the same SELECT on software_agreements) meets',
 		},
 		{
 			call: "readOrphanReferences",
-			hook: String.raw`/SELECT 1 WHERE\s+EXISTS/`,
+			hook: String.raw`/^SELECT object_key FROM software_agreement_attachments WHERE object_key=\?/`,
 			reason:
-				"today's check was one `SELECT 1 WHERE EXISTS(...)` read; the rule needs the rows, so the pattern of the preview case \"the orphan reference check fails\" changes in PR 4 to one the batch's first statement (the metadata read, the same SELECT on software_agreement_attachments) meets",
+				"today's check was one `SELECT 1 WHERE EXISTS(...)` read; the rule needs the rows, so the preview case \"the orphan reference check fails\" was re-pointed to the batch's first statement (the metadata read, the same SELECT on software_agreement_attachments)",
 		},
 		{
 			call: "readUnattachedFacts",
@@ -1616,7 +1628,7 @@ describe("the SQL against the golden corpora's hooks", () => {
 		},
 	] as const;
 
-	/** The pattern PR 4 re-points the eligibility hooks to: the scan's statement, and nothing else either corpus runs. */
+	/** The pattern the eligibility hooks were re-pointed to: the scan's statement, and nothing else either corpus runs. */
 	const REPOINTED = /^SELECT id,kind,offer_id,msa_id,/;
 
 	/** Reads that replace none of today's: each must meet no hook. */
@@ -1790,11 +1802,16 @@ describe("the SQL against the golden corpora's hooks", () => {
 		expect(
 			calls.flatMap((call) => call.sqls.filter((sql) => REPOINTED.test(sql))),
 		).toEqual([scan?.sqls[0]]);
+		// The re-recorded corpora run the scan too, and nothing else the pattern meets.
 		expect(
 			[
-				...recordedSingles,
-				...[...recordedBatches].flatMap((batch): string[] => JSON.parse(batch)),
-			].filter((sql) => REPOINTED.test(sql)),
+				...new Set([
+					...recordedSingles,
+					...[...recordedBatches].flatMap((batch): string[] =>
+						JSON.parse(batch),
+					),
+				]),
+			].filter((sql) => REPOINTED.test(sql) && sql !== scan?.sqls[0]),
 		).toEqual([]);
 	});
 });
