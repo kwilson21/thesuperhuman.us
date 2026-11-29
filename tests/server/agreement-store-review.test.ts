@@ -3,16 +3,12 @@ import type { SQLInputValue } from "node:sqlite";
 import { gunzipSync } from "node:zlib";
 import * as Effect from "effect/Effect";
 import ts from "typescript";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import { statementOf } from "../../scripts/sql-effects.mjs";
 import { resolveClientDetails } from "../../src/lib/agreement-draft-fields";
 import { templateFields } from "../../src/lib/agreement-templates";
 import type { RawValue } from "../../src/lib/fields";
 import { projectToday } from "../../src/lib/project-dates";
-import {
-	reviewAgreements,
-	signAgreements,
-} from "../../src/lib/software-agreements";
 import {
 	hashOfferToken,
 	type SoftwareOffer,
@@ -633,7 +629,28 @@ const HOOK_PATTERNS = CORPORA.flatMap((corpus) => {
 });
 
 const TODAY_SOURCE = readFileSync("src/lib/software-agreements.ts", "utf8");
-const ACCESS_SOURCE = readFileSync("src/lib/agreement-access.ts", "utf8");
+
+/**
+ * Every SQL text the signing link's corpus recorded, alone or in a batch: the offer's signing state the signature reads
+ * is the read the link made after its batch's guard raised before its conversion (`signingRefusal`, deleted with
+ * `issueAgreementLink`), and the read the converted link makes before each try.
+ */
+const LINK_RECORDED_SQL = new Set(
+	// SAFETY: the fixture files are written only by the golden harness (tests/golden/harness/fixtures.ts), as a JSON array of recorded cases with these fields.
+	(
+		JSON.parse(
+			gunzipSync(
+				readFileSync(
+					new URL("../golden/fixtures/offer-link.json.gz", import.meta.url),
+				),
+			).toString("utf8"),
+		) as RecordedCase[]
+	).flatMap((recorded) =>
+		recorded.effects.flatMap((effect) =>
+			effect.kind === "d1" && effect.sql !== undefined ? [effect.sql] : [],
+		),
+	),
+);
 
 describe("the status lists", () => {
 	it("come from the agreement document machine and give today's texts", () => {
@@ -1275,7 +1292,7 @@ describe("the signature's reads", () => {
 		).toBeNull();
 	});
 
-	it("reads the offer's signing state with today's signingRefusal SQL, and the reused MSA only when the offer names one", async () => {
+	it("reads the offer's signing state with the signing link's SQL, and the reused MSA only when the offer names one", async () => {
 		const world = signingWorld();
 
 		expect(await world.ok(readStillSignable(OFFER, SESSION))).toEqual({
@@ -1291,7 +1308,7 @@ describe("the signature's reads", () => {
 			reusedMsa: null,
 		});
 		expect(world.executed).toHaveLength(1);
-		expect(ACCESS_SOURCE).toContain(`"${world.executed[0]}"`);
+		expect(LINK_RECORDED_SQL.has(world.executed[0] ?? "")).toBe(true);
 
 		world.sql.exec(
 			"INSERT INTO software_projects(request_id,offer_id,terms_json,payment_mode,signatures_recorded_at,first_payment_recorded_at,started_at,started_by,created_at,updated_at) VALUES('r1','o1','{}','standard','t','t','t','o','t','t')",
@@ -1597,152 +1614,21 @@ describe("the signing batch", () => {
 	});
 });
 
-describe("today's batches beside the store's, on twin databases with the same clock and ids", () => {
-	beforeEach(() => {
-		vi.useFakeTimers({ toFake: ["Date"] });
-		vi.setSystemTime(new Date(AT));
-	});
-
-	afterEach(() => {
-		vi.restoreAllMocks();
-		vi.useRealTimers();
-	});
-
-	/** Runs today's code in `today`, drawing its ids from that world's counter. */
-	async function asToday<A>(today: World, work: () => Promise<A>) {
-		const draws = vi
-			.spyOn(crypto, "randomUUID")
-			.mockImplementation(() => today.draw());
-
-		try {
-			return await work();
-		} finally {
-			draws.mockRestore();
-		}
-	}
-
-	const reviewCases = [
-		{
-			name: "a first review, for a new client, then again for another legal name",
-			setup: () => OFFER,
-			again: { ...CLIENT, legal_name: "Hopper Industries" },
-		},
-		{
-			name: "a review for a client found by its key, then again for another legal name",
-			setup: (world: World) => {
-				world.seed({
-					software_agreement_clients: [
-						clientRow("c1", { business_address: "9 Old Road" }),
-					],
-				});
-
-				return OFFER;
-			},
-			again: { ...CLIENT, legal_name: "Hopper Industries" },
-		},
-		{
-			name: "a review that reuses the MSA, then again with another address (its client is kept)",
-			setup: (world: World) => reusing(world),
-			again: { ...CLIENT, business_address: "2 Main St" },
-		},
-	];
-
-	for (const testCase of reviewCases)
-		it(`reviews as today's reviewAgreements: ${testCase.name}`, async () => {
-			const today = signingWorld();
-			const store = signingWorld();
-			const offer = testCase.setup(today);
-
-			testCase.setup(store);
-
-			for (const client of [CLIENT, testCase.again]) {
-				await asToday(today, () =>
-					reviewAgreements(today.db, offer, SESSION, client),
-				);
-				await reviewed(store, offer, client);
-
-				expect(store.batches.at(-1)).toEqual(today.batches.at(-1));
-			}
-
-			expect(store.batches.at(-1)?.length).toBeGreaterThan(4);
-		});
-
-	const signCases = [
-		{ name: "the MSA and the SOW", setup: () => OFFER, draft: false },
-		{ name: "with a saved draft", setup: () => OFFER, draft: true },
-		{
-			name: "the SOW of a reused MSA",
-			setup: (world: World) => reusing(world),
-			draft: true,
-		},
-		{
-			name: "with a notice, for a client row with another address",
-			setup: (world: World) => {
-				world.seed({
-					software_agreement_clients: [
-						clientRow("c1", { notice_email: "old@example.test" }),
-					],
-				});
-
-				return OFFER;
-			},
-			draft: false,
-		},
-	];
-
-	for (const testCase of signCases)
-		it(`signs as today's signAgreements: ${testCase.name}`, async () => {
-			const today = signingWorld();
-			const store = signingWorld();
-			const offer = testCase.setup(today);
-
-			testCase.setup(store);
-
-			const review = await reviewed(today, offer);
-
-			await reviewed(store, offer);
-
-			for (const world of [today, store])
-				if (testCase.draft)
-					world.seed({
-						software_agreement_drafts: [
-							{
-								offer_id: "o1",
-								recipient_email: EMAIL,
-								values_json: JSON.stringify(DRAFT),
-								updated_at: EARLIER,
-							},
-						],
-					});
-
-			const receipt = await asToday(today, () =>
-				signAgreements(
-					today.db,
-					offer,
-					SESSION,
-					namedOf(review),
-					new Request("https://thesuperhuman.us/api/offer/token/sign", {
-						method: "POST",
-						headers: { "cf-connecting-ip": ADDRESS, "user-agent": AGENT },
-					}),
-				),
-			);
-
-			const write = await store.ok(signPipeline(store, namedOf(review), offer));
-
-			await store.ok(signBatch(write, AT));
-
-			expect(write.receiptId).toBe(receipt);
-			expect(store.batches.at(-1)).toEqual(today.batches.at(-1));
-		});
-});
+// The review and the signature ran here beside today's `reviewAgreements` and `signAgreements` (src/lib/software-agreements.ts)
+// on twin databases, until the client routes' conversion deleted both; the flows (src/server/flows/signing-review.ts and
+// signing-sign.ts) run this store's batches, and the offer-review and offer-sign golden corpora hold them to what today's
+// code wrote and answered (`pnpm run golden:neutral`).
 
 // ---- the SQL against the golden corpora ----
 
 const CLIENT_BY_KEY =
 	"SELECT id FROM software_agreement_clients WHERE recipient_email=? AND legal_name_key=? AND entity_type=? AND jurisdiction=?";
 
-/** Today's texts the store changes, each with the new text, why, and the hooks PR 4 re-points (none: the hooks pick it as before). */
+/**
+ * Today's texts the store changes, each with the new text, why, the hooks re-pointed (none: the hooks pick it as before),
+ * the patterns the corpora pick the new text with once re-pointed (`to`), and whether the old text's code is deleted (the
+ * review's, with the review's conversion; the read of the offer's agreements stays for the read pages).
+ */
 const CHANGED = [
 	{
 		old: "SELECT * FROM software_agreements WHERE offer_id=? AND status<>'abandoned' ORDER BY kind",
@@ -1756,6 +1642,8 @@ const CHANGED = [
 				/FROM software_agreements WHERE offer_id=\? AND status<>'abandoned'/,
 			),
 		],
+		to: [String(/FROM software_agreements WHERE offer_id=\? ORDER BY kind/)],
+		deleted: false,
 	},
 	{
 		old: "SELECT * FROM software_agreements WHERE id=? AND kind='msa' AND status='executed' AND terminated_at IS NULL AND archive_closed_at IS NULL AND EXISTS(SELECT 1 FROM software_agreement_artifacts f WHERE f.agreement_id=software_agreements.id AND f.status='ready') AND client_id=?",
@@ -1764,26 +1652,45 @@ const CHANGED = [
 		repoint: [
 			String(/SELECT \* FROM software_agreements WHERE id=\? AND kind='msa'/),
 		],
+		to: [
+			String(
+				/FROM software_agreements a LEFT JOIN software_agreement_artifacts f ON f\.agreement_id=a\.id WHERE a\.id=\?/,
+			),
+		],
+		deleted: true,
 	},
 	{
 		old: "SELECT * FROM software_agreements WHERE client_id=? AND template_id=? AND kind='msa' AND status IN ('review','client_signed') AND offer_id<>?",
 		new: "SELECT * FROM software_agreements WHERE client_id=? AND template_id=?",
 		why: "every agreement of the client and template: `reviewPendingMsa` decides kind, status and offer; the start the hook picks is kept",
 		repoint: [],
+		to: [],
+		deleted: true,
 	},
 	{
 		old: "SELECT id FROM software_agreement_clients WHERE recipient_email=? AND legal_name_key=? AND entity_type=? AND jurisdiction=? AND id<>?",
 		new: CLIENT_BY_KEY,
 		why: "the evidence for a new client is the clients with its key: `clientChangedElsewhere` decides `id<>?`",
 		repoint: [],
+		to: [],
+		deleted: true,
 	},
 	{
 		old: "SELECT 1 FROM software_agreement_clients WHERE id=?",
 		new: "SELECT id FROM software_agreement_clients WHERE id=?",
 		why: "the evidence for a client found before reads its id, which `clientChangedElsewhere` compares",
 		repoint: [],
+		to: [],
+		deleted: true,
 	},
-] as const;
+] satisfies readonly {
+	readonly old: string;
+	readonly new: string;
+	readonly why: string;
+	readonly repoint: readonly string[];
+	readonly to: readonly string[];
+	readonly deleted: boolean;
+}[];
 
 /** The reads the store adds, each with why; no hook of the corpora may pick one, since hooks count their matches. */
 const ADDED = [
@@ -1879,15 +1786,17 @@ describe("the store's SQL against the golden corpora (offer-review, offer-sign)"
 		for (const change of CHANGED) {
 			expect(texts.has(change.new), change.why).toBe(true);
 			expect(texts.has(change.old), change.why).toBe(false);
-			expect(TODAY_SOURCE, change.why).toContain(`"${change.old}"`);
+
+			if (!change.deleted)
+				expect(TODAY_SOURCE, change.why).toContain(`"${change.old}"`);
 		}
 
-		for (const added of ADDED) {
+		// The added reads are run by the store; the converted sign route makes them too, so the offer-sign corpus records
+		// them once re-recorded.
+		for (const added of ADDED)
 			expect(texts.has(added.sql), added.why).toBe(true);
-			expect(RECORDED_SQL.has(added.sql), added.why).toBe(false);
-		}
 
-		expect(ACCESS_SOURCE).toContain(`"${ADDED[0].sql}"`);
+		expect(LINK_RECORDED_SQL.has(ADDED[0].sql)).toBe(true);
 	});
 
 	it("writes each batch's statements in an order the corpora recorded", async () => {
@@ -1903,15 +1812,26 @@ describe("the store's SQL against the golden corpora (offer-review, offer-sign)"
 		expect(HOOK_PATTERNS.length).toBeGreaterThan(15);
 
 		for (const change of CHANGED) {
-			expect(matching(change.old), change.why).toEqual(
-				expect.arrayContaining([...change.repoint]),
-			);
-			expect(matching(change.new), change.why).toEqual(
+			// Each re-pointed pattern picked the old text; the corpora may no longer carry it once re-pointed.
+			for (const repointed of change.repoint)
+				expect(regExpOf(repointed).test(change.old), change.why).toBe(true);
+			expect(
+				matching(change.new).filter((pattern) => !change.to.includes(pattern)),
+				change.why,
+			).toEqual(
 				matching(change.old).filter(
-					(pattern) =>
-						!change.repoint.some((repointed) => repointed === pattern),
+					(pattern) => !change.repoint.includes(pattern),
 				),
 			);
+
+			// Once the corpora pick the new text with a re-pointed pattern, it picks only the new text.
+			for (const pattern of change.to.filter((to) =>
+				HOOK_PATTERNS.map(String).includes(to),
+			)) {
+				expect(matching(change.new), change.why).toContain(pattern);
+				expect(regExpOf(pattern).test(change.old), change.why).toBe(false);
+			}
+
 			// The trigger-hit marker a hook writes names the statement's operation, table and access.
 			expect(statementOf(change.new), change.why).toEqual(
 				statementOf(change.old),

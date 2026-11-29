@@ -14,6 +14,7 @@ import {
 	readLinkedOffer,
 	readSigningEnabled,
 	readSigningFacts,
+	readRecentSigningLinks,
 	readSigningLinks,
 	redeemLinkBatch,
 	removeRefusedLink,
@@ -471,6 +472,40 @@ describe("the signing link", () => {
 		expect(await world.ok(readSigningLinks(GRACE, "o9"))).toEqual([]);
 	});
 
+	it("reads the recipient's signing links of the offer issued after the window's start, used or not, and no other link", async () => {
+		const world = openWorld();
+
+		world.seed({
+			software_offers: [
+				rows.softwareOffer("o2", "r1", { version: 2, status: "draft" }),
+			],
+		});
+		world.seed({
+			software_agreement_links: [
+				signingLink("before", { issued_at: EARLIER }),
+				signingLink("at-start", { issued_at: SINCE }),
+				signingLink("after", { issued_at: AT }),
+				signingLink("after-used", { issued_at: AT, used_at: AT }),
+				signingLink("other-offer", { offer_id: "o2", issued_at: AT }),
+				signingLink("other-recipient", {
+					recipient_email: "x@example.test",
+					issued_at: AT,
+				}),
+				signingLink("archive", {
+					purpose: "archive",
+					offer_id: null,
+					link_hash: null,
+					issued_at: AT,
+				}),
+			],
+		});
+
+		expect(await world.ok(readRecentSigningLinks(GRACE, "o1", SINCE))).toEqual([
+			{ id: "after", issued_at: AT, used_at: null },
+			{ id: "after-used", issued_at: AT, used_at: AT },
+		]);
+	});
+
 	it("stores the link and its issue event in one batch", async () => {
 		const world = openWorld();
 
@@ -746,7 +781,7 @@ describe("the signing link", () => {
 		});
 	});
 
-	it("consumes the older links consumeOlderLinks picks with the existing consumeLinks, only while unused", async () => {
+	it("consumes the links it is given with the existing consumeLinks, only while unused", async () => {
 		const world = openWorld();
 
 		world.seed({
@@ -1252,6 +1287,10 @@ async function tour() {
 	);
 	await run("readSigningLinks", readSigningLinks(GRACE, "o1"));
 	await run(
+		"readRecentSigningLinks",
+		readRecentSigningLinks(GRACE, "o1", SINCE),
+	);
+	await run(
 		"storeSigningLink",
 		storeSigningLink({
 			id: "link-new",
@@ -1366,14 +1405,17 @@ const CHANGED = [
 ];
 
 /**
- * Statements whose hook pattern PR 4's re-record re-points (plan section 4): the converted statement does the same work
- * on the same table, so the trigger-hit marker stays, but the pattern no longer picks it.
+ * Statements whose hook pattern the conversion re-pointed (plan section 4): the converted statement does the same work
+ * on the same table, so the trigger-hit marker stays, but the old pattern no longer picks it; the corpora pick it with
+ * `to` (offer-link's consume hook; offer-verify-page's live-check hook, whose first match is now the link route's read
+ * of the signing state before each try of its batch and whose second is the page's GET).
  */
 const REPOINTED = [
 	{
 		old: TODAY.consume,
 		call: "consumeLinks",
 		pattern: /UPDATE software_agreement_links SET used_at=\? WHERE purpose/,
+		to: /UPDATE software_agreement_links SET used_at=\? WHERE id IN/,
 		why: "A6 reuses consumeLinks over the ids consumeOlderLinks picks (offer-link: the used_at update after a sent email fails)",
 	},
 	{
@@ -1381,6 +1423,7 @@ const REPOINTED = [
 		call: "readSigningFacts",
 		pattern:
 			/SELECT CASE WHEN EXISTS\(SELECT 1 FROM software_offers o JOIN software_offer_links/,
+		to: /SELECT o\.status,o\.recipient_email_snapshot,r\.status AS request_status/,
 		why: "the redeem's GET reads the signing state for stillOpenForSigning in place of running A1 as a read (offer-verify-page: the GET's live check, nth 2)",
 	},
 ];
@@ -1395,7 +1438,12 @@ const ADDED = [
 	{
 		call: "readSigningLinks",
 		index: 0,
-		why: "the recipient's links, before the link batch and after the mail (today only after a raised guard, as issued_at alone)",
+		why: "the recipient's links after the mail, for consumeOlderLinks",
+	},
+	{
+		call: "readRecentSigningLinks",
+		index: 0,
+		why: "the recipient's links issued after the window's start, before each try of the link batch (A4's facts)",
 	},
 	{
 		call: "readDraftFacts",
@@ -1446,9 +1494,10 @@ describe("the store's SQL against the signing corpora", () => {
 		}
 
 		expect(texts.has(TODAY.linkedOffer)).toBe(true);
-		expect(texts.has(TODAY.redeemRead)).toBe(true);
-		expect(texts.has(TODAY.consume)).toBe(true);
 		expect(texts.has(TODAY.liveCheck)).toBe(true);
+		// The signing link's own consume (TODAY.consume) and the redeem's read (TODAY.redeemRead) left the corpora when the
+		// link and the verify pages were converted (their re-recorded fixtures run `consumeLinks` and `readLinkByKey`); the
+		// re-pointed hook and the changed text are checked against their old texts below.
 	});
 
 	it("keeps every hook's pick for a changed text, names each re-pointed pattern, and adds reads no pattern picks", async () => {
@@ -1480,6 +1529,9 @@ describe("the store's SQL against the signing corpora", () => {
 			expect(sql, repoint.why).toBeDefined();
 			expect(repoint.pattern.test(repoint.old), repoint.why).toBe(true);
 			expect(repoint.pattern.test(sql ?? ""), repoint.why).toBe(false);
+			expect(repoint.to.test(sql ?? ""), repoint.why).toBe(true);
+			expect(repoint.to.test(repoint.old), repoint.why).toBe(false);
+			expect(patterns.map(String), repoint.why).toContain(String(repoint.to));
 			expect(statementOf(sql ?? ""), repoint.why).toEqual(
 				statementOf(repoint.old),
 			);

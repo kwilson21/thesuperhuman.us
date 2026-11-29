@@ -22,18 +22,16 @@ import {
 	readClientAgreement,
 } from "~/lib/agreement-client-fields";
 import {
-	reviewAgreements,
-	signAgreements,
 	countersignAgreements,
 	offerAgreements,
 	executedOfferAgreement,
 } from "~/lib/software-agreements";
 import {
+	type AgreementSession,
 	agreementSession,
-	completeAgreementLink,
-	issueAgreementLink,
-	type RedeemFailures,
 } from "~/lib/agreement-access";
+import { redeemLinkPage } from "~/server/redeem-page";
+import { POST as signingLinkRoute } from "~/pages/api/offer/[token]/link";
 import { canonicalAgreementRequest } from "~/lib/agreement-host";
 import {
 	prepareAgreementArtifact,
@@ -49,8 +47,11 @@ import {
 	liveAgreementMail,
 } from "~/server/agreement-services";
 import { downloadSignedCopy } from "~/server/flows/agreement-download";
-import { raisedByJsonGuard } from "~/server/guarded-save";
 import { requestArchiveLink } from "~/server/flows/agreement-link";
+import { storeDraft } from "~/server/flows/signing-draft";
+import { DraftRefused } from "~/server/rules/signing-draft";
+import { reviewAndStore } from "~/server/flows/signing-review";
+import { signAndStore } from "~/server/flows/signing-sign";
 import { AudioBucket, liveTurnstile, MusicDb } from "~/server/services";
 import {
 	hashOfferToken,
@@ -62,7 +63,6 @@ import { projectToday } from "~/lib/project-dates";
 import { FieldsRefused, type RawValue } from "~/lib/fields";
 import {
 	prefillAgreementDraft,
-	saveAgreementDraft,
 	type PreviousClientDetails,
 } from "~/lib/agreement-draft";
 import type { OwnerRequest } from "~/lib/owner-model";
@@ -74,14 +74,6 @@ import { fakeR2Bucket } from "../helpers/r2";
 import { sqliteD1 } from "../helpers/sqlite-d1";
 
 type TestEnv = TestRuntime["env"];
-
-/** What the verify pages pass the redeem; a failure on the site's side fails the test with its own error. */
-const redeemFailures: RedeemFailures = {
-	isGuard: raisedByJsonGuard,
-	unexpected: (error) => {
-		throw error;
-	},
-};
 
 const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite");
 
@@ -359,6 +351,109 @@ const archiveLink = (email: string, turnstileToken = "test") =>
 		),
 	);
 
+/**
+ * The signing link (POST /api/offer/[token]/link, the flow src/server/flows/signing-link.ts), asked as the offer page asks
+ * it: a JSON body from the site itself, with the headers (the client address, the cookie) of `from`. Answers the route's
+ * Response.
+ */
+const signingLink = (from: Request, turnstileToken = "test") => {
+	const headers = new Headers(from.headers);
+
+	headers.set("content-type", "application/json");
+	headers.set("origin", new URL(from.url).origin);
+
+	return signingLinkRoute(
+		partial<APIContext>({
+			params: { token },
+			request: new Request(from.url, {
+				method: "POST",
+				headers,
+				body: JSON.stringify({ turnstileToken }),
+			}),
+			locals: { runtime: partial<TestRuntime>({ env }) },
+		}),
+	);
+};
+
+/**
+ * The review's stages and batch (`reviewAndStore`, src/server/flows/signing-review.ts), for the client's details as the
+ * review route resolves them: answers the documents and the reused MSA, or rejects with an Error naming the refusal and
+ * its sentence (a defect rejects as itself).
+ */
+const reviewDocumentsOf = (
+	database: D1Database,
+	reviewed: SoftwareOffer,
+	session: AgreementSession,
+	client: RawValue,
+) =>
+	Effect.runPromise(
+		reviewAndStore(
+			{ now: () => new Date(), newId: () => crypto.randomUUID() },
+			reviewed,
+			session,
+			client,
+		).pipe(
+			Effect.map((answer) => ({
+				documents: [...answer.documents],
+				reused_msa: answer.reused_msa,
+			})),
+			Effect.mapError(
+				(refusal) =>
+					new Error(`${refusal._tag}: ${"say" in refusal ? refusal.say : ""}`),
+			),
+			Effect.provideService(MusicDb, database),
+		),
+	);
+
+/**
+ * The signature proper (`signAndStore`, src/server/flows/signing-sign.ts), as the sign route runs it after its front
+ * checks, with the browser evidence of `from`: answers the receipt id, or rejects with an Error naming the refusal and its
+ * sentence (a defect rejects as itself). The notices are not sent.
+ */
+const signDocumentsOf = (
+	database: D1Database,
+	signed: SoftwareOffer,
+	session: AgreementSession,
+	documents: readonly { readonly id: string; readonly hash: string }[],
+	from: Request,
+) =>
+	Effect.runPromise(
+		signAndStore(
+			{
+				request: from,
+				now: () => new Date(),
+				newId: () => crypto.randomUUID(),
+			},
+			signed,
+			{ ...session, revoked_at: null },
+			documents,
+		).pipe(
+			Effect.mapError(
+				(refusal) =>
+					new Error(`${refusal._tag}: ${"say" in refusal ? refusal.say : ""}`),
+			),
+			Effect.provideService(MusicDb, database),
+		),
+	);
+
+/** The draft saved as the review route saves it first (`storeDraft`, src/server/flows/signing-draft.ts), signing on. */
+const saveDraftOf = (
+	database: D1Database,
+	saved: SoftwareOffer,
+	session: AgreementSession,
+	values: RawValue,
+) =>
+	Effect.runPromise(
+		storeDraft({
+			offer: saved,
+			session: { ...session, revoked_at: null },
+			signingSetting: 1,
+			body: { nonce: session.csrf_nonce, values },
+			route: "review",
+			now: () => new Date(),
+		}).pipe(Effect.provideService(MusicDb, database)),
+	);
+
 /** The visitor's download of a signed copy, with the cookie they hold; answers its bytes or the refusal. */
 const visitorDownload = (id: string, cookie?: string) =>
 	Effect.runPromise(
@@ -412,7 +507,7 @@ async function renderedCertificates(id: string): Promise<SigningCertificate[]> {
 }
 
 async function review() {
-	return reviewAgreements(
+	return reviewDocumentsOf(
 		db,
 		(await offer())!,
 		(await agreementSession(db, request(), "agreement", "o"))!,
@@ -424,7 +519,7 @@ async function signed() {
 	const result = await review(),
 		session = (await agreementSession(db, request(), "agreement", "o"))!;
 
-	await signAgreements(
+	await signDocumentsOf(
 		db,
 		(await offer())!,
 		session,
@@ -442,7 +537,7 @@ it("removes an unused former client identity when replacing an unsigned review",
 		.prepare("SELECT id FROM software_agreement_clients")
 		.get().id;
 
-	await reviewAgreements(
+	await reviewDocumentsOf(
 		db,
 		(await offer())!,
 		(await agreementSession(db, request(), "agreement", "o"))!,
@@ -851,7 +946,7 @@ it("rejects stale hashes and stores one atomic client action with email, IP and 
 		session = (await agreementSession(db, request()))!;
 
 	await expect(
-		signAgreements(
+		signDocumentsOf(
 			db,
 			(await offer())!,
 			session,
@@ -863,7 +958,7 @@ it("rejects stale hashes and stores one atomic client action with email, IP and 
 		sql.prepare("SELECT count(*) n FROM software_agreement_signatures").get().n,
 	).toBe(0);
 
-	const receipt = await signAgreements(
+	const receipt = await signDocumentsOf(
 		db,
 		(await offer())!,
 		session,
@@ -872,7 +967,7 @@ it("rejects stale hashes and stores one atomic client action with email, IP and 
 	);
 
 	expect(
-		await signAgreements(
+		await signDocumentsOf(
 			db,
 			(await offer())!,
 			session,
@@ -916,7 +1011,7 @@ it("returns a saved client signature only to the session that made it", async ()
 	const result = await review(),
 		session = (await agreementSession(db, request()))!;
 
-	const receipt = await signAgreements(
+	const receipt = await signDocumentsOf(
 		db,
 		(await offer())!,
 		session,
@@ -925,17 +1020,17 @@ it("returns a saved client signature only to the session that made it", async ()
 	);
 
 	await expect(
-		signAgreements(
+		signDocumentsOf(
 			db,
 			(await offer())!,
 			{ ...session, token_hash: "wrong" },
 			result.documents,
 			request(),
 		),
-	).rejects.toThrow("A different signing action is already saved.");
+	).rejects.toThrow("SignedElsewhere");
 
 	expect(
-		await signAgreements(
+		await signDocumentsOf(
 			db,
 			(await offer())!,
 			session,
@@ -950,7 +1045,7 @@ it("does not sign a regenerated preview from another session", async () => {
 		session = (await agreementSession(db, request()))!;
 
 	await expect(
-		signAgreements(
+		signDocumentsOf(
 			db,
 			(await offer())!,
 			{ ...session, token_hash: "wrong" },
@@ -1107,17 +1202,7 @@ it("issues a hashed pinned-recipient link, consumes once, expires and limits res
 		headers: { "cf-connecting-ip": "192.0.2.2" },
 	});
 
-	expect(
-		(
-			await issueAgreementLink(
-				env,
-				req,
-				{ turnstileToken: "test" },
-				token,
-				raisedByJsonGuard,
-			)
-		).status,
-	).toBe(200);
+	expect((await signingLink(req)).status).toBe(200);
 	const payload = JSON.parse(String(vi.mocked(fetch).mock.calls[1][1]?.body));
 	expect(payload.to).toEqual(["client@example.com"]);
 	expect(payload.subject).toBe("Open your agreement");
@@ -1134,13 +1219,7 @@ it("issues a hashed pinned-recipient link, consumes once, expires and limits res
 		3600000,
 	);
 
-	const landing = await completeAgreementLink(
-		env,
-		req,
-		key,
-		token,
-		redeemFailures,
-	);
+	const landing = await redeemLinkPage(env, req, key, token);
 
 	expect(landing.status).toBe(200);
 	expect(
@@ -1149,41 +1228,22 @@ it("issues a hashed pinned-recipient link, consumes once, expires and limits res
 			.get(stored.id).used_at,
 	).toBeNull();
 
-	const opened = await completeAgreementLink(
+	const opened = await redeemLinkPage(
 		env,
 		new Request(req.url, { method: "POST" }),
 		key,
 		token,
-		redeemFailures,
 	);
 
 	expect(opened.status).toBe(303);
 	expect(opened.headers.get("location")).toBe(`/offer/${token}/sign`);
 	expect(opened.headers.get("set-cookie")).toContain("Max-Age=7200");
-	expect(
-		(await completeAgreementLink(env, req, key, token, redeemFailures)).status,
-	).toBe(401);
-	expect(
-		(
-			await issueAgreementLink(
-				env,
-				req,
-				{ turnstileToken: "test" },
-				token,
-				raisedByJsonGuard,
-			)
-		).status,
-	).toBe(429);
+	expect((await redeemLinkPage(env, req, key, token)).status).toBe(401);
+	expect((await signingLink(req)).status).toBe(429);
 });
 
 it("rejects expired links without creating a session", async () => {
-	await issueAgreementLink(
-		env,
-		request(),
-		{ turnstileToken: "test" },
-		token,
-		raisedByJsonGuard,
-	);
+	await signingLink(request());
 	const payload = JSON.parse(String(vi.mocked(fetch).mock.calls[1][1]?.body));
 
 	const key = new URL(payload.text.match(/https:\/\/\S+/)[0]).searchParams.get(
@@ -1195,12 +1255,11 @@ it("rejects expired links without creating a session", async () => {
 		.run();
 	expect(
 		(
-			await completeAgreementLink(
+			await redeemLinkPage(
 				env,
 				new Request(request(), { method: "POST" }),
 				key,
 				token,
-				redeemFailures,
 			)
 		).status,
 	).toBe(401);
@@ -1759,7 +1818,7 @@ it("validates font coverage before preserving a review snapshot", async () => {
 	).toBe(coverage.sha256);
 	const session = (await agreementSession(db, request()))!;
 	await expect(
-		reviewAgreements(db, (await offer())!, session, {
+		reviewDocumentsOf(db, (await offer())!, session, {
 			...client,
 			signer_name: "Unsupported 🧪",
 		}),
@@ -1793,13 +1852,13 @@ it("records changed notice details separately from the immutable party snapshot"
 	await review();
 	const session = (await agreementSession(db, request()))!;
 
-	const updated = await reviewAgreements(db, (await offer())!, session, {
+	const updated = await reviewDocumentsOf(db, (await offer())!, session, {
 		...client,
 		business_address: "300 Other Example Street",
 		notice_email: "updated@example.com",
 	});
 
-	await signAgreements(
+	await signDocumentsOf(
 		db,
 		(await offer())!,
 		session,
@@ -2282,7 +2341,7 @@ it.each(["resolved", "withdrawn"])(
 		sql.prepare("UPDATE owner_requests SET status=?").run(status);
 		expect(await agreementSession(db, request(), "agreement", "o")).toBeNull();
 		await expect(
-			signAgreements(
+			signDocumentsOf(
 				db,
 				(await offer())!,
 				session,
@@ -2294,13 +2353,7 @@ it.each(["resolved", "withdrawn"])(
 );
 
 it("consumes a link atomically under parallel verification", async () => {
-	await issueAgreementLink(
-		env,
-		request(),
-		{ turnstileToken: "test" },
-		token,
-		raisedByJsonGuard,
-	);
+	await signingLink(request());
 	const payload = JSON.parse(String(vi.mocked(fetch).mock.calls[1][1]?.body));
 
 	const key = new URL(payload.text.match(/https:\/\/\S+/)[0]).searchParams.get(
@@ -2308,20 +2361,8 @@ it("consumes a link atomically under parallel verification", async () => {
 	)!;
 
 	const results = await Promise.all([
-		completeAgreementLink(
-			env,
-			new Request(request(), { method: "POST" }),
-			key,
-			token,
-			redeemFailures,
-		),
-		completeAgreementLink(
-			env,
-			new Request(request(), { method: "POST" }),
-			key,
-			token,
-			redeemFailures,
-		),
+		redeemLinkPage(env, new Request(request(), { method: "POST" }), key, token),
+		redeemLinkPage(env, new Request(request(), { method: "POST" }), key, token),
 	]);
 
 	expect(results.map((r) => r.status).sort()).toEqual([303, 401]);
@@ -2477,7 +2518,7 @@ it("reuses an MSA across two offers without importing the first SOW attachments"
 		"UPDATE software_agreement_sessions SET offer_id='o2'; UPDATE software_agreement_links SET offer_id='o2'",
 	);
 
-	const reviewed = await reviewAgreements(
+	const reviewed = await reviewDocumentsOf(
 		db,
 		(await db
 			.prepare("SELECT * FROM software_offers WHERE id='o2'")
@@ -2503,7 +2544,7 @@ it("reuses an MSA across two offers without importing the first SOW attachments"
 		.prepare("SELECT * FROM software_offers WHERE id='o2'")
 		.first<SoftwareOffer>())!;
 
-	await signAgreements(
+	await signDocumentsOf(
 		db,
 		nextOffer,
 		(await agreementSession(db, request(), "agreement", "o2"))!,
@@ -2622,13 +2663,7 @@ it("invalid Turnstile requests count only the address allowance, not the recipie
 	);
 
 	for (let i = 0; i < 3; i++) {
-		const response = await issueAgreementLink(
-			env,
-			request(),
-			{ turnstileToken: "invalid" },
-			token,
-			raisedByJsonGuard,
-		);
+		const response = await signingLink(request(), "invalid");
 
 		expect(response.status).toBe(403);
 	}
@@ -2641,13 +2676,7 @@ it("invalid Turnstile requests count only the address allowance, not the recipie
 		async () => new Response('{"success":true}', { status: 200 }),
 	);
 
-	const response = await issueAgreementLink(
-		env,
-		request(),
-		{ turnstileToken: "valid" },
-		token,
-		raisedByJsonGuard,
-	);
+	const response = await signingLink(request(), "valid");
 
 	expect(response.status).toBe(200);
 	expect(
@@ -3502,8 +3531,9 @@ it("restores retry metadata when private storage refuses orphan deletion", async
 });
 
 it("resumes the server draft under a fresh two-hour email session without sharing it with another email", async () => {
-	const { saveAgreementDraft, loadAgreementDraft, prefillAgreementDraft } =
-		await import("~/lib/agreement-draft");
+	const { loadAgreementDraft, prefillAgreementDraft } = await import(
+		"~/lib/agreement-draft"
+	);
 
 	const { resolveClientDetails } = await import("~/lib/agreement-draft-fields");
 
@@ -3529,29 +3559,22 @@ it("resumes the server draft under a fresh two-hour email session without sharin
 		portfolio_choice: "anonymous" as const,
 	};
 
-	await saveAgreementDraft(db, (await offer())!, session, input);
+	await saveDraftOf(db, (await offer())!, session, input);
 	sql
 		.prepare("UPDATE software_agreement_sessions SET expires_at='2000-01-01'")
 		.run();
-	await issueAgreementLink(
-		env,
-		request(),
-		{ turnstileToken: "test" },
-		token,
-		raisedByJsonGuard,
-	);
+	await signingLink(request());
 	const payload = JSON.parse(String(vi.mocked(fetch).mock.calls[1][1]?.body));
 
 	const key = new URL(payload.text.match(/https:\/\/\S+/)[0]).searchParams.get(
 		"key",
 	)!;
 
-	const opened = await completeAgreementLink(
+	const opened = await redeemLinkPage(
 		env,
 		new Request(request(), { method: "POST" }),
 		key,
 		token,
-		redeemFailures,
 	);
 
 	const newSession = await agreementSession(
@@ -3607,7 +3630,7 @@ it.each([
 		expect(result.client.portfolio).toBe(portfolio);
 		expect(result.client.naming).toBe(naming);
 
-		const reviewed = await reviewAgreements(
+		const reviewed = await reviewDocumentsOf(
 			db,
 			(await offer())!,
 			(await agreementSession(db, request()))!,
@@ -3682,8 +3705,6 @@ it("retains both verbatim statements and verification method in signatures and c
 });
 
 it("rejects signing stale reviewed documents after autosaved details change", async () => {
-	const { saveAgreementDraft } = await import("~/lib/agreement-draft");
-
 	const { resolveClientDetails } = await import("~/lib/agreement-draft-fields");
 
 	const { jurisdiction, portfolio, naming, ...rest } = client;
@@ -3695,25 +3716,25 @@ it("rejects signing stale reviewed documents after autosaved details change", as
 	};
 
 	const session = (await agreementSession(db, request()))!;
-	await saveAgreementDraft(db, (await offer())!, session, input);
+	await saveDraftOf(db, (await offer())!, session, input);
 	const resolved = resolveClientDetails(input, session.recipient_email);
 
 	if (!resolved.ok) throw new Error("Invalid fixture");
 
-	const result = await reviewAgreements(
+	const result = await reviewDocumentsOf(
 		db,
 		(await offer())!,
 		session,
 		resolved.client,
 	);
 
-	await saveAgreementDraft(db, (await offer())!, session, {
+	await saveDraftOf(db, (await offer())!, session, {
 		...input,
 		signer_title: "Updated title",
 	});
 	await expect(
-		signAgreements(db, (await offer())!, session, result.documents, request()),
-	).rejects.toThrow("details changed");
+		signDocumentsOf(db, (await offer())!, session, result.documents, request()),
+	).rejects.toThrow("DetailsChanged");
 	expect(
 		sql.prepare("SELECT count(*) n FROM software_agreement_signatures").get().n,
 	).toBe(0);
@@ -3751,8 +3772,6 @@ it("returns field-linked validation messages without raw schema output", async (
 });
 
 it("retires the redundant draft after saving immutable signatures", async () => {
-	const { saveAgreementDraft } = await import("~/lib/agreement-draft");
-
 	const { resolveClientDetails } = await import("~/lib/agreement-draft-fields");
 
 	const { jurisdiction, portfolio, naming, ...rest } = client;
@@ -3764,19 +3783,19 @@ it("retires the redundant draft after saving immutable signatures", async () => 
 		},
 		session = (await agreementSession(db, request()))!;
 
-	await saveAgreementDraft(db, (await offer())!, session, input);
+	await saveDraftOf(db, (await offer())!, session, input);
 	const resolved = resolveClientDetails(input, session.recipient_email);
 
 	if (!resolved.ok) throw new Error("Invalid fixture");
 
-	const result = await reviewAgreements(
+	const result = await reviewDocumentsOf(
 		db,
 		(await offer())!,
 		session,
 		resolved.client,
 	);
 
-	await signAgreements(
+	await signDocumentsOf(
 		db,
 		(await offer())!,
 		session,
@@ -3802,7 +3821,7 @@ it("prevents external start if website signing commits after the initial read", 
 		.run();
 	const originalBatch = db.batch.bind(db);
 	vi.spyOn(db, "batch").mockImplementationOnce(async (statements) => {
-		await signAgreements(
+		await signDocumentsOf(
 			fakeD1({ ...db, batch: originalBatch }),
 			(await offer())!,
 			session,
@@ -4041,13 +4060,7 @@ it("masks link receipts and refunds definite token-scoped email rejection withou
 	);
 
 	for (let i = 0; i < 4; i++) {
-		const response = await issueAgreementLink(
-			env,
-			request(),
-			{ turnstileToken: "test" },
-			token,
-			raisedByJsonGuard,
-		);
+		const response = await signingLink(request());
 
 		expect(response.status).toBe(502);
 		expect(
@@ -4079,13 +4092,7 @@ it("masks link receipts and refunds definite token-scoped email rejection withou
 		vi.fn(async () => Response.json({ success: true })),
 	);
 
-	const response = await issueAgreementLink(
-		env,
-		request(),
-		{ turnstileToken: "test" },
-		token,
-		raisedByJsonGuard,
-	);
+	const response = await signingLink(request());
 
 	expect(response.status).toBe(200);
 	expect(
@@ -4180,7 +4187,7 @@ it.each(["resolve", "withdraw"] as const)(
 		const { changeOwnerRequest } = await import("~/lib/owner-requests");
 		sql.exec("UPDATE software_offer_links SET created_at='2000-01-01'");
 		const current = await offer();
-		await reviewAgreements(
+		await reviewDocumentsOf(
 			db,
 			current!,
 			(await agreementSession(db, request()))!,
@@ -4629,12 +4636,11 @@ it.each(["agreement", "archive"])(
 		for (let i = 0; i < 2; i++)
 			expect(
 				(
-					await completeAgreementLink(
+					await redeemLinkPage(
 						env,
 						new Request("https://example.com"),
 						key,
 						offerToken,
-						redeemFailures,
 					)
 				).status,
 			).toBe(200);
@@ -4655,12 +4661,11 @@ it.each(["agreement", "archive"])(
 			.run();
 		expect(
 			(
-				await completeAgreementLink(
+				await redeemLinkPage(
 					env,
 					new Request("https://example.com", { method: "POST" }),
 					key,
 					offerToken,
-					redeemFailures,
 				)
 			).status,
 		).toBe(401);
@@ -4670,12 +4675,11 @@ it.each(["agreement", "archive"])(
 			)
 			.run();
 
-		const response = await completeAgreementLink(
+		const response = await redeemLinkPage(
 			env,
 			new Request("https://example.com", { method: "POST" }),
 			key,
 			offerToken,
-			redeemFailures,
 		);
 
 		expect(response.status).toBe(303);
@@ -4689,12 +4693,11 @@ it.each(["agreement", "archive"])(
 		for (const method of ["GET", "POST"])
 			expect(
 				(
-					await completeAgreementLink(
+					await redeemLinkPage(
 						env,
 						new Request("https://example.com", { method }),
 						key,
 						offerToken,
-						redeemFailures,
 					)
 				).status,
 			).toBe(401);
@@ -5055,25 +5058,14 @@ it.each(["agreement", "archive"])(
 		expect(canonicalAgreementRequest(env, foreign)).toBe(false);
 
 		if (purpose === "agreement")
-			expect(
-				(
-					await issueAgreementLink(
-						env,
-						foreign,
-						{ turnstileToken: "valid" },
-						token,
-						raisedByJsonGuard,
-					)
-				).status,
-			).toBe(404);
+			expect((await signingLink(foreign, "valid")).status).toBe(404);
 		expect(
 			(
-				await completeAgreementLink(
+				await redeemLinkPage(
 					env,
 					foreign,
 					token,
 					purpose === "agreement" ? token : undefined,
-					redeemFailures,
 				)
 			).status,
 		).toBe(404);
@@ -5210,17 +5202,7 @@ it.each([503, "timeout"])(
 				return Response.json({ message: "Unavailable" }, { status: 503 });
 			}),
 		);
-		expect(
-			(
-				await issueAgreementLink(
-					env,
-					request(),
-					{ turnstileToken: "test" },
-					token,
-					raisedByJsonGuard,
-				)
-			).status,
-		).toBe(200);
+		expect((await signingLink(request())).status).toBe(200);
 		expect(
 			sql
 				.prepare(
@@ -5682,7 +5664,7 @@ it("keeps the reused MSA label on a new SOW when the offer pins a newer MSA temp
 		.prepare("UPDATE software_offers SET msa_template_id=? WHERE id='o2'")
 		.run(newer.id);
 
-	const reviewed = await reviewAgreements(
+	const reviewed = await reviewDocumentsOf(
 		db,
 		(await db
 			.prepare("SELECT * FROM software_offers WHERE id='o2'")
@@ -5806,7 +5788,7 @@ it("certificates read older stored values from the template rows, and blank sour
 			.run(JSON.stringify(values), agreement.id);
 	}
 
-	await signAgreements(
+	await signDocumentsOf(
 		db,
 		(await offer())!,
 		(await agreementSession(db, request(), "agreement", "o"))!,
@@ -5919,7 +5901,7 @@ it("keeps a returning client on the executed MSA after a newer MSA is published,
 		"UPDATE software_agreement_sessions SET offer_id='o2'; UPDATE software_agreement_links SET offer_id='o2'",
 	);
 
-	const reviewed = await reviewAgreements(
+	const reviewed = await reviewDocumentsOf(
 		db,
 		(await db
 			.prepare("SELECT * FROM software_offers WHERE id='o2'")
@@ -6029,7 +6011,7 @@ it("gives a different client with no executed MSA the current MSA, and leaves th
 		)
 		.run(otherLink);
 
-	const reviewed = await reviewAgreements(
+	const reviewed = await reviewDocumentsOf(
 		db,
 		(await db
 			.prepare("SELECT * FROM software_offers WHERE id='o3'")
@@ -6063,8 +6045,8 @@ it.each(refusedInputs)(
 		const session = (await agreementSession(db, request(), "agreement", "o"))!;
 
 		await expect(
-			reviewAgreements(db, (await offer())!, session, input),
-		).rejects.toBeInstanceOf(FieldsRefused);
+			reviewDocumentsOf(db, (await offer())!, session, input),
+		).rejects.toThrow("StoredDataRefused");
 		expect(
 			sql.prepare("SELECT count(*) n FROM software_agreements").get().n,
 		).toBe(0);
@@ -6104,8 +6086,8 @@ it.each([[null], ["text"], [42], [[]]])(
 		const session = (await agreementSession(db, request(), "agreement", "o"))!;
 
 		await expect(
-			saveAgreementDraft(db, (await offer())!, session, input),
-		).rejects.toBeInstanceOf(FieldsRefused);
+			saveDraftOf(db, (await offer())!, session, input),
+		).rejects.toBeInstanceOf(DraftRefused);
 		expect(
 			sql.prepare("SELECT count(*) n FROM software_agreement_drafts").get().n,
 		).toBe(0);
