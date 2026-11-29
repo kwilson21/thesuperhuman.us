@@ -498,7 +498,7 @@ const fail = (
 const outages: Case[] = [
 	fail(
 		"outage: the offer lookup",
-		/SELECT \* FROM software_offers WHERE request_id=\? AND status='sent'/,
+		/SELECT \* FROM software_offers WHERE request_id=\? ORDER BY version DESC/,
 	),
 	fail("outage: the agreement lookup", /SELECT status,kind,effective_on/),
 	fail("outage: the MSA id lookup", /SELECT msa_id FROM software_agreements/),
