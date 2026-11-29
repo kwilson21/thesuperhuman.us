@@ -10,23 +10,14 @@ import {
 	agreementJson,
 	ownerRequestAgreementFailed,
 	ownerRequestAgreementUnavailable,
-	signingEnabled,
 } from "~/lib/agreement-access";
 import {
-	countersignAgreements,
 	offerAgreements,
 	signatureIds,
 	closeObsoleteAgreementNotifications,
 } from "~/lib/software-agreements";
 import { agreementEvent } from "~/lib/agreement-events";
-import {
-	type OwnerAgreementAction,
-	readOwnerAgreementAction,
-} from "~/lib/agreement-owner-input";
-import {
-	prepareAgreementArtifact,
-	deliverAgreementCopies,
-} from "~/lib/agreement-artifacts";
+import { readOwnerAgreementAction } from "~/lib/agreement-owner-input";
 import { siteOrigin } from "~/lib/site-origin.mjs";
 import { softwareGuard } from "~/lib/software-guard";
 import type { SoftwareOffer } from "~/lib/software-offers";
@@ -37,7 +28,10 @@ import {
 } from "~/server/agreement-services";
 import { loggedAnswer } from "~/server/answers";
 import { classifyFailure, logUnexpected } from "~/server/failure";
-import { retryArtifact, retryCopy } from "~/server/flows/agreement-retry";
+import {
+	type ConvertedAction,
+	ownerAgreementAction,
+} from "~/server/flows/owner-request-agreement";
 import { CHANGED_OR_FAILED } from "~/server/rules/agreement-countersign";
 import { runRoute } from "~/server/run";
 import { bindingsOrUnavailable, type MusicDb } from "~/server/services";
@@ -98,16 +92,18 @@ const bare = (status: number) => () =>
 const said = (status: number) => (refusal: { readonly say: string }) =>
 	Effect.succeed(agreementJson({ ok: false, error: refusal.say }, status));
 
-/** The two retries, on their flows (src/server/flows/agreement-retry.ts). */
-const retry = (
+/** A refusal with the route's generic sentence. */
+const changed = () =>
+	Effect.succeed(agreementJson({ ok: false, error: CHANGED_OR_FAILED }, 409));
+
+/** The actions on their flows (src/server/flows/owner-request-agreement.ts). */
+const converted = (
 	env: Env,
 	services: Context.Context<MusicDb>,
 	request: Request,
 	requestId: string | undefined,
-	action: Extract<
-		OwnerAgreementAction,
-		{ action: "retry-copy" | "retry-artifact" }
-	>,
+	owner: string,
+	action: ConvertedAction,
 ) => {
 	// The emails go out only when the mail is configured (a Resend key and a sender), as they always have.
 	const withMail =
@@ -115,38 +111,42 @@ const retry = (
 			? Context.merge(services, liveAgreementMail(env.RESEND_API_KEY))
 			: services;
 
-	const asked = {
-		requestId: requestId || null,
-		agreementId: action.agreement_id,
-		from: env.CONTACT_FROM_EMAIL ?? "",
-		origin: siteOrigin(env.SITE_ORIGIN),
-		now: () => new Date(),
-		newId: () => crypto.randomUUID(),
-	};
-
-	const program =
-		action.action === "retry-copy"
-			? retryCopy({ ...asked, confirmedNotSent: action.confirmedNotSent })
-			: retryArtifact({
-					...asked,
-					expectedAttempt: action.expectedAttempt,
-					confirmedStale: action.confirmedStale,
-				});
-
 	return runRoute(
 		Context.merge(withMail, liveAgreementPacket(env)),
-		program.pipe(
-			Effect.map(() => agreementJson({ ok: true })),
+		ownerAgreementAction({
+			requestId: requestId || null,
+			action,
+			actor: owner,
+			request,
+			from: env.CONTACT_FROM_EMAIL ?? "",
+			origin: siteOrigin(env.SITE_ORIGIN),
+			now: () => new Date(),
+			newId: () => crypto.randomUUID(),
+		}).pipe(
+			Effect.map((done) =>
+				done === "countersigned"
+					? // The copies are best effort: the documents are executed whatever they did, and the owner retries them.
+						agreementJson({
+							ok: true,
+							message:
+								"Signed by both parties. Copy preparation needs attention.",
+						})
+					: agreementJson({ ok: true }),
+			),
 			Effect.catchTags({
+				OfferChanged: said(409),
+				PendingChanged: changed,
+				StoredDataRefused: changed,
+				NameNotPrintable: changed,
+				EvidenceTooLong: changed,
+				RecipientMissing: changed,
+				GuardRefused: changed,
 				AgreementNotFound: bare(404),
 				StaleAttemptUnconfirmed: said(409),
 				StorageUnavailable: () =>
 					Effect.succeed(ownerRequestAgreementUnavailable()),
 				// Today the renderer's import is not a store call, so its failure gets the generic 409.
-				RendererNotLoaded: () =>
-					Effect.succeed(
-						agreementJson({ ok: false, error: CHANGED_OR_FAILED }, 409),
-					),
+				RendererNotLoaded: changed,
 				AgreementStoreFailed: (failure) => storeFailed(failure.failure),
 				CopyPacketReadFailed: (failure) => storeFailed(failure.failure),
 				HashFailed: (failure) => storeFailed(failure.failure),
@@ -181,8 +181,19 @@ const post: APIRoute = async ({ request, locals, params }) => {
 
 	const c = parsed.value;
 
-	if (c.action === "retry-copy" || c.action === "retry-artifact")
-		return retry(env, bindings.services, request, params.id, c);
+	if (
+		c.action === "countersign" ||
+		c.action === "retry-copy" ||
+		c.action === "retry-artifact"
+	)
+		return converted(
+			env,
+			bindings.services,
+			request,
+			params.id,
+			locals.owner.email,
+			c,
+		);
 
 	const at = new Date().toISOString();
 
@@ -206,57 +217,6 @@ const post: APIRoute = async ({ request, locals, params }) => {
 	// Each database or bucket call is marked with `stored`, so that its rejection can be told from a refusal the code
 	// throws (a ReaderMessage, refused stored values, a date that does not exist), which keeps today's 409.
 	try {
-		if (c.action === "countersign") {
-			if (!offer || !(await stored(signingEnabled(db))))
-				return agreementJson(
-					{ ok: false, error: "Signing is off or the offer changed." },
-					409,
-				);
-
-			const id = await countersignAgreements(
-				db,
-				offer,
-				c.documents,
-				c.typed_name,
-				locals.owner.email,
-				request,
-			);
-
-			try {
-				const { renderAgreementPacket } = await import("~/lib/agreement-pdf");
-
-				const msa = await db
-					.prepare("SELECT msa_id FROM software_agreements WHERE id=?")
-					.bind(id)
-					.first<{ msa_id: string | null }>();
-
-				if (msa?.msa_id)
-					await prepareAgreementArtifact(
-						locals.runtime.env,
-						msa.msa_id,
-						renderAgreementPacket,
-					);
-				await prepareAgreementArtifact(
-					locals.runtime.env,
-					id,
-					renderAgreementPacket,
-				);
-				await deliverAgreementCopies(locals.runtime.env, id);
-			} catch {
-				/* Persisted execution is safe; owner retries copy preparation. */
-			}
-
-			// Artifact work is explicit and retryable. It never changes the recorded signatures.
-			return nativeAgreementResponse(
-				request,
-				agreementJson({
-					ok: true,
-					message: "Signed by both parties. Copy preparation needs attention.",
-				}),
-				`/owner/requests/${params.id}`,
-			);
-		}
-
 		if (c.action === "abandon") {
 			if (!offer) return agreementJson({ ok: false }, 409);
 

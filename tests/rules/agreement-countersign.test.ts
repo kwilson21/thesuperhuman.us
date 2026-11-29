@@ -1,8 +1,6 @@
 import * as Effect from "effect/Effect";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import { validateAgreementCharacters } from "../../src/lib/agreement-templates";
-import { countersignAgreements } from "../../src/lib/software-agreements";
-import type { SoftwareOffer } from "../../src/lib/software-offers";
 import { softwareGuard } from "../../src/lib/software-guard";
 import {
 	CHANGED_OR_FAILED,
@@ -18,19 +16,13 @@ import {
 	sentOfferOf,
 } from "../../src/server/rules/agreement-countersign";
 import type { Refusal } from "../../src/server/terms";
-import {
-	type BoundStatement,
-	boundStatement,
-	fakeBatch,
-	preparedStatement,
-} from "../helpers/d1";
-import { double, partial } from "../helpers/doubles";
 import { DatabaseSync, sqliteD1 } from "../helpers/sqlite-d1";
 
 // The owner's countersignature as stories, stage by stage in the route's order: the offer and the setting, the pending
 // documents, then the snapshot, the name, the evidence, the SOW and the client's address, and the exact values the batch
-// writes. Then today's `countersignAgreements` runs beside the rule over the same facts, and the two guards that re-check it
-// at write time (A10 and A11) run on sqlite against the rule.
+// writes. Then the two guards that re-check it at write time (A10 and A11) run on sqlite against the rule. Today's
+// `countersignAgreements` ran beside the rule here until the route ran on the flow; the countersign golden corpus now holds
+// the flow to it.
 
 const said = <W, E extends Refusal>(decided: Effect.Effect<W, E>) =>
 	Effect.runSync(
@@ -623,279 +615,6 @@ describe("the order of the refusals, when several hold", () => {
 	});
 });
 
-// ---- today's countersignAgreements, beside the rule ----
-
-/**
- * What today's `countersignAgreements` does with the facts: whether it throws (a refusal the route answers with its
- * generic 409, a NOT NULL failure of the copy row included), or the batch it hands the database, read back into the
- * rule's words. Its reads answer the offer's documents that are not abandoned, as `offerAgreements` selects them; the
- * clock is frozen at AT and the ids it draws are counted, so its receipt is the first id.
- */
-async function today(
-	command: CountersignRequest,
-	given: CountersignFacts,
-): Promise<{ threw: true } | { threw: false; wrote: unknown }> {
-	let batch: BoundStatement[] = [];
-	let drawn = 0;
-
-	vi.useFakeTimers({ toFake: ["Date"] });
-	vi.setSystemTime(new Date(AT));
-
-	vi.spyOn(crypto, "randomUUID").mockImplementation(() => {
-		drawn += 1;
-
-		return `00000000-0000-4000-8000-${String(drawn).padStart(12, "0")}`;
-	});
-
-	const db = double<D1Database>({
-		prepare: (query: string) =>
-			preparedStatement(query, [], () => ({
-				all: async <T>() =>
-					partial<D1Result<T>>({
-						// SAFETY: the one read is offerAgreements', whose rows the test supplies as the rule's facts.
-						results: given.agreements.filter(
-							(row) => row.status !== "abandoned",
-						) as T[],
-					}),
-			})),
-		batch: fakeBatch((statements) => {
-			batch = statements.map(boundStatement);
-
-			return [];
-		}),
-	});
-
-	const headers = new Headers();
-
-	if (command.ip !== null) headers.set("cf-connecting-ip", command.ip);
-
-	if (command.userAgent !== null) headers.set("user-agent", command.userAgent);
-
-	try {
-		await countersignAgreements(
-			db,
-			partial<SoftwareOffer>({ ...sentOfferOf(given.offers) }),
-			[...command.documents],
-			command.typedName,
-			command.actor,
-			new Request("https://example.test/", { headers }),
-		);
-	} catch {
-		return { threw: true };
-	}
-
-	const copies = batch.filter((statement) =>
-		statement.query.startsWith("INSERT INTO software_agreement_deliveries"),
-	);
-
-	// The copy row's email is NOT NULL: the database refuses the batch, which the route answers as a refusal.
-	if (copies.some((copy) => copy.args[2] === null)) return { threw: true };
-
-	const signatures = batch.filter((statement) =>
-		statement.query.startsWith("INSERT INTO software_agreement_signatures"),
-	);
-
-	const guards = batch.filter((statement) =>
-		statement.query.startsWith("SELECT CASE WHEN EXISTS("),
-	);
-
-	return {
-		threw: false,
-		wrote: {
-			offerId: guards[0]?.args[0],
-			reusedMsaId: guards.some((guard) => guard.query.includes("kind='msa'"))
-				? guards[1]?.args[0]
-				: null,
-			documents: signatures.map((statement) => {
-				const [, agreementId, party, typed, title, consent, consentAt] =
-					statement.args;
-
-				const [signedAt, hash, session, owner, email, verifiedAt] =
-					statement.args.slice(7, 13);
-
-				const [method, intent, list, receipt, ip, ua] =
-					statement.args.slice(13);
-
-				return {
-					id: agreementId,
-					hash,
-					signature: {
-						agreement_id: agreementId,
-						party,
-						typed_name: typed,
-						title,
-						consent_text: consent,
-						consent_at: consentAt,
-						signed_at: signedAt,
-						document_sha256: hash,
-						session_token_hash: session,
-						owner_subject: owner,
-						verified_email: email,
-						verified_at: verifiedAt,
-						verification_method: method,
-						intent_text: intent,
-						document_list_json: list,
-						receipt_id: receipt,
-						ip_address: ip,
-						user_agent: ua,
-					},
-				};
-			}),
-			packets: batch
-				.filter((statement) =>
-					statement.query.startsWith(
-						"INSERT INTO software_agreement_artifacts",
-					),
-				)
-				.map((statement) => statement.args[0]),
-			copies: copies.map(({ args: [agreementId, role, email] }) => ({
-				agreement_id: agreementId,
-				recipient_role: role,
-				email,
-			})),
-		},
-	};
-}
-
-describe("today's countersignAgreements and the rule", () => {
-	afterEach(() => {
-		vi.restoreAllMocks();
-		vi.useRealTimers();
-	});
-
-	const variants: [
-		string,
-		Partial<CountersignRequest>,
-		Partial<CountersignFacts>,
-	][] = [
-		["both documents", {}, {}],
-		[
-			"both documents named the other way",
-			{ documents: [...BOTH].reverse() },
-			{},
-		],
-		[
-			"the SOW alone with a reused MSA",
-			{ documents: SOW_ONLY },
-			{
-				offers: [offer({ reused_msa_id: "m0" })],
-				agreements: [agreement("sow")],
-			},
-		],
-		["an empty reused MSA id", {}, { offers: [offer({ reused_msa_id: "" })] }],
-		["no headers", { ip: null, userAgent: null }, {}],
-		["an address of 100 characters", { ip: "1".repeat(100) }, {}],
-		["an address of 101 characters", { ip: "1".repeat(101) }, {}],
-		["a user agent of 2,001 characters", { userAgent: "u".repeat(2001) }, {}],
-		["a tab in the user agent", { userAgent: "Mozilla\t5.0" }, {}],
-		["a typed name in Chinese", { typedName: "威尔逊" }, {}],
-		["a typed name with an emoji", { typedName: "Kazon 🙂 Wilson" }, {}],
-		["a typed name in Cyrillic", { typedName: "Казон Вилсон" }, {}],
-		["a typed name with accents", { typedName: "Kazön Wílson" }, {}],
-		[
-			"the sent version among a newer draft and an older superseded one",
-			{},
-			{
-				offers: [
-					offer({ id: "o3", status: "draft", reused_msa_id: "m9" }),
-					offer(),
-					offer({ id: "o0", status: "superseded", reused_msa_id: "m9" }),
-				],
-			},
-		],
-		[
-			"no client email snapshot",
-			{},
-			{ offers: [offer({ recipient_email_snapshot: null })] },
-		],
-		[
-			"an empty client email snapshot",
-			{},
-			{ offers: [offer({ recipient_email_snapshot: "" })] },
-		],
-		["no contractor snapshot", {}, snapshot(null)],
-		["a snapshot that is not JSON", {}, snapshot("{bad")],
-		["an empty snapshot", {}, snapshot("{}")],
-		["a snapshot of null", {}, snapshot("null")],
-		["a snapshot that is a number", {}, snapshot("7")],
-		[
-			"a snapshot with an extra field",
-			{},
-			snapshot(JSON.stringify({ ...CONTRACTOR, extra: "x" })),
-		],
-		[
-			"a snapshot that did not confirm the registered agent",
-			{},
-			snapshot(
-				JSON.stringify({ ...CONTRACTOR, registered_agent_confirmed: false }),
-			),
-		],
-		[
-			"a title the fonts cannot print",
-			{},
-			snapshot(JSON.stringify({ ...CONTRACTOR, signer_title: "总裁" })),
-		],
-		[
-			"a notice email in capitals",
-			{},
-			snapshot(
-				JSON.stringify({ ...CONTRACTOR, notice_email: "NOTICE@EXAMPLE.TEST" }),
-			),
-		],
-		["only the SOW named while both are pending", { documents: SOW_ONLY }, {}],
-		["a wrong hash", { documents: [BOTH[0], { id: SOW, hash: MSA_HASH }] }, {}],
-		["the same document twice", { documents: [BOTH[1], BOTH[1]] }, {}],
-		[
-			"nothing client-signed",
-			{},
-			{ agreements: [agreement("msa", "review"), agreement("sow", "review")] },
-		],
-		[
-			"an abandoned MSA beside the pending pair",
-			{},
-			{
-				agreements: [
-					agreement("msa", "abandoned", { id: "x" }),
-					agreement("msa"),
-					agreement("sow"),
-				],
-			},
-		],
-		[
-			"the MSA alone pending and named",
-			{ documents: [BOTH[0]] },
-			{ agreements: [agreement("msa"), agreement("sow", "review")] },
-		],
-		[
-			"the MSA alone pending, named, with an unprintable name",
-			{ documents: [BOTH[0]], typedName: "威尔逊" },
-			{ agreements: [agreement("msa"), agreement("sow", "review")] },
-		],
-	];
-
-	it.each(variants)("agree: %s", async (_name, over, overFacts) => {
-		const command = request(over);
-		const given = facts(overFacts);
-		const before = await today(command, given);
-
-		const rule = said(
-			countersign.decide(
-				{ ...command, receiptId: "00000000-0000-4000-8000-000000000001" },
-				given,
-			),
-		);
-
-		if (before.threw) {
-			expect(rule).toHaveProperty("say", CHANGED_OR_FAILED);
-
-			return;
-		}
-
-		expect(rule).toHaveProperty("wrote");
-		expect(rule).toMatchObject({ wrote: before.wrote });
-	});
-});
-
 // ---- the guards that re-check it, on sqlite ----
 
 const database = new DatabaseSync(":memory:");
@@ -921,7 +640,7 @@ const refuses = (guard: D1PreparedStatement) =>
 		() => true,
 	);
 
-/** A10, copied from `countersignAgreements` (src/lib/software-agreements.ts), which does not export it. */
+/** A10, as today's `countersignAgreements` (src/lib/software-agreements.ts, deleted with the route's conversion) wrote it. */
 const A10 =
 	"SELECT 1 FROM software_offers o JOIN owner_requests r ON r.id=o.request_id WHERE o.id=? AND o.status='sent' AND r.status NOT IN ('withdrawn','resolved') AND EXISTS(SELECT 1 FROM software_signing_settings WHERE software_signing_enabled=1)";
 

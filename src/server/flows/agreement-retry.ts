@@ -1,8 +1,8 @@
 // The owner's two retries on one agreement (POST /api/owner/requests/[id]/agreement, actions retry-copy and
-// retry-artifact; docs/plans/2026-11-signing-conversion.md, section 3), in the order the route has always kept. Both
-// first read the request's offers (`readRequestOffers`), as the route reads them for every action, though neither uses
-// them (their failure is still the route's 500), then the agreement of the request (`agreementOfRequest`: 404 without
-// one); a missing or empty request id reads nothing and is answered as an unknown agreement (B3).
+// retry-artifact; docs/plans/2026-11-signing-conversion.md, section 3), in the order the route has always kept, after
+// the request's offers the route reads for every action (src/server/flows/owner-request-agreement.ts): the agreement of
+// the request (`agreementOfRequest`: 404 without one); a missing or empty request id reads nothing and is answered as an
+// unknown agreement (B3).
 //
 // - retry-copy: the failed (and confirmed stale) copies and current notices reset (`resetMessages`), then the signing
 //   notices (`deliverNotices`), then the copies (`deliverCopies`). Every failure reaches the route.
@@ -12,11 +12,7 @@
 //   it; with no bucket it fails `StorageUnavailable`, B3's 503, before its claim) and the copies.
 import * as Effect from "effect/Effect";
 import { AgreementPacket } from "../agreement-services";
-import {
-	readAgreement,
-	readPacketMsaId,
-	readRequestOffers,
-} from "../agreement-store";
+import { readAgreement, readPacketMsaId } from "../agreement-store";
 import { agreementOfRequest } from "../rules/agreement-record";
 import {
 	deliverCopies,
@@ -40,21 +36,16 @@ export type RetryRequest = {
 	readonly newId: () => string;
 };
 
-/** The request's offers, read for every action, then the agreement of the request. */
+/** The agreement of the request, refused without one. */
 export const requestAgreement = (request: {
 	readonly requestId: string | null;
 	readonly agreementId: string;
 }) =>
 	Effect.gen(function* () {
-		if (request.requestId === null)
-			return yield* agreementOfRequest.decide(null, { agreement: null });
-
-		yield* readRequestOffers(request.requestId);
-
-		const agreement = yield* readAgreement(
-			request.agreementId,
-			request.requestId,
-		);
+		const agreement =
+			request.requestId === null
+				? null
+				: yield* readAgreement(request.agreementId, request.requestId);
 
 		return yield* agreementOfRequest.decide(null, { agreement });
 	});
