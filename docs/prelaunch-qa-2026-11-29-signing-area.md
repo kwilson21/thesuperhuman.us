@@ -2,10 +2,10 @@
 
 Date: November 29, 2026
 Repository: `kwilson21/thesuperhuman.us`
-Pull request: [#438](https://github.com/kwilson21/thesuperhuman.us/pull/438), `claude/signing-landing-3` into `main`, with the `conversion` label. It holds part 4 of the
-signing area's conversion to Effect (`docs/plans/2026-11-signing-conversion.md`, section 8), built as seven small pull
-requests (#430 to #436) that each merged into it after their own review. With it, the whole signing area runs on
-Effect. Merge facts: recorded after the merge, in the next pull request.
+Pull request: [#438](https://github.com/kwilson21/thesuperhuman.us/pull/438), `claude/signing-landing-3` into `main`,
+with the `conversion` label, merged at 23:49:04 UTC as `ca4141b3` (head `8b66bcd6`). It holds part 4 of the signing
+area's conversion to Effect (`docs/plans/2026-11-signing-conversion.md`, section 8), built as seven small pull requests
+(#430 to #436) that each merged into it after their own review. With it, the whole signing area runs on Effect.
 Target: production `https://thesuperhuman.us`
 Decisions: Kazon Wilson (below). The work was done with Claude Code; Codex reviewed each small pull request.
 Rollback revision: the revision of `main` before the merge, or `git revert -m 1` of the merge, which puts the owner
@@ -110,9 +110,15 @@ agreement deleted between the read and the batch) answers today's 409, and golde
 ### 7. Release and final QA
 
 - **PASS · Checks and reviews.** Above.
-- **PENDING · CI before merge.**
-- **PENDING · CI on the merge revision.**
-- **PENDING · Production revision and live check.**
+- **PASS · CI before merge.** On #438's head `8b66bcd6`, all 20 check runs succeeded, the golden neutrality workflow
+  among them; Codex's code and security reviews of the whole landing found nothing.
+- **PASS · CI on the merge revision.** All 19 check runs on `ca4141b3` succeeded; `validate` at 23:57:52 UTC.
+- **PASS · Production revision and live check.** The Workers build of `ca4141b3` succeeded at 23:50:38 UTC. Live check
+  at 23:58:04 to 23:58:18 UTC: `https://thesuperhuman.us/` answered 200; `GET /api/owner/agreements/<an unknown
+  id>/file` and `POST /api/owner/agreements` without sign-in each answered 302 to Cloudflare Access's sign-in, before
+  the Worker, as before; and the client's `POST /api/offer/<an unknown token>/link` answered 404
+  `{"ok":false,"error":"Website signing is off."}`, as at landing 2's check. The owner routes themselves need the
+  owner's sign-in, so the golden corpora are their evidence.
 - **N/A · Bindings, migrations.** None.
 
 ### 8. Private owner center
@@ -128,6 +134,6 @@ agreement deleted between the read and the batch) answers today's 409, and golde
 
 ## Remaining work
 
-- The merge facts and live check of this landing, in the next pull request.
+- Done: the merge facts and live check above, recorded in a pull request of their own.
 - The non-blocking notes in #410, #421 and #437.
 - Next in the conversion plan: the discount pull requests 3 to 5.
