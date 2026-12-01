@@ -119,3 +119,7 @@ adds a third (only the third appears until `leaveLane`).
   changed line, the review step with "New since you last looked", and the screen after Write these myself.
 - Run `pnpm run build`, then `REQUIRE_CLIENT_BUNDLE=1 pnpm test`, then the `hallmark audit` on `/software/start`
   (`docs/design-standard.md`); defects are fixed, design-choice findings are listed in the report.
+
+**Later change (2026-12-01).** In a by-hand lane that holds only the visitor's own notes, the rows have no Edit or Remove of
+their own: one "Edit these" beside Undo turns them into fields with Remove, and Done applies them (see "By hand" in
+`docs/plans/2026-11-living-brief.md`).

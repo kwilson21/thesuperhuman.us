@@ -479,6 +479,13 @@ export const hasAiCard = (board: Board, lane: Lane) =>
 			card.status !== "wrote",
 	);
 
+/**
+ * Whether a lane is drawn as plain rows with one "Edit these" for the list: by hand, holding only the visitor's own notes.
+ * With the AI on, or with a card the AI made in the lane, each card keeps its own actions.
+ */
+export const rowsLayout = (byHand: boolean, board: Board, lane: Lane) =>
+	byHand && !hasAiCard(board, lane);
+
 /** What a lane screen shows, apart from its cards. */
 export type LaneScreen = {
 	readonly heading: string;
@@ -493,6 +500,8 @@ export type LaneScreen = {
 	readonly undoShown: boolean;
 	/** Whether a card the visitor wrote says "Your note": not in a lane where every card is the visitor's own, by hand. */
 	readonly ownLabel: boolean;
+	/** Whether the cards are plain rows, edited together by "Edit these" (see rowsLayout). */
+	readonly rows: boolean;
 };
 
 /** The lane screen as the page draws it: the AI on as it always was, by hand as the design describes. */
@@ -518,6 +527,7 @@ export function laneScreen(input: {
 			writeLink: true,
 			undoShown: true,
 			ownLabel: true,
+			rows: false,
 		};
 
 	return {
@@ -533,6 +543,7 @@ export function laneScreen(input: {
 		writeLink: false,
 		undoShown: undoLabel !== null,
 		ownLabel: hasAiCard(board, lane),
+		rows: rowsLayout(true, board, lane),
 	};
 }
 
@@ -2016,6 +2027,34 @@ export const laneFull = (label: string) =>
 /** The same for a lane that holds only the visitor’s own notes: there is no “Not this”, so removing a note makes room. */
 export const laneFullOfNotes = (label: string) =>
 	`“${label}” is full. Remove a note, then try again.`;
+
+/** The same for a by-hand lane of plain rows, where Remove is not on screen until "Edit these" is chosen. */
+export const laneFullOfRows = (label: string) =>
+	`“${label}” is full. Choose “Edit these” and remove a note, then try again.`;
+
+/**
+ * The board after the visitor applies the texts of a lane's notes (by id), each change its own Undo step: a changed text
+ * is an edit; an emptied one removes the note unless `keepEmpty`, which leaves it as it is (leaving a screen applies
+ * nothing blank, as an editor left open does not).
+ */
+export function applyNoteEdits(
+	board: Board,
+	lane: Lane,
+	texts: Readonly<Record<string, string>>,
+	keepEmpty: boolean,
+): Board {
+	return board.cards
+		.filter((card) => card.lane === lane && card.status === "wrote")
+		.reduce((now, card) => {
+			const text = texts[card.id];
+
+			if (text === undefined) return now;
+
+			if (!oneLine(text)) return keepEmpty ? now : removeNote(now, card.id);
+
+			return editCard(now, card.id, text);
+		}, board);
+}
 
 /** What Undo would undo, for its label; null when there is nothing. */
 export const lastAction = <L extends string>(board: Board<L>) =>

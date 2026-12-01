@@ -28,6 +28,7 @@ import { LANES, LANE_STEPS, addLabels, laneQuestions } from "~/lib/brief-board";
     </details>
     <div class="board-controls">
       <button type="button" data-board-undo disabled>Undo</button>
+      <button type="button" data-lane-edit hidden>Edit these</button>
       <button type="button" data-board-write>Write these myself</button>
     </div>
   </section>
@@ -40,6 +41,10 @@ import { LANES, LANE_STEPS, addLabels, laneQuestions } from "~/lib/brief-board";
     <p class="board-card-reason" data-card-reason hidden></p>
     <p class="board-card-answer" data-card-answer hidden></p>
     <div class="board-card-actions" data-card-actions></div>
+    <div class="board-row-field" data-row-field hidden>
+      <input type="text" data-row-input autocomplete="off" />
+      <button type="button" data-row-remove>Remove</button>
+    </div>
     <div class="board-editor" data-card-editor hidden>
       <label class="intake-field"><span data-card-editor-label></span><input type="text" data-card-input autocomplete="off" /></label>
       <div class="board-editor-actions"><button type="button" data-card-save>Save</button><button type="button" data-card-cancel>Cancel</button></div>

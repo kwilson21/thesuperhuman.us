@@ -2575,8 +2575,9 @@ it("names only controls by hand has when a list is full", async () => {
 	for (let n = 1; n <= 3; n++)
 		expect(core.tryAddNote("audience", `Person ${n}`)).toBe(true);
 	expect(core.tryOpenAdd("audience")).toBe(false);
+	// By hand the rows have no Remove until "Edit these" is chosen, so the sentence names that.
 	expect(core.fullNote("audience")).toBe(
-		`\u201c${audience}\u201d is full. Remove a note, then try again.`,
+		`\u201c${audience}\u201d is full. Choose \u201cEdit these\u201d and remove a note, then try again.`,
 	);
 	expect(core.fullNote("audience")).not.toContain("Not this");
 });
@@ -2604,6 +2605,105 @@ it("keeps the sentence that names Not this by hand in a full lane that holds car
 
 	const aside = core.board().cards.find((card) => card.id === fans.id)!;
 	expect(core.fullNoteFor(aside)).toBe(laneFull(audience));
+});
+
+const noteIds = (lane: string) =>
+	core
+		.board()
+		.cards.filter((card) => card.lane === lane && card.status === "wrote")
+		.map((card) => card.id);
+
+const byHandWithNotes = async (...texts: string[]) => {
+	await boardSetup("website");
+	toggleSuggestions();
+
+	for (const text of texts)
+		expect(core.tryAddNote("audience", text)).toBe(true);
+};
+
+it("enters edit mode only in a by-hand lane that holds notes, and reports the first note to focus", async () => {
+	await byHandWithNotes();
+	expect(core.beginEditing("audience")).toBeNull();
+	expect(core.editing("audience")).toBe(false);
+	expect(core.tryAddNote("audience", "Fans")).toBe(true);
+	expect(core.tryAddNote("audience", "Venues")).toBe(true);
+	const [first] = noteIds("audience");
+	expect(core.beginEditing("audience")).toBe(first);
+	expect(core.editing("audience")).toBe(true);
+	expect(core.editing("parts")).toBe(false);
+	// Turning the AI on draws the notes as cards again: nothing is being edited.
+	toggleSuggestions();
+	expect(core.editing("audience")).toBe(false);
+	expect(core.beginEditing("audience")).toBeNull();
+});
+
+it("applies every changed note on Done, removes an emptied one, and undoes each change", async () => {
+	await byHandWithNotes("Fans", "Venues", "Press");
+	const [a, b, c] = noteIds("audience");
+	core.beginEditing("audience");
+	core.commitEdits(
+		"audience",
+		{ [a]: "Fans of the band", [b]: "", [c]: "Press" },
+		"done",
+	);
+	expect(core.editing("audience")).toBe(false);
+	expect(listed("audience")).toEqual(["Fans of the band", "Press"]);
+	// One Undo step for each applied change: the removal, then the edit.
+	core.undoLast();
+	expect(listed("audience")).toEqual(["Fans of the band", "Venues", "Press"]);
+	core.undoLast();
+	expect(listed("audience")).toEqual(["Fans", "Venues", "Press"]);
+});
+
+it("applies the changed notes on Enter and stays in edit mode, leaving an emptied one for Done", async () => {
+	await byHandWithNotes("Fans", "Venues");
+	const [a, b] = noteIds("audience");
+	core.beginEditing("audience");
+	core.commitEdits("audience", { [a]: "Fans of the band", [b]: "" }, "enter");
+	expect(core.editing("audience")).toBe(true);
+	expect(listed("audience")).toEqual(["Fans of the band", "Venues"]);
+});
+
+it("applies typed changes when the step is left, drops nothing, and removes nothing for an emptied field", async () => {
+	await byHandWithNotes("Fans", "Venues");
+	const [a, b] = noteIds("audience");
+	core.beginEditing("audience");
+	core.commitEdits("audience", { [a]: "Fans of the band", [b]: "  " }, "leave");
+	expect(core.editing("audience")).toBe(false);
+	expect(listed("audience")).toEqual(["Fans of the band", "Venues"]);
+});
+
+it("removes a note at once and says where focus goes: the next row, else the one before, else Add", async () => {
+	await byHandWithNotes("Fans", "Venues", "Press");
+	const [a, b, c] = noteIds("audience");
+	core.beginEditing("audience");
+	expect(core.removeRow("audience", b)).toBe(c);
+	expect(listed("audience")).toEqual(["Fans", "Press"]);
+	expect(core.removeRow("audience", c)).toBe(a);
+	expect(core.editing("audience")).toBe(true);
+	expect(core.removeRow("audience", a)).toBe("add");
+	expect(core.editing("audience")).toBe(false);
+	expect(listed("audience")).toEqual([]);
+	core.undoLast();
+	expect(listed("audience")).toEqual(["Fans"]);
+});
+
+it("names Edit these in the full sentence of a by-hand lane of notes, and keeps the other sentences for the other layouts", async () => {
+	const audience = laneLabels.website.audience;
+	await boardSetup("website");
+
+	// Notes only, drawn as cards with the AI on: Remove is on each card.
+	for (const n of [1, 2, 3]) core.tryAddNote("audience", `Person ${n}`);
+	core.tryOpenAdd("audience");
+	expect(core.fullNote("audience")).toBe(
+		`\u201c${audience}\u201d is full. Remove a note, then try again.`,
+	);
+
+	// The same lane by hand is plain rows.
+	toggleSuggestions();
+	expect(core.fullNote("audience")).toBe(
+		`\u201c${audience}\u201d is full. Choose \u201cEdit these\u201d and remove a note, then try again.`,
+	);
 });
 
 it.each([

@@ -482,7 +482,7 @@ export default {
 					if ((await screen.locator(".board-card").count()) !== 2)
 						throw new Error("The two notes are not listed");
 
-					// A note is a row: no box, Edit and Remove to the right of its text.
+					// A note is a plain row: no box, and no Edit or Remove of its own; "Edit these" sits beside Undo.
 					const row = screen.locator(".board-card").first();
 
 					if (
@@ -492,36 +492,87 @@ export default {
 					)
 						throw new Error("A note is boxed");
 
-					const words = await row.locator("[data-card-text]").boundingBox();
+					if (await row.getByRole("button").count())
+						throw new Error("A note row has actions of its own");
 
-					const edit = await row
-						.getByRole("button", { name: /^Edit/ })
-						.boundingBox();
+					const editThese = screen.getByRole("button", {
+						name: "Edit these notes",
+					});
 
-					const remove = await row
-						.getByRole("button", { name: /^Remove/ })
-						.boundingBox();
+					if (!(await editThese.isVisible()))
+						throw new Error("Edit these is not shown beside Undo");
 
-					if (
-						!words ||
-						!edit ||
-						!remove ||
-						edit.height < 44 ||
-						remove.height < 44
-					)
-						throw new Error("A note's actions are missing or under 44px");
+					const undo = await screen.locator("[data-board-undo]").boundingBox();
+					const editBox = await editThese.boundingBox();
 
-					if (
-						page.viewportSize().width >= 768 &&
-						edit.x < words.x + words.width - 1
-					)
-						throw new Error("Edit is not to the right of the note's text");
+					if (!undo || !editBox || editBox.height < 44)
+						throw new Error("Edit these is missing or under 44px");
 
 					if ((await screen.innerText()).includes("Your note"))
 						throw new Error("A lane of the visitor's own notes says Your note");
 
 					if (!(await screen.locator("[data-board-undo]").isVisible()))
 						throw new Error("Undo is not shown after a note");
+					await page.mouse.move(0, 0);
+				},
+			);
+
+			// "Edit these": the rows become fields with Remove at their right edge, and Done takes the place of the button.
+			await shot(
+				"byhand-edit-list",
+				"The audience screen by hand while its notes are edited: a field and Remove for each note, Done, the first field focused",
+				async (page) => {
+					const screen = await byHand(page, "audience");
+					const input = screen.locator("[data-lane-input]");
+
+					for (const note of [
+						"Fans who want show dates",
+						"Venues that book us",
+					]) {
+						await input.fill(note);
+						await input.press("Enter");
+					}
+
+					await screen
+						.getByRole("button", { name: "Edit these notes" })
+						.click();
+
+					const fields = screen.locator("[data-row-input]:visible");
+
+					if ((await fields.count()) !== 2)
+						throw new Error("The two notes are not two fields");
+
+					for (const [at, name] of [
+						"Remove “Fans who want show dates”",
+						"Remove “Venues that book us”",
+					].entries())
+						if (
+							!(await screen.getByRole("button", { name }).isVisible()) ||
+							(await fields.nth(at).getAttribute("aria-label")) !==
+								`Note ${at + 1} of 2`
+						)
+							throw new Error(`Row ${at + 1} has no label or Remove`);
+
+					if (
+						!(await screen
+							.getByRole("button", { name: "Done editing notes" })
+							.isVisible())
+					)
+						throw new Error("Done is not shown");
+
+					if (
+						await screen
+							.getByRole("button", { name: /^Edit(?! these)/ })
+							.count()
+					)
+						throw new Error("A row still has an Edit of its own");
+
+					if (
+						!(await fields
+							.first()
+							.evaluate((node) => node === document.activeElement))
+					)
+						throw new Error("The first field does not have focus");
 					await page.mouse.move(0, 0);
 				},
 			);
@@ -549,7 +600,10 @@ export default {
 
 					const said = await full.innerText();
 
-					if (said.includes("Not this") || !said.includes("Remove a note"))
+					if (
+						said.includes("Not this") ||
+						!said.includes("Choose “Edit these” and remove a note")
+					)
 						throw new Error(`The by-hand full sentence is wrong: ${said}`);
 
 					if ((await screen.locator(".board-card").count()) !== 3)

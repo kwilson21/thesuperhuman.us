@@ -14,6 +14,8 @@ import {
 	hasAiCard,
 	laneLabels,
 	laneScreen,
+	applyNoteEdits,
+	laneFullOfRows,
 	laneLines,
 	nextExample,
 	noteOnLeaving,
@@ -2806,6 +2808,7 @@ describe("by hand", () => {
 			writeLink: true,
 			undoShown: true,
 			ownLabel: true,
+			rows: false,
 		});
 		expect(
 			screen(
@@ -2836,6 +2839,9 @@ describe("by hand", () => {
 		expect(hasAiCard(own, "audience")).toBe(false);
 		expect(screen(own, true).ownLabel).toBe(false);
 		expect(screen(own, false).ownLabel).toBe(true);
+		// Plain rows with one "Edit these": by hand, notes only; never with the AI on or beside a card the AI made.
+		expect(screen(own, true).rows).toBe(true);
+		expect(screen(own, false).rows).toBe(false);
 
 		const mixed = addNote(
 			started(said("audience", "Fans", "Fans should hear new music")),
@@ -2845,6 +2851,7 @@ describe("by hand", () => {
 
 		expect(hasAiCard(mixed, "audience")).toBe(true);
 		expect(screen(mixed, true).ownLabel).toBe(true);
+		expect(screen(mixed, true).rows).toBe(false);
 
 		// A card set aside is not on the screen.
 		const aside = setAside(
@@ -3108,5 +3115,53 @@ describe("laneLines", () => {
 			{ lane: "parts", texts: ["Music", "Shows"] },
 		]);
 		expect(laneLines([])).toEqual([]);
+	});
+});
+
+describe("applyNoteEdits", () => {
+	const three = () =>
+		["Fans", "Venues", "Press"].reduce(
+			(board, text) => addNote(board, "audience", text),
+			emptyBoard(),
+		);
+
+	it("edits the changed notes and removes an emptied one, each as its own Undo step", () => {
+		const board = three();
+		const [a, b] = board.cards.map((card) => card.id);
+
+		const next = applyNoteEdits(
+			board,
+			"audience",
+			{ [a]: "Fans of the band", [b]: " " },
+			false,
+		);
+
+		expect(next.cards.map((card) => card.text)).toEqual([
+			"Fans of the band",
+			"Press",
+		]);
+		expect(next.history.length).toBe(board.history.length + 2);
+		expect(undo(undo(next)).cards.map((card) => card.text)).toEqual([
+			"Fans",
+			"Venues",
+			"Press",
+		]);
+	});
+
+	it("leaves an emptied note and an unchanged one alone when it keeps empty ones", () => {
+		const board = three();
+		const [a, b] = board.cards.map((card) => card.id);
+
+		expect(
+			applyNoteEdits(board, "audience", { [a]: "Fans", [b]: "" }, true),
+		).toBe(board);
+	});
+});
+
+describe("laneFullOfRows", () => {
+	it("names Edit these and not Not this", () => {
+		expect(laneFullOfRows("Who it’s for")).toBe(
+			"“Who it’s for” is full. Choose “Edit these” and remove a note, then try again.",
+		);
 	});
 });

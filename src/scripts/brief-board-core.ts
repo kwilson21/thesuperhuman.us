@@ -24,12 +24,14 @@ import {
 	bringBack,
 	emptyBoard,
 	fitContext,
+	applyNoteEdits,
 	hasAiCard,
 	laneChanges,
 	laneChangesLine,
 	laneCount,
 	laneFull,
 	laneFullOfNotes,
+	laneFullOfRows,
 	laneLabels,
 	laneLimits,
 	lastAction,
@@ -38,6 +40,8 @@ import {
 	readBoardAnswer,
 	readReply,
 	readSavedBoards,
+	removeNote,
+	rowsLayout,
 	replyRefs,
 	savedBoards,
 	sendRequest,
@@ -161,6 +165,22 @@ export type BriefBoardCore = BriefBoardHandle & {
 	tryOpenAdd(lane: Lane): boolean;
 	tryAddNote(lane: Lane, text: string): boolean;
 	tryBringBack(id: string): boolean;
+	/** Whether the lane's plain rows are being edited together ("Edit these" until "Done"). */
+	editing(lane: Lane): boolean;
+	/** Starts editing a by-hand lane's notes; the id of the first note, which takes focus, or null when there is nothing to edit. */
+	beginEditing(lane: Lane): string | null;
+	/**
+	 * Applies the texts of the lane's notes (by id), each change its own Undo step. Only "done" removes a note whose text is
+	 * empty, and ends editing; "enter" applies and stays; "leave" (the visitor goes to another step) applies and ends
+	 * editing. A blank field changes nothing for "enter" and "leave".
+	 */
+	commitEdits(
+		lane: Lane,
+		texts: Readonly<Record<string, string>>,
+		how: "done" | "enter" | "leave",
+	): void;
+	/** Removes a note at once; where focus goes: the next note, else the one before, else "add" (and editing ends). */
+	removeRow(lane: Lane, id: string): string;
 	/** Undoes the visitor's last action; what it undid, and the open cards Undo withdrew to keep a list within its limit. */
 	undoLast(): { label: string; withdrawn: BoardCard[] } | null;
 	undoLabel(): string | null;
@@ -231,6 +251,14 @@ export function createBriefBoardCore(
 	// Lists the visitor tried to add to, and set-aside cards they tried to bring back, while the list was full: each says
 	// why (laneFull) until there is room. Add and Bring back are never disabled, so the reason comes with the press.
 	const fullTried = new Set<string>();
+	// The lanes whose plain rows are being edited together, by path and lane.
+	const editingLanes = new Set<string>();
+
+	const notesOf = (lane: Lane) =>
+		board().cards.filter(
+			(card) => card.lane === lane && card.status === "wrote",
+		);
+
 	const tried = (key: string) => `${options.path()}:${key}`;
 
 	const board = (): Board => (boards[options.path()] ??= emptyBoard());
@@ -473,13 +501,18 @@ export function createBriefBoardCore(
 	}
 
 	/**
-	 * Why a full lane cannot take a note: a lane that holds only the visitor's own notes has no card to set aside, whether
-	 * the AI is on or off, so it says to remove a note; a lane with an AI card also names "Not this".
+	 * Why a full lane cannot take a note: a lane that holds only the visitor's own notes has no card to set aside, so it
+	 * says to remove a note, naming "Edit these" where the notes are plain rows (by hand); a lane with an AI card also names
+	 * "Not this".
 	 */
 	const fullSentence = (lane: Lane) => {
 		const label = laneLabels[options.path()][lane];
 
-		return hasAiCard(board(), lane) ? laneFull(label) : laneFullOfNotes(label);
+		if (hasAiCard(board(), lane)) return laneFull(label);
+
+		return rowsLayout(byHand(), board(), lane)
+			? laneFullOfRows(label)
+			: laneFullOfNotes(label);
 	};
 
 	/** What the visitor sees of a lane's list when it is full and they tried to add. */
@@ -580,6 +613,47 @@ export function createBriefBoardCore(
 			change(next);
 
 			return true;
+		},
+		editing(lane) {
+			const key = tried(lane);
+
+			if (!editingLanes.has(key)) return false;
+
+			if (rowsLayout(byHand(), board(), lane) && notesOf(lane).length)
+				return true;
+			editingLanes.delete(key);
+
+			return false;
+		},
+		beginEditing(lane) {
+			const first = notesOf(lane)[0];
+
+			if (!first || !rowsLayout(byHand(), board(), lane)) return null;
+			editingLanes.add(tried(lane));
+			render();
+
+			return first.id;
+		},
+		commitEdits(lane, texts, how) {
+			const next = applyNoteEdits(board(), lane, texts, how !== "done");
+
+			if (how !== "enter") editingLanes.delete(tried(lane));
+
+			if (next !== board()) change(next);
+			else render();
+		},
+		removeRow(lane, id) {
+			const notes = notesOf(lane);
+			const at = notes.findIndex((note) => note.id === id);
+			const near = notes[at + 1] ?? notes[at - 1];
+
+			change(removeNote(board(), id));
+
+			if (near) return near.id;
+			editingLanes.delete(tried(lane));
+			render();
+
+			return "add";
 		},
 		undoLabel: () => lastAction(board()),
 		undoLast() {

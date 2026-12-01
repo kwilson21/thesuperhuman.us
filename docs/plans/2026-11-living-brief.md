@@ -125,9 +125,20 @@ by hand while the outline's AI is turned off or has stopped asking (a limit, thr
 - The status line is empty in a lane with no card the AI made. In a lane that has one (the AI stopped part-way), it
   keeps the one sentence that says the outline stopped, so the visitor knows why nothing new arrives.
 - A card the visitor wrote shows no "Your note" label in a lane where every card is the visitor's own. Such a note is a
-  compact row: its text on the left, Edit and Remove on the right (under the text on a narrow screen), a hairline
-  between rows and no box around each note. A newly added note gets no accent edge or border colour, only the short
-  fade-in (not with reduced motion); the AI-on boxed cards keep their new-card outline.
+  plain row: its text, a hairline between rows and no box around each note, and no Edit or Remove of its own. A newly
+  added note gets no accent edge or border colour, only the short fade-in (not with reduced motion); the AI-on boxed
+  cards keep their new-card outline and their own actions, and so does a lane that mixes AI cards with notes.
+- One "Edit these" for the list (owner decision 2026-12-01, in conversation; he asked "Same thing for the edit and remove
+  buttons, why repeat things like that?" and chose "B, one Edit for the list (Recommended)"). It sits in the lane's
+  controls row beside Undo (accessible name "Edit these notes") and is shown when the lane has a note. Choosing it turns
+  each row into a field in the by-hand style, full width, holding the note with "Remove" at its right inner edge
+  (accessible name `Remove “<note>”`); each field is labelled "Note 1 of 3", under the lane's question. The button becomes
+  "Done" ("Done editing notes"); the Add field stays. Done applies every changed text (an emptied field removes its note);
+  Enter in a field applies the changed texts and stays; Remove removes the note at once. Each applied change is one Undo
+  step. Leaving the step applies the typed texts as an open editor's words are applied (a blank field changes nothing),
+  so nothing typed is dropped. Focus: "Edit these" goes to the first field, Done to "Edit these", and Remove to the next
+  field, else the one before, else the Add field. The full-list sentence there is "“Pages” is full. Choose “Edit these”
+  and remove a note, then try again.", since Remove is not on screen until then.
 
 | Lane | Website | Web app | Workflow |
 |---|---|---|---|

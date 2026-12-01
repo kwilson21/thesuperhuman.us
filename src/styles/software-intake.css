@@ -115,5 +115,17 @@
 .software-intake .board-cards-rows .board-card-actions{flex:0 0 auto;margin-left:auto;margin-right:-.625rem}
 .software-intake .board-cards-rows .board-editor{flex:1 1 100%;order:3;padding-bottom:.5rem}
 .software-intake .board-cards-rows .board-card.is-new{border-color:var(--rule)}
+/* "Edit these": each row's text becomes a field in the by-hand style (one bordered control, Remove at its right inner edge),
+   one under the other across the column. Outside edit mode the row field is hidden and the rows show only their text. */
+.software-intake .board-cards-rows.is-editing{gap:.5rem}
+.software-intake .board-cards-rows.is-editing .board-card+.board-card{border-top:0}
+.software-intake .board-row-field{flex:1 1 100%;display:flex;align-items:center;border:1px solid var(--field-border);border-radius:3px;background:var(--paper)}
+.software-intake .board-row-field[hidden]{display:none}
+.software-intake .board-row-field:has(input:focus-visible){outline:2px solid var(--accent);outline-offset:4px}
+.software-intake .board-row-field input{flex:1 1 auto;min-width:0;min-height:44px;font-size:1rem;border:0;border-radius:0;background:transparent;text-overflow:ellipsis}
+@supports selector(:has(*)){.software-intake .board-row-field input:focus-visible{outline-color:transparent}}
+.software-intake .board-row-field button{flex:0 0 auto;min-height:44px;min-width:44px;margin-right:.5rem;padding-inline:.5rem;text-align:center;text-decoration:underline;text-underline-offset:.2em;cursor:pointer;font-size:.9rem}
+.software-intake .board-row-field button:focus-visible{outline-offset:-4px}
+@media (hover:hover) and (pointer:fine){.software-intake .board-row-field:hover{border-color:var(--muted)}.software-intake .board-row-field button:hover{color:var(--accent)}}
 @media (hover:hover) and (pointer:fine){.software-intake .board-editor-inline:hover{border-color:var(--muted)}}
 @media (hover:hover) and (pointer:fine){.software-intake :is(.board-controls,.board-card-actions,.board-editor-actions,.board-aside) button:not(:disabled):hover,.software-intake .board-add:not(:disabled):hover{color:var(--accent)}}
