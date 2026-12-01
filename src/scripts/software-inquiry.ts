@@ -595,8 +595,8 @@ export function setupSoftwareInquiry(
 
 				origin.className = "review-outline-origin";
 				// An answered question reads as it did on its lane screen.
-				// A no-break space keeps the dot with the origin when the line wraps.
-				origin.textContent = `\u00a0· ${item.answer && item.origin === "kept" ? "You answered" : originLabels[item.origin]}`;
+				// The space after the dot does not break, so a wrapped line starts with "· origin" and never ends on the dot.
+				origin.textContent = ` ·\u00a0${item.answer && item.origin === "kept" ? "You answered" : originLabels[item.origin]}`;
 				// Each item with its lane, as the outline is grouped on its screens ("Pages: Shows").
 				entry.appendChild(
 					document.createTextNode(
@@ -607,7 +607,7 @@ export function setupSoftwareInquiry(
 
 				if (item.answer)
 					entry.appendChild(
-						document.createTextNode(` · Your answer: ${item.answer}`),
+						document.createTextNode(` ·\u00a0Your answer: ${item.answer}`),
 					);
 				items.appendChild(entry);
 			}

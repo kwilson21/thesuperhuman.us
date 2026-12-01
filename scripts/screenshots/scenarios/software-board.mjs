@@ -806,7 +806,7 @@ export default {
 				},
 			);
 
-			// "Skip these, no AI outline": the four screens leave the plan, no outline is sent, and the review can bring it back.
+			// "Skip these, no AI outline": the three screens leave the plan, no outline is sent, and the review can bring it back.
 			await shot(
 				"skipped",
 				"The review after skipping the outline, with Add the outline back",

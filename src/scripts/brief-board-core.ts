@@ -478,8 +478,14 @@ export function createBriefBoardCore(
 	}
 
 	/** What the visitor sees of a lane's list when it is full and they tried to add. */
-	const fullSentence = (label: string) =>
-		byHand() ? laneFullByHand(label) : laneFull(label);
+	// A lane that holds only the visitor's own notes has no "Not this" to name; one with an AI card keeps both ways.
+	const fullSentence = (lane: Lane) => {
+		const label = laneLabels[options.path()][lane];
+
+		return byHand() && !hasAiCard(board(), lane)
+			? laneFullByHand(label)
+			: laneFull(label);
+	};
 
 	const fullNote = (lane: Lane) => {
 		if (laneCount(board(), lane) < laneLimits[lane]) {
@@ -488,9 +494,7 @@ export function createBriefBoardCore(
 			return "";
 		}
 
-		return fullTried.has(tried(lane))
-			? fullSentence(laneLabels[options.path()][lane])
-			: "";
+		return fullTried.has(tried(lane)) ? fullSentence(lane) : "";
 	};
 
 	const fullNoteFor = (card: BoardCard) => {
@@ -500,9 +504,7 @@ export function createBriefBoardCore(
 			return "";
 		}
 
-		return fullTried.has(tried(card.id))
-			? fullSentence(laneLabels[options.path()][card.lane])
-			: "";
+		return fullTried.has(tried(card.id)) ? fullSentence(card.lane) : "";
 	};
 
 	/** A leave of the lane on screen: what it held applies, and what it lists is what the visitor has seen. */

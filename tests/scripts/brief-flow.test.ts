@@ -2563,6 +2563,31 @@ it("names only controls by hand has when a list is full, and keeps the AI senten
 	expect(core.fullNote("audience")).not.toContain("Not this");
 });
 
+it("keeps the sentence that names Not this by hand in a full lane that holds cards the AI made, for Add and Bring back", async () => {
+	await boardSetup("website");
+	fill("purpose", ANSWER);
+	await readAnswers([
+		said("audience", "Fans", "Fans should hear new music"),
+		said("audience", "Bookers", "see upcoming shows near them"),
+		said("audience", "Press", "join the mailing list"),
+	]);
+	const audience = laneLabels.website.audience;
+	toggleSuggestions();
+	expect(core.byHand()).toBe(true);
+	expect(core.tryOpenAdd("audience")).toBe(false);
+	expect(core.fullNote("audience")).toBe(laneFull(audience));
+	expect(core.fullNote("audience")).toContain("Not this");
+
+	// A set-aside card cannot come back to the full list; the reason follows the same rule.
+	const fans = core.board().cards.find((card) => card.text === "Fans")!;
+	core.change(setAside(core.board(), fans.id));
+	expect(core.tryAddNote("audience", "Own note")).toBe(true);
+	expect(core.tryBringBack(fans.id)).toBe(false);
+
+	const aside = core.board().cards.find((card) => card.id === fans.id)!;
+	expect(core.fullNoteFor(aside)).toBe(laneFull(audience));
+});
+
 it.each([
 	["a limit", { status: 429, json: { reason: "limit" } }],
 	["the server switch", { status: 403, json: { reason: "off" } }],
@@ -2710,6 +2735,9 @@ it("lists only the three lanes in the review", async () => {
 	expect(outline).toBeDefined();
 	expect(groupAfter("Brief outline")).toContain("Fans");
 	expect(groupAfter("Brief outline")).not.toContain("A home for my band");
+	// The dot stays with the origin: an ordinary space before it, a no-break space after it.
+	expect(groupAfter("Brief outline")).toMatch(/ ·\u00a0\S/);
+	expect(groupAfter("Brief outline")).not.toMatch(/\u00a0·/);
 	expect(JSON.stringify(core.outline())).not.toContain("purpose");
 });
 

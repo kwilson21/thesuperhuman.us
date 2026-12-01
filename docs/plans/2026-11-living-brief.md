@@ -71,7 +71,7 @@ Every item is a card with a visible origin, in words and in outline, never colou
 Actions on a card: Keep, Edit, Not this (sets it aside), and on a question, Answer. Set-aside cards go to the lane's
 closed "Set aside" list with Bring back (an edited card comes back as edited). Each lane has "Add" for the visitor's own
 note. Add and Bring back are never disabled: on a full list they say why ("“Pages” is full. Use Not this on one of its
-cards, or remove a note, then try again."; by hand, where there are no cards, "“Audience” is full. Remove a note, then try again.") after the control and to screen readers. Undo's accessible name and tooltip
+cards, or remove a note, then try again."; in a lane that holds only the visitor's own notes (by hand), "“Audience” is full. Remove a note, then try again.") after the control and to screen readers. Undo's accessible name and tooltip
 say what it will undo; Ctrl or Cmd+Z inside a lane screen does the same.
 
 The review step lists the outline as it will be sent and, when a card read from the answers arrived in a lane after the
