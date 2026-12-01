@@ -41,11 +41,18 @@ const DEPOSIT_BLOCK =
 const OPEN_MSA =
 	"An open offer uses this agreement. Withdraw that offer first.";
 
-const OFFER_LOOKUP =
-	/SELECT \* FROM software_offers WHERE request_id=\? AND status='sent'/;
+/** The request's offers, as every action reads them (`readRequestOffers`). */
+const OFFERS_READ =
+	/SELECT \* FROM software_offers WHERE request_id=\? ORDER BY version DESC/;
 
-const DEPOSIT_CHECK = /^SELECT 1 FROM software_invoices WHERE offer_id=\?/;
-const MSA_USE = /^SELECT 1 FROM software_offers o JOIN owner_requests r/;
+/** The offer's invoices, as abandon reads them to decide on its deposits (`readOfferDeposits`). */
+const DEPOSIT_CHECK =
+	/^SELECT milestone_index,kind,status,refunded_at FROM software_invoices/;
+
+/** The offers that reuse an agreement as their MSA, as end reads them (`readMsaUse`). */
+const MSA_USE =
+	/^SELECT o\.status,r\.status AS request_status,p\.offer_id AS project_offer_id FROM software_offers o JOIN owner_requests r/;
+
 const SIGNATURE_INSERT = /INSERT INTO software_agreement_signatures/;
 const ABANDON_BATCH = /UPDATE software_agreements SET status='abandoned'/;
 const END_BATCH = /UPDATE software_agreements SET ended_at/;
@@ -164,7 +171,7 @@ describe("POST /api/owner/requests/[id]/agreement", () => {
 		async (_name, sc, body) => {
 			const record = await run(
 				AGREEMENT,
-				owner(sc, body, failing(OFFER_LOOKUP)),
+				owner(sc, body, failing(OFFERS_READ)),
 			);
 
 			expect(seen(record)).toEqual({
@@ -656,11 +663,11 @@ describe("PUT /api/owner/requests/[id]/agreement-attachments", () => {
 		});
 	});
 
-	it("answers a failed read of the request after a refused batch 500, logged once", async () => {
+	it("answers a failed read of the request (read just before the batch) 500, logged once", async () => {
 		const record = await run(
 			UPLOAD,
 			uploadCase(rows.softwareRequest("r1", { status: "withdrawn" }), {
-				...failing(/^SELECT kind FROM owner_requests/),
+				...failing(/^SELECT kind,status FROM owner_requests/),
 			}),
 		);
 
@@ -795,7 +802,7 @@ describe("GET /api/owner/agreements/[id]/file", () => {
 			"the agreement query",
 			/FROM software_agreements a JOIN software_agreement_clients/,
 		],
-		["the artifact query", /SELECT \* FROM software_agreement_artifacts/],
+		["the artifact query", /FROM software_agreement_artifacts WHERE/],
 	])(
 		"answers a failed read (%s) 500 with its sentence, logged once (B2)",
 		async (_name, on) => {

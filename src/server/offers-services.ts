@@ -12,6 +12,11 @@ import type { AgreementDetails, Contractor } from "../lib/agreement-fields";
 import type { AgreementTemplate } from "../lib/agreement-templates";
 import { sendAudioMessage } from "../lib/audio-resend";
 import type { OfferTerms } from "../lib/software-offers";
+import {
+	livePacketPreflight,
+	type PreflightModule,
+} from "./agreement-services";
+import { preflightPacket } from "./flows/agreement-packet";
 import type { MailSettings } from "./rules/software-request";
 import {
 	AudioBucket,
@@ -19,6 +24,7 @@ import {
 	type MailMessage,
 	MailRefused,
 	MailUncertain,
+	MusicDb,
 } from "./services";
 
 // ---- mail ----
@@ -236,21 +242,15 @@ export class AgreementPreflight extends Context.Service<
 	}
 >()("site/AgreementPreflight") {}
 
-/** The preflight's module: loaded only when a send preflights a packet, as the route has always loaded it. */
-type PreflightModule = Pick<
-	typeof import("../lib/agreement-pdf"),
-	"preflightAgreementPacket" | "PreflightReadFailed"
->;
-
 /**
- * `preflightAgreementPacket` (src/lib/agreement-pdf.ts) with the request's env, which it reads D1 and R2 through itself
- * (converting its insides is the signing area's work). A packet that reuses an MSA imports that MSA's signed copy from R2,
- * so with no AUDIO binding it fails with OffersStorageMissing before the module is loaded (#313). A rejection the
- * preflight's read wrapper marks (`PreflightReadFailed`) is PacketReadFailed; any other is PacketNotReady.
+ * The packet flow's preflight (`preflightPacket`, src/server/flows/agreement-packet.ts) with the request's env, which the
+ * renderer reads the reused MSA's copy and the attachments through. A packet that reuses an MSA imports that MSA's signed
+ * copy from R2, so with no AUDIO binding it fails with OffersStorageMissing before the module is loaded (#313). A read
+ * that rejected (the reused MSA's row, or one the renderer marks) is PacketReadFailed; anything else is PacketNotReady.
  */
 export const liveAgreementPreflight = (
 	env: Env,
-	load: () => Promise<PreflightModule> = () => import("../lib/agreement-pdf"),
+	load?: () => Promise<PreflightModule>,
 ) =>
 	Context.make(AgreementPreflight, {
 		check: (packet) =>
@@ -258,25 +258,19 @@ export const liveAgreementPreflight = (
 				if (packet.reusedMsaId && !env.AUDIO)
 					return yield* Effect.fail(new OffersStorageMissing());
 
-				const pdf = yield* Effect.tryPromise({
-					try: load,
-					catch: () => new PacketNotReady(),
-				});
-
-				yield* Effect.tryPromise({
-					try: () =>
-						pdf.preflightAgreementPacket(
-							env,
-							packet.terms,
-							packet.details,
-							packet.contractor,
-							[...packet.templates],
-							packet.reusedMsaId,
-						),
-					catch: (failure) =>
-						failure instanceof pdf.PreflightReadFailed
-							? new PacketReadFailed({ failure: failure.failure })
-							: new PacketNotReady(),
-				});
+				yield* preflightPacket(packet).pipe(
+					// SAFETY: the offers route preflights only once `bindingsOrUnavailable` found its database.
+					Effect.provideService(MusicDb, env.MUSIC_DB as D1Database),
+					Effect.provideContext(livePacketPreflight(env, load)),
+					Effect.catchTags({
+						PreflightReadRejected: (rejected) =>
+							Effect.fail(new PacketReadFailed({ failure: rejected.failure })),
+						AgreementStoreFailed: (rejected) =>
+							Effect.fail(new PacketReadFailed({ failure: rejected.failure })),
+						PreflightNotLoaded: () => Effect.fail(new PacketNotReady()),
+						PacketNotRendered: () => Effect.fail(new PacketNotReady()),
+						PreflightRefused: () => Effect.fail(new PacketNotReady()),
+					}),
+				);
 			}),
 	});

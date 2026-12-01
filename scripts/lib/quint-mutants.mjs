@@ -205,7 +205,7 @@ export const publicationMutants = {
 };
 
 // verification/agreement-link.qnt: the archive link's issue (cooldown, executed lookup, the guarded batch) and its single
-// redeem before expiry (src/server/flows/agreement-link.ts, src/lib/agreement-access.ts completeAgreementLink). Module name
+// redeem before expiry (src/server/flows/agreement-link.ts, src/server/flows/signing-redeem.ts). Module name
 // -> the property its change must break.
 export const agreementLinkMutants = {
 	agreementLinkNoGuard: { property: "oneIssuePerWindow" },
@@ -291,6 +291,14 @@ export const briefCopyMutants = {
 	briefCopyIgnoreClosed: { property: "closedNeverClaimed" },
 	briefCopyNoClaim: { property: "everySendClaimed" },
 	briefCopyFinalUnguarded: { property: "finalOnlyOwn" },
+};
+
+// verification/market-refresh.qnt: refreshing the market research on a schedule, with the owner's ask, use and discard
+// (docs/plans/2026-11-market-refresh.md). Module name -> the property its change must break.
+export const refreshMutants = {
+	refreshClearAnyAsk: { property: "askNeverLost" },
+	refreshDiscardAll: { property: "newerKept" },
+	refreshAcceptLatest: { property: "acceptedWasShown" },
 };
 
 // Every model the driver runs: the file, the modules that must keep every property, the mutants, the equivalent
@@ -471,5 +479,13 @@ export const models = [
 		equivalents: [],
 		exhaustive: [],
 		samples: "100000",
+	},
+	{
+		file: "verification/market-refresh.qnt",
+		current: ["refresh"],
+		mutants: refreshMutants,
+		equivalents: [],
+		exhaustive: ["refresh"],
+		samples: "20000",
 	},
 ];

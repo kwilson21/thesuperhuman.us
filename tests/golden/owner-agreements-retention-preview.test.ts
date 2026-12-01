@@ -135,9 +135,7 @@ const cases: Case[] = [
 	{
 		name: "the eligibility query fails",
 		...world(one()),
-		failures: [
-			{ on: /SELECT a\.\* FROM software_agreements a/, message: "d1 down" },
-		],
+		failures: [{ on: /^SELECT id,kind,offer_id,msa_id,/, message: "d1 down" }],
 		steps: [owner()],
 	},
 	{ name: "an empty JSON object has no action", ...world(), steps: [act({})] },
@@ -858,7 +856,7 @@ const cases: Case[] = [
 		...world(one()),
 		failures: [
 			{
-				on: /external_signature_details_json FROM software_projects/,
+				on: /^SELECT request_id,external_signature_details_json FROM software_projects/,
 				message: "d1 down",
 			},
 		],
@@ -878,7 +876,12 @@ const cases: Case[] = [
 	{
 		name: "the orphan reference check fails",
 		...world({ r2: { [attachmentKey("lost")]: { body: PDF } } }),
-		failures: [{ on: /SELECT 1 WHERE\s+EXISTS/, message: "d1 down" }],
+		failures: [
+			{
+				on: /^SELECT object_key FROM software_agreement_attachments WHERE object_key=\?/,
+				message: "d1 down",
+			},
+		],
 		steps: [owner({ advanceMs: THIRTY_DAYS + 1 })],
 	},
 	{

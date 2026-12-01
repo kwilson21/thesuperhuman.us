@@ -370,7 +370,7 @@ Issuing a code makes the same three round trips with the same statements, whatev
 
 | Statement | Class |
 |---|---|
-| Allowance upsert (`countAllowance`, twice per request; the agreement link route counts through it too, and `reserveStudioAllowance` runs the same statements for the signing area's link issuance) | write of a computed value (a counter; the limit is compared in TypeScript, `takeAllowance`) |
+| Allowance upsert (`countAllowance`, twice per request; the archive and signing link routes count through it too) | write of a computed value (a counter; the limit is compared in TypeScript, `takeAllowance`) |
 | Allowance stale-window delete (`DELETE ... WHERE window_start<=?`, the first statement of that batch; it predates this change and is left as it is) | bulk clean-up by age that decides no outcome (the count and the limit are decided in TypeScript from the upsert's row) |
 | Issue, round trip 1: the address's projects; the address's code rows (`WHERE email=?`) | read |
 | Issue, round trip 2: one delete of the address's expired rows the sweep rule (`sweepCodes`) named from the rows it read, by `(nonce_hash, email)` and only while each is still expired and still holds the code that was read | write of computed values (a delete by key, guarded by the code read) |
@@ -597,7 +597,8 @@ off. The properties' "signed offer" is the agreement while it is client_signed o
   Turning it off is offered only while a signing request is between its read and its batch or a signing link is
   unredeemed; at any other moment it only makes the signing reads refuse, which a run gets by not taking them (the bias
   the audio models give their closing steps).
-- `linkRead`, `linkBatch`: the signing link (`issueAgreementLink`, `src/lib/agreement-access.ts:112-315`). The reads:
+- `linkRead`, `linkBatch`: the signing link (`issueAgreementLink`, `src/lib/agreement-access.ts:112-315`, now
+  `requestSigningLink`, `src/server/flows/signing-link.ts`). The reads:
   signing on, `getLinkedOffer` (the offer link live, the offer sent, the request open) and `at`; the allowances and
   Turnstile are not modelled. The batch: A4 (no link of the recipient and the offer issued in the 30 seconds before
   `at`, three ticks) and A1 (`liveSigningGuard`, 317-327: the offer sent, its offer link the one read and live, the
@@ -1195,6 +1196,20 @@ stateDiagram-v2
 **Why it has a model.** The old claim was one atomic statement that held every condition in its WHERE clause. The conversion reads the row and decides in a rule, so the claim becomes a read followed by a compare-and-set, which is the shape the plan's rule on order and timing names. `NoCas` and `CasSkipsOpen` are the two ways that conversion could go wrong silently: the first sends twice, the second sends for a request closed after the read.
 
 **What it does not cover.** The mail keys of a deployment (a delivery that never asks the provider records "failed" at once, the same path as a refusal here), the answers the route gives, and the 10-second limit of the provider's call (the model lets a delivery wait indefinitely between the claim and its record, which is the harder case). There is no Apalache run for it.
+
+## The market-refresh model
+
+File: `verification/market-refresh.qnt` (module `refresh`). The site searches for new market figures on a schedule or when the owner asks, and saves a proposal; the owner uses or discards it on `/owner/pricing` (docs/plans/2026-11-market-refresh.md). The code modelled is the run in `src/server/flows/market-refresh.ts`, the proposal store in `src/server/market-refresh-store.ts`, and the `ask`, `use` and `discard` actions of `src/pages/api/owner/pricing-refresh.ts`. The model treats the run's read of the ask and its delete as one step; in the code they are two KV calls, so an ask written between them is lost (one search not run until the owner asks again). KV has no compare-and-delete to close that gap.
+
+A run reads the owner's ask when it starts, saves its proposal (which replaces older ones) and then clears the ask only if it was made before the run started; an ask made during the run waits for the next one. A page shows the newest proposal with its id. Use these figures takes that id, is refused when the id is no longer stored (a newer search replaced it), and goes through the versioned save that `verification/pricing-save.qnt` covers; it then removes that id only. Discard removes that id only. Left out: whether a run searches (a pure rule over facts read first), search failures (a failed run saves nothing), and KV's delay (an ask read a few seconds late is served by the next day's run).
+
+**Properties** (`allProperties`): `askNeverLost` (an ask made while a run is going is not cleared by that run), `newerKept` (using or discarding a proposal never removes one newer than the page showed) and `acceptedWasShown` (the research only takes figures the owner was shown).
+
+| Mutant | The change | Breaks |
+|---|---|---|
+| `ClearAnyAsk` | A run clears the ask even when it was made after the run started | `askNeverLost` |
+| `DiscardAll` | Discard removes every stored proposal | `newerKept` |
+| `AcceptLatest` | Use these figures takes the newest stored proposal, not the one the page showed | `acceptedWasShown` |
 
 ## The golden corpus: what "request" and "background" mean
 

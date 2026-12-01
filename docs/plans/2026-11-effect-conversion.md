@@ -24,6 +24,11 @@ comes as early as the rules allow. Every area follows the Back-end rules in CLAU
   341) merged to `main` on 2026-11-16 as `a9f30919`; record `docs/prelaunch-qa-2026-11-16-offers-area.md`.
 - Converted: the studio sign-in routes (step 2: `studio/code.ts`, `session.ts`, `sign-out.ts`), a stack of two PRs (368
   and 370) merged to `main` on 2026-11-22 as `4330705d`; record `docs/prelaunch-qa-2026-11-22-signin-area.md`.
+- Converted: the signing and agreements area (step 3: the four client routes, both verify pages, the four owner
+  routes and the send preflight), in three landings the owner chose on 2026-11-23: #408 (`ffa80163`), #429
+  (`0085e26c`) and #438 (`ca4141b3`), the last merged on 2026-11-29; records
+  `docs/prelaunch-qa-2026-11-23-signing-landing-1.md`, `docs/prelaunch-qa-2026-11-29-signing-landing-2.md` and
+  `docs/prelaunch-qa-2026-11-29-signing-area.md`.
 - Not converted (counted on 2026-11-22 after step 2): 19 route files (21 of the 48 files under `src/pages/api` do not
   call `runRoute`, by `grep -L`; two of those need no conversion: `resume-approve.ts`, a redirect with no logic, and the
   publication route, which re-exports the converted OAuth route), 2 `.astro` pages that write (both `verify.astro`), 28
@@ -97,7 +102,8 @@ comes as early as the rules allow. Every area follows the Back-end rules in CLAU
    merged into `main` as one. The
    Quint model covers a resend during review, signing a withdrawn offer and countersign or abandon while offers change,
    extending `verification/discount-offers.qnt` where it already models them. Design:
-   `docs/plans/2026-11-signing-conversion.md` (proposed 2026-11-23, with three questions for the owner).
+   `docs/plans/2026-11-signing-conversion.md` (proposed 2026-11-23, with three questions for the owner). Converted
+   on 2026-11-29 in three landings (see the status above).
 4. **The discount, PRs 3 to 5.** Read and show the discount, the SOW fields with the send check, then the owner form.
    Between PR 4 and PR 5 the owner publishes a SOW template version with `{{sow.discount}}`. After PR 5 a discounted
    offer can be sent, and the signed agreement states the discount.
