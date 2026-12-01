@@ -64,7 +64,7 @@ const BY_HAND = {
 	},
 	questions: {
 		hint: "List anything you haven’t settled yet. It’s fine to leave this empty.",
-		placeholder: "Do we sell tickets on the site?",
+		placeholder: "Do we sell tickets online?",
 	},
 };
 
@@ -522,6 +522,41 @@ export default {
 
 					if (!(await screen.locator("[data-board-undo]").isVisible()))
 						throw new Error("Undo is not shown after a note");
+					await page.mouse.move(0, 0);
+				},
+			);
+
+			// A full list by hand: three notes fill the audience list, and the reason names only what the screen has.
+			await shot(
+				"byhand-full",
+				"The audience screen by hand with a full list: the reason without Not this, the field unfocused below the rows",
+				async (page) => {
+					const screen = await byHand(page, "audience");
+					const input = screen.locator("[data-lane-input]");
+
+					for (const note of ["Fans", "Venues", "Press"]) {
+						await input.fill(note);
+						await input.press("Enter");
+					}
+
+					await input.fill("Bookers");
+					await input.press("Enter");
+
+					const full = screen.locator("[data-lane-full]");
+
+					if (!(await full.isVisible()))
+						throw new Error("A full by-hand list does not say it is full");
+
+					const said = await full.innerText();
+
+					if (said.includes("Not this") || !said.includes("Remove a note"))
+						throw new Error(`The by-hand full sentence is wrong: ${said}`);
+
+					if ((await screen.locator(".board-card").count()) !== 3)
+						throw new Error("A fourth note was added to a full list");
+
+					// Focus off the field, so the capture shows it unfocused below the rows.
+					await input.evaluate((node) => node.blur());
 					await page.mouse.move(0, 0);
 				},
 			);

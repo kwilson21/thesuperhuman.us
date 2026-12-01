@@ -362,6 +362,7 @@ const SCENARIO_NAMES_BY_FILE = {
 	],
 	"src/components/BriefBoard.astro": ["software-board"],
 	"src/scripts/brief-board.ts": ["software-board"],
+	"src/scripts/brief-board-core.ts": ["software-board"],
 	"src/lib/brief-board.ts": ["software-board", "offer-board"],
 	"src/components/owner/OfferBoard.astro": ["offer-board"],
 	"src/scripts/offer-board.ts": ["offer-board"],

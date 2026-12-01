@@ -47,9 +47,13 @@
    however many arrive the screen never grows with them and Next stays where it is. */
 .software-intake .board-status{color:var(--muted);font-size:.875rem;line-height:1.5;min-height:1.5em;margin:.25rem 0 .5rem}
 /* The box is about three fifths of the screen's height, at most 34rem on a computer, so a 1280x800 screen shows four or five
-   cards. One neutral hairline below it, drawn as the column's width (the box's side margins only keep the cards' focus rings
-   from being clipped); the first card's own border is the edge above. */
-.software-intake .board-scroll{overflow-y:auto;max-height:min(34rem,60vh);max-height:min(34rem,60dvh);padding:.5rem .375rem;margin-inline:-.375rem;background:linear-gradient(var(--rule),var(--rule)) center bottom/calc(100% - .75rem) 1px no-repeat;overscroll-behavior:contain}
+   cards. One neutral hairline below it, the column's width (the box's side margins only keep the cards' focus rings from
+   being clipped); the first card's own border is the edge above. The line is a sticky last child, so it stays at the box's
+   bottom edge when cards overflow instead of being covered by a card. By hand the field's own border is the edge below the
+   rows, so the line keeps its space and is not drawn. */
+.software-intake .board-scroll{overflow-y:auto;max-height:min(34rem,60vh);max-height:min(34rem,60dvh);padding:.5rem .375rem 0;margin-inline:-.375rem;overscroll-behavior:contain}
+.software-intake .board-scroll::after{content:"";display:block;position:sticky;bottom:0;height:1px;margin-top:.5rem;background:var(--rule)}
+.software-intake .board-scroll.is-by-hand::after{background:none}
 .software-intake .board-controls{display:flex;flex-wrap:wrap;gap:0 1.25rem;margin-top:.5rem}
 .software-intake :is(.board-controls,.board-card-actions,.board-editor-actions,.board-aside,.board-links) button,.software-intake .board-add{min-height:44px;min-width:44px;text-align:start;text-decoration:underline;text-underline-offset:.2em;cursor:pointer;font-size:.9rem}
 .software-intake :is(.board-controls,.board-card-actions,.board-editor-actions,.board-aside,.board-links) button:disabled,.software-intake .board-add:disabled{opacity:.5;cursor:not-allowed}
@@ -88,7 +92,7 @@
 .software-intake .board-editor-inline{display:flex;align-items:center;border:1px solid var(--field-border);border-radius:3px;background:var(--paper)}
 .software-intake .board-editor-inline:has(input:focus-visible){outline:2px solid var(--accent);outline-offset:4px}
 .software-intake .board-editor-inline .intake-field{flex:1 1 auto;margin-top:0;min-width:0}
-.software-intake .board-editor-inline input{border:0;border-radius:0;background:transparent}
+.software-intake .board-editor-inline input{border:0;border-radius:0;background:transparent;text-overflow:ellipsis}
 @supports selector(:has(*)){.software-intake .board-editor-inline input:focus-visible{outline-color:transparent}}
 .software-intake .board-editor-inline .board-editor-actions{flex:0 0 auto;padding-inline:.25rem .5rem}
 .software-intake .board-editor-inline .board-editor-actions button{min-width:44px;text-align:center;padding-inline:.5rem}

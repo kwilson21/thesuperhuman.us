@@ -3,8 +3,10 @@
 Status: built. The design now lives in sections 1, 2 (rule 6) and 4 of `docs/plans/2026-11-living-brief.md`; this plan is
 kept as the record of how it was built.
 
-**Goal:** move the living brief's outline from a board beside the answer box to four lane screens inside the
-step-by-step brief at `/software/start`, and remove two wordy explanations.
+**Goal:** move the living brief's outline from a board beside the answer box to three lane screens inside the
+step-by-step brief at `/software/start`, and remove two wordy explanations. The first plan had a fourth, purpose
+screen; it was dropped (owner decision 2026-11-23, see "No purpose screen" in `docs/plans/2026-11-living-brief.md`), so the
+outline is three screens, audience, parts and questions.
 
 **Spec:** `docs/plans/2026-11-living-brief.md`, sections 1, 2 (rule 6) and 4 (approved by the owner on November 22,
 2026), which replaced the board beside the answer box that this plan started from.
@@ -93,8 +95,8 @@ adds a third (only the third appears until `leaveLane`).
 - Remove the footnote sentence for every path (page and `configureQuestions`), keeping "See example answers". Remove
   the board's explanation paragraph, the side column and its sticky layout, "Your brief so far", the pulse link, "Show
   the outline", "Pause the outline" and "Use the plain form".
-- Plans, with the outline in the brief: website `[0, 1, L1, L2, L3, L4, 7, 8, 3, 4, 5, 6]`, web app and workflow
-  `[0, 1, 2, L1, L2, L3, L4, 3, 4, 5, 6]`, where `L1` to `L4` are four new `data-step` sections in lane order. Without
+- Plans, with the outline in the brief: website `[0, 1, L1, L2, L3, 7, 8, 3, 4, 5, 6]`, web app and workflow
+  `[0, 1, 2, L1, L2, L3, 3, 4, 5, 6]`, where `L1` to `L3` are three new `data-step` sections in lane order. Without
   it (the server switch off, or after "Skip these, no AI outline") the plans are today's. The progress dots render for
   the longest plan and hide the rest, as today.
 - A lane screen: `h1` from `laneQuestions`, the hint, the status line (`laneChangesLine`, or "Reading your answers…"
@@ -105,7 +107,7 @@ adds a third (only the third appears until `leaveLane`).
   screen. The "Show updates" button and the pointer and focus holding are deleted.
 - Review step: the outline as it will be sent (as today), then, when `unseenFromAnswers` is not empty, "New since you
   last looked" with each card and a link to its lane screen. After a skip, a button "Add the outline back" restores the
-  four screens and the cards.
+  three screens and the cards.
 - Section 4 and section 6 for AI off, limits and failures; the existing status sentences are reused.
 - An old draft (review focus 3) is read without error: a saved `plain` flag means skipped; a saved step index beyond
   the plan opens the first written question.

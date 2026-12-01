@@ -29,6 +29,7 @@ import {
 	laneChangesLine,
 	laneCount,
 	laneFull,
+	laneFullByHand,
 	laneLabels,
 	laneLimits,
 	lastAction,
@@ -477,6 +478,9 @@ export function createBriefBoardCore(
 	}
 
 	/** What the visitor sees of a lane's list when it is full and they tried to add. */
+	const fullSentence = (label: string) =>
+		byHand() ? laneFullByHand(label) : laneFull(label);
+
 	const fullNote = (lane: Lane) => {
 		if (laneCount(board(), lane) < laneLimits[lane]) {
 			fullTried.delete(tried(lane));
@@ -485,7 +489,7 @@ export function createBriefBoardCore(
 		}
 
 		return fullTried.has(tried(lane))
-			? laneFull(laneLabels[options.path()][lane])
+			? fullSentence(laneLabels[options.path()][lane])
 			: "";
 	};
 
@@ -497,7 +501,7 @@ export function createBriefBoardCore(
 		}
 
 		return fullTried.has(tried(card.id))
-			? laneFull(laneLabels[options.path()][card.lane])
+			? fullSentence(laneLabels[options.path()][card.lane])
 			: "";
 	};
 

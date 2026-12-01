@@ -2912,7 +2912,7 @@ describe("nextExample", () => {
 		);
 
 		expect(nextExample("website", "questions", "see upcoming shows", [])).toBe(
-			"Do we sell tickets on the site?",
+			"Do we sell tickets online?",
 		);
 
 		expect(nextExample("website", "parts", "I want to show my work", [])).toBe(
@@ -2939,7 +2939,7 @@ describe("nextExample", () => {
 		expect(nextExample("webapp", "audience", verbs, [])).toBe("Customers");
 		expect(nextExample("webapp", "parts", verbs, [])).toBe("Sign in");
 		expect(nextExample("workflow", "parts", verbs, [])).toBe(
-			"Check the inbox for new requests",
+			"Check the inbox for requests",
 		);
 
 		for (const lists of Object.values(byHandExamples))
@@ -3004,6 +3004,13 @@ describe("nextExample", () => {
 					),
 				).toBe(closing);
 			}
+	});
+
+	it("keeps every example and closing prompt short enough for a phone field", () => {
+		for (const lists of Object.values(byHandExamples))
+			for (const { examples, closing } of Object.values(lists))
+				for (const text of [closing, ...examples.map(([example]) => example)])
+					expect(text.length).toBeLessThanOrEqual(30);
 	});
 
 	it("keeps em-dashes out of every example and closing prompt", () => {

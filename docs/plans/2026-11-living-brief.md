@@ -71,7 +71,7 @@ Every item is a card with a visible origin, in words and in outline, never colou
 Actions on a card: Keep, Edit, Not this (sets it aside), and on a question, Answer. Set-aside cards go to the lane's
 closed "Set aside" list with Bring back (an edited card comes back as edited). Each lane has "Add" for the visitor's own
 note. Add and Bring back are never disabled: on a full list they say why ("“Pages” is full. Use Not this on one of its
-cards, or remove a note, then try again.") after the control and to screen readers. Undo's accessible name and tooltip
+cards, or remove a note, then try again."; by hand, where there are no cards, "“Audience” is full. Remove a note, then try again.") after the control and to screen readers. Undo's accessible name and tooltip
 say what it will undo; Ctrl or Cmd+Z inside a lane screen does the same.
 
 The review step lists the outline as it will be sent and, when a card read from the answers arrived in a lane after the
@@ -136,13 +136,13 @@ prompt. It is recomputed after every add, edit, remove and undo, and when the sc
 |---|---|---|
 | Website / `audience` | Fans who want show dates \| band, music, fan, shows, gig, tour, concert; Venues that book us \| band, venue, gig, booking; New customers; Returning customers; Press and bloggers; Partners and suppliers | Another person or group |
 | Website / `parts` | Shows \| shows, gig, tour, concert; Music \| music, band, song, album; Shop \| shop, sell, merch, product; Mailing list \| mailing, newsletter, subscriber; Booking \| booking, appointment, reserve, reservation; Photos \| photo, gallery, portfolio; Menu \| menu, restaurant, cafe, bakery, food; Home; About; Services; Contact; Prices; Questions and answers | Another page |
-| Website / `questions` | Do we sell tickets on the site? \| ticket, shows, gig, concert; Who will add new show dates? \| shows, gig, tour; Who will write the text?; Do we have photos to use?; Do we need a mailing list sign-up?; Should people be able to pay on the site? | Another open question |
+| Website / `questions` | Do we sell tickets online? \| ticket, shows, gig, concert; Who will add new show dates? \| shows, gig, tour; Who will write the text?; Do we have photos to use?; Do we need a mailing list?; Can people pay on the site? | Another open question |
 | Web app / `audience` | Front-desk staff \| desk, reception, clinic, salon, appointment; Customers; Staff; Managers; Admins | Another kind of user |
 | Web app / `parts` | Book an appointment \| booking, appointment, schedule; Search past orders \| purchase; Sign in; Add a new record; Search and filter; Get a reminder; Export a report | Another thing people can do |
-| Web app / `questions` | Do people need to sign in?; Who can see what?; Does it need to work on a phone?; Where does the data live today? | Another open question |
+| Web app / `questions` | Do people need to sign in?; Who can see what?; Should it work on a phone?; Where is the data kept today? | Another open question |
 | Workflow / `audience` | Office manager; Sales team; Bookkeeper; The owner | Another person or role |
-| Workflow / `parts` | Copy new orders into the spreadsheet \| spreadsheet; Check the inbox for new requests; Enter the details into the system; Send a confirmation email; Tell the team it’s done | Another step |
-| Workflow / `questions` | Who approves a refund? \| refund, payment, invoice; What happens when something is missing?; Which tools have to stay?; How often does this happen? | Another open question |
+| Workflow / `parts` | Copy orders to the spreadsheet \| spreadsheet; Check the inbox for requests; Enter details in the system; Send a confirmation email; Tell the team it’s done | Another step |
+| Workflow / `questions` | Who approves a refund? \| refund, payment, invoice; What if something is missing?; Which tools have to stay?; How often does this happen? | Another open question |
 
 The status line while the outline is retrying after a failed update says "The outline couldn’t update just now. Trying
 again shortly." only while a retry is in fact coming; a request in flight says "Reading your answers…".

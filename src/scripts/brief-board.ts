@@ -1,4 +1,4 @@
-// The outline's four lane screens in the page (docs/plans/2026-11-living-brief.md). Each is one step of the brief: the
+// The outline's three lane screens in the page (docs/plans/2026-11-living-brief.md). Each is one step of the brief: the
 // lane's question, its cards, Add, its set-aside list, Undo and "Skip these, no AI outline". What a reply may change, when
 // the page asks and what is saved are in src/scripts/brief-board-core.ts and src/lib/brief-board.ts; this file draws the
 // screens from them, handles the visitor's actions and keeps one promise: every card is drawn in place, a card's node is
@@ -310,6 +310,7 @@ export function setupBriefBoard(options: BriefBoardOptions): BriefBoardHandle {
 			parts.editor.classList.toggle("board-editor-inline", screen.fieldOpen);
 			parts.editorLabel.classList.toggle("sr-only", screen.fieldOpen);
 			parts.list.classList.toggle("board-cards-rows", !screen.ownLabel);
+			parts.region.classList.toggle("is-by-hand", screen.fieldOpen);
 
 			// Says why a note cannot be added, once the visitor has tried.
 			const full = core.fullNote(lane);

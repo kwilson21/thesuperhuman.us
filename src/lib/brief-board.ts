@@ -181,12 +181,12 @@ export const byHandExamples: Record<SoftwarePath, Record<Lane, ExampleList>> = {
 		},
 		questions: {
 			examples: [
-				ex("Do we sell tickets on the site?", "ticket, shows, gig, concert"),
+				ex("Do we sell tickets online?", "ticket, shows, gig, concert"),
 				ex("Who will add new show dates?", "shows, gig, tour"),
 				ex("Who will write the text?"),
 				ex("Do we have photos to use?"),
-				ex("Do we need a mailing list sign-up?"),
-				ex("Should people be able to pay on the site?"),
+				ex("Do we need a mailing list?"),
+				ex("Can people pay on the site?"),
 			],
 			closing: "Another open question",
 		},
@@ -218,8 +218,8 @@ export const byHandExamples: Record<SoftwarePath, Record<Lane, ExampleList>> = {
 			examples: [
 				ex("Do people need to sign in?"),
 				ex("Who can see what?"),
-				ex("Does it need to work on a phone?"),
-				ex("Where does the data live today?"),
+				ex("Should it work on a phone?"),
+				ex("Where is the data kept today?"),
 			],
 			closing: "Another open question",
 		},
@@ -236,9 +236,9 @@ export const byHandExamples: Record<SoftwarePath, Record<Lane, ExampleList>> = {
 		},
 		parts: {
 			examples: [
-				ex("Copy new orders into the spreadsheet", "spreadsheet"),
-				ex("Check the inbox for new requests"),
-				ex("Enter the details into the system"),
+				ex("Copy orders to the spreadsheet", "spreadsheet"),
+				ex("Check the inbox for requests"),
+				ex("Enter details in the system"),
 				ex("Send a confirmation email"),
 				ex("Tell the team it\u2019s done"),
 			],
@@ -247,7 +247,7 @@ export const byHandExamples: Record<SoftwarePath, Record<Lane, ExampleList>> = {
 		questions: {
 			examples: [
 				ex("Who approves a refund?", "refund, payment, invoice"),
-				ex("What happens when something is missing?"),
+				ex("What if something is missing?"),
 				ex("Which tools have to stay?"),
 				ex("How often does this happen?"),
 			],
@@ -2012,6 +2012,10 @@ export function addNoteIn<L extends string>(
 /** What the page says when a list is full and the visitor tries to add to it or bring a card back to it. */
 export const laneFull = (label: string) =>
 	`“${label}” is full. Use “Not this” on one of its cards, or remove a note, then try again.`;
+
+/** The same, by hand: there are no cards, so the only way to make room is to remove a note. */
+export const laneFullByHand = (label: string) =>
+	`“${label}” is full. Remove a note, then try again.`;
 
 /** What Undo would undo, for its label; null when there is nothing. */
 export const lastAction = <L extends string>(board: Board<L>) =>

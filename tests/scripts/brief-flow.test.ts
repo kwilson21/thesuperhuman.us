@@ -2545,6 +2545,24 @@ it("is by hand while the AI is off or has stopped, and not while it is on, retry
 	expect(core.byHand()).toBe(false);
 });
 
+it("names only controls by hand has when a list is full, and keeps the AI sentence with the AI on", async () => {
+	await boardSetup("website");
+	const audience = laneLabels.website.audience;
+	expect(core.byHand()).toBe(false);
+	expect(laneFull(audience)).toContain("Not this");
+
+	toggleSuggestions();
+	expect(core.byHand()).toBe(true);
+
+	for (let n = 1; n <= 3; n++)
+		expect(core.tryAddNote("audience", `Person ${n}`)).toBe(true);
+	expect(core.tryOpenAdd("audience")).toBe(false);
+	expect(core.fullNote("audience")).toBe(
+		`\u201c${audience}\u201d is full. Remove a note, then try again.`,
+	);
+	expect(core.fullNote("audience")).not.toContain("Not this");
+});
+
 it.each([
 	["a limit", { status: 429, json: { reason: "limit" } }],
 	["the server switch", { status: 403, json: { reason: "off" } }],
