@@ -78,7 +78,8 @@ and tooltip say what it will undo; Ctrl or Cmd+Z inside a lane screen does the s
 The review step lists the outline as it will be sent and, when a card read from the answers arrived in a lane after the
 visitor last left it, a group "New since you last looked". Both show one line for each lane that has items, in lane order:
 the lane's name in the muted colour, then the items' texts joined by commas ("Pages: Music, Shows"), with no origin
-labels, as one list item for each lane. Each has one Edit after it; the group's Edit opens the first lane screen, in plan
+labels, as one list item for each lane. The questions lane lists one question to a line with the visitor's answer after it
+(muted, no "Your answer" label), so no answer is lost and no comma follows a question mark. Each has one Edit after it; the group's Edit opens the first lane screen, in plan
 order, holding a new card (owner decisions 2026-12-01, in conversation: one Edit, "B, one Edit (Recommended)", and after
 "why repeat "From your answers"?", "B, one line per section (Recommended)"). What the owner sees of the brief keeps each
 item's origin. Next is never blocked.

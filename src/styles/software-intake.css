@@ -88,6 +88,8 @@
 .software-intake .review-outline{list-style:disc;margin:0 0 .25rem 1.1rem;white-space:normal}
 .software-intake .review-outline li{margin:.15rem 0}
 .software-intake .review-outline-lane{color:var(--muted)}
+.software-intake .review-outline-questions{list-style:none;margin:0;padding:0}
+.software-intake .review-outline-answer{color:var(--muted)}
 /* A new card is outlined in the accent all round for a moment, then settles to the field edge. */
 .software-intake .board-card.is-new{border-color:var(--accent)}
 @media (prefers-reduced-motion:no-preference){

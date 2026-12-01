@@ -2388,16 +2388,33 @@ export function readBriefOutline(raw: RawValue, answers: string): OutlineRead {
 	};
 }
 
-/** The review's outline lines (a stored purpose item has no screen and no line): one for each lane that has items, in lane order, with the items' texts in the order given. */
+/**
+ * The review's outline lines (a stored purpose item has no screen and no line): one for each lane that has items, in lane
+ * order, with the items in the order given. A lane of short names (`oneLine`) reads on one line joined by commas; the
+ * questions lane lists each question on its own line with the visitor's answer after it, so no answer is lost and no
+ * comma follows a question mark.
+ */
 export function laneLines(
-	items: readonly { readonly lane: StoredLane; readonly text: string }[],
-): { readonly lane: Lane; readonly texts: readonly string[] }[] {
+	items: readonly {
+		readonly lane: StoredLane;
+		readonly text: string;
+		readonly answer?: string;
+	}[],
+): {
+	readonly lane: Lane;
+	readonly oneLine: boolean;
+	readonly items: readonly { readonly text: string; readonly answer: string }[];
+}[] {
 	return LANES.flatMap((lane) => {
-		const texts = items.flatMap((item) =>
-			item.lane === lane ? [item.text] : [],
+		const inLane = items.flatMap((item) =>
+			item.lane === lane
+				? [{ text: item.text, answer: item.answer ?? "" }]
+				: [],
 		);
 
-		return texts.length ? [{ lane, texts }] : [];
+		return inLane.length
+			? [{ lane, oneLine: lane !== "questions", items: inLane }]
+			: [];
 	});
 }
 

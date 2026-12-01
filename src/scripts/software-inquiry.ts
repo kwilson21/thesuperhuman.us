@@ -590,7 +590,39 @@ export function setupSoftwareInquiry(
 				label.className = "review-outline-lane";
 				label.textContent = `${laneLabels[path()][line.lane]}: `;
 				entry.appendChild(label);
-				entry.appendChild(document.createTextNode(line.texts.join(", ")));
+
+				if (line.oneLine) {
+					entry.appendChild(
+						document.createTextNode(
+							line.items.map((item) => item.text).join(", "),
+						),
+					);
+				} else {
+					// Each question on its own line, its answer after it in the muted colour.
+					const questions = document.createElement("ul");
+
+					questions.className = "review-outline-questions";
+					questions.setAttribute("role", "list");
+
+					for (const item of line.items) {
+						const question = document.createElement("li");
+
+						question.appendChild(document.createTextNode(item.text));
+
+						if (item.answer) {
+							const answer = document.createElement("span");
+
+							answer.className = "review-outline-answer";
+							answer.textContent = ` ${item.answer}`;
+							question.appendChild(answer);
+						}
+
+						questions.appendChild(question);
+					}
+
+					entry.appendChild(questions);
+				}
+
 				ul.appendChild(entry);
 			}
 

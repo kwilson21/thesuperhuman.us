@@ -3111,10 +3111,43 @@ describe("laneLines", () => {
 				{ lane: "parts", text: "Shows" },
 			]),
 		).toEqual([
-			{ lane: "audience", texts: ["Fans"] },
-			{ lane: "parts", texts: ["Music", "Shows"] },
+			{
+				lane: "audience",
+				oneLine: true,
+				items: [{ text: "Fans", answer: "" }],
+			},
+			{
+				lane: "parts",
+				oneLine: true,
+				items: [
+					{ text: "Music", answer: "" },
+					{ text: "Shows", answer: "" },
+				],
+			},
 		]);
 		expect(laneLines([])).toEqual([]);
+	});
+
+	it("lists the questions lane one item to a line, each with the visitor's answer", () => {
+		expect(
+			laneLines([
+				{
+					lane: "questions",
+					text: "Do we sell tickets online?",
+					answer: "Yes",
+				},
+				{ lane: "questions", text: "Who will write the text?" },
+			]),
+		).toEqual([
+			{
+				lane: "questions",
+				oneLine: false,
+				items: [
+					{ text: "Do we sell tickets online?", answer: "Yes" },
+					{ text: "Who will write the text?", answer: "" },
+				],
+			},
+		]);
 	});
 });
 

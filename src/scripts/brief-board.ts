@@ -116,7 +116,11 @@ export function setupBriefBoard(options: BriefBoardOptions): BriefBoardHandle {
 	// Whether the screens were last drawn by hand; the first drawing sets the fields up for whichever it is.
 	let wasByHand: boolean | undefined;
 
-	const core = createBriefBoardCore({ ...options, onRender: render });
+	const core = createBriefBoardCore({
+		...options,
+		onRender: render,
+		typedNotes: (lane) => rowTexts(lane),
+	});
 
 	const currentAnswers = () => answerText(options.answers(), options.path());
 

@@ -8,6 +8,8 @@ import {
 } from "~/scripts/brief-board-core";
 import {
 	BOARD_STORAGE_KEY,
+	answerCard,
+	keepCard,
 	laneChanges,
 	laneFull,
 	laneLabels,
@@ -195,6 +197,8 @@ async function setup(
 		interpret: (body: string, signal: AbortSignal) => Promise<InterpretAnswer>;
 		// The page's board refuses to leave a lane screen with words it cannot add; the core alone has no editors.
 		leaveField?: (core: BriefBoardCore) => boolean;
+		// What the page's fields hold for a lane's notes while they are edited together.
+		typedNotes?: (lane: string) => Record<string, string>;
 	},
 ) {
 	form = Object.assign(new Node(), { elements: [] });
@@ -447,6 +451,7 @@ async function setup(
 					core = createBriefBoardCore({
 						...options,
 						interpret: board.interpret,
+						typedNotes: board.typedNotes,
 					});
 
 					const { leaveField } = board;
@@ -2851,6 +2856,84 @@ it("lists the outline as one line for each lane, in lane order, with no origin t
 	]);
 	expect(groupAfter("Brief outline")).not.toMatch(/From your answers|·/);
 	expect(buttonsIn(reviewRows()[at + 1])).toHaveLength(1);
+});
+
+it("lists the questions lane one question to a line, an answer after its question, and the other lanes on one line", async () => {
+	await boardSetup("website");
+	fill("purpose", ANSWER);
+
+	await readAnswers([
+		FIRST_REPLY[0],
+		said("parts", "Music", "hear new music"),
+		said("parts", "Shows", "see upcoming shows near them"),
+		{
+			ref: "",
+			lane: "questions",
+			text: "Do we sell tickets online?",
+			basis: "suggested",
+			reason: "Shows sell tickets",
+		},
+		{
+			ref: "",
+			lane: "questions",
+			text: "Who will write the text?",
+			basis: "suggested",
+			reason: "Someone has to",
+		},
+	]);
+
+	const ask = (text: string) =>
+		core.board().cards.find((card) => card.text === text)!.id;
+
+	core.change(
+		answerCard(
+			core.board(),
+			ask("Do we sell tickets online?"),
+			"Yes, through Bandcamp",
+		),
+	);
+	core.change(keepCard(core.board(), ask("Who will write the text?")));
+	toReview();
+
+	const at = reviewRows().findIndex(
+		(node) => node.textContent === "Brief outline",
+	);
+
+	const lines = reviewRows()[at + 1].children[0].children;
+
+	// Audience and pages stay one line each, joined by commas.
+	expect(textOf(lines[0])).toBe(`${laneLabels.website.audience}: Fans`);
+	expect(textOf(lines[1])).toBe(`${laneLabels.website.parts}: Music, Shows`);
+
+	// Questions: the lane's name once, then a list item for each question, the answer after its question.
+	const [label, list] = lines[2].children;
+
+	expect(textOf(label)).toBe(`${laneLabels.website.questions}: `);
+	expect(list.children.map(textOf)).toEqual([
+		"Do we sell tickets online? Yes, through Bandcamp",
+		"Who will write the text?",
+	]);
+	expect(groupAfter("Brief outline")).not.toContain("Your answer");
+	expect(groupAfter("Brief outline")).not.toContain("?, ");
+});
+
+it("applies the notes typed in Edit these when the AI turning on ends the rows", async () => {
+	await boardSetup("website", {
+		...route,
+		typedNotes: () =>
+			Object.fromEntries(noteIds("audience").map((id) => [id, `Typed ${id}`])),
+	});
+	toggleSuggestions();
+	expect(core.tryAddNote("audience", "Fans")).toBe(true);
+	expect(core.tryAddNote("audience", "Venues")).toBe(true);
+	core.beginEditing("audience");
+	const ids = noteIds("audience");
+
+	// Turning suggestions back on draws the notes as cards: what the fields held is kept, not dropped.
+	toggleSuggestions();
+	expect(core.byHand()).toBe(false);
+	expect(core.editing("audience")).toBe(false);
+	expect(listed("audience")).toEqual(ids.map((id) => `Typed ${id}`));
 });
 
 it("lists only the three lanes in the review", async () => {

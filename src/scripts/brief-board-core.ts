@@ -110,6 +110,8 @@ export type BoardCoreOptions = {
 	readonly aiEnabled: () => boolean;
 	/** Turns suggestions off, as the answers' "Turn off" does. */
 	readonly turnOffAi: () => void;
+	/** What the page's fields hold for a lane's notes while they are edited together, by note id. */
+	readonly typedNotes?: (lane: Lane) => Readonly<Record<string, string>>;
 	/** Sends one request; tests and the scripted preview replace it. */
 	readonly interpret?: (
 		body: string,
@@ -515,6 +517,25 @@ export function createBriefBoardCore(
 			: laneFullOfNotes(label);
 	};
 
+	/**
+	 * A lane being edited whose plain rows have ended (the AI came on, or its notes went) applies what the fields hold, as
+	 * leaving the step does, before it is drawn again: nothing typed is dropped.
+	 */
+	function settleEditing() {
+		for (const lane of LANES) {
+			const key = tried(lane);
+
+			if (!editingLanes.has(key)) continue;
+
+			if (rowsLayout(byHand(), board(), lane) && notesOf(lane).length) continue;
+			editingLanes.delete(key);
+			const typed = options.typedNotes?.(lane);
+			const next = typed ? applyNoteEdits(board(), lane, typed, true) : board();
+
+			if (next !== board()) change(next);
+		}
+	}
+
 	/** What the visitor sees of a lane's list when it is full and they tried to add. */
 	const fullNote = (lane: Lane) => {
 		if (laneCount(board(), lane) < laneLimits[lane]) {
@@ -694,6 +715,8 @@ export function createBriefBoardCore(
 			schedule();
 		},
 		aiChanged() {
+			settleEditing();
+
 			if (!options.aiEnabled()) stopAsking();
 			// Turned back on: the reply dropped while it was off is asked for again, though nothing was written since.
 			else forgetSent();
