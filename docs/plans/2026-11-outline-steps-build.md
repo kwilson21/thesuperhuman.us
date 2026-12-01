@@ -6,7 +6,10 @@ kept as the record of how it was built.
 **Goal:** move the living brief's outline from a board beside the answer box to three lane screens inside the
 step-by-step brief at `/software/start`, and remove two wordy explanations. The first plan had a fourth, purpose
 screen; it was dropped (owner decision 2026-11-23, see "No purpose screen" in `docs/plans/2026-11-living-brief.md`), so the
-outline is three screens, audience, parts and questions.
+outline is three screens, audience, parts and questions. The link first built as "Skip these, no AI outline" (it took
+the screens out of the plan, with "Add the outline back" on the review) became "Write these myself" on 2026-12-01, which
+does what "Turn off" does (owner decision, in conversation: "fix the things not blocking"); see
+`docs/plans/2026-11-living-brief.md`.
 
 **Spec:** `docs/plans/2026-11-living-brief.md`, sections 1, 2 (rule 6) and 4 (approved by the owner on November 22,
 2026), which replaced the board beside the answer box that this plan started from.
@@ -20,7 +23,7 @@ one commit per task. The route, the model call, the limits and what is stored on
 - `CLAUDE.md` in full. In particular: no em-dashes in copy; browser code stays plain TypeScript and imports only the
   modules `tests/helpers/browser-modules.ts` allows; `src/lib/brief-board.ts` stays pure and reads fields with
   `src/lib/fields.ts`; no ratchets, baselines or disabled lint findings.
-- Copy is exactly what section 1 of the design gives (headings, hints, "Skip these, no AI outline", "Add the outline back",
+- Copy is exactly what section 1 of the design gives (headings, hints, "Write these myself",
   "Reading your answers…", "New since you last looked"). Any other new visitor-facing sentence is listed in the task's
   report so the owner can approve it.
 - New UI uses the existing intake classes and tokens (`intake-*`, `board-card*`, `site-button`); no new colours, fonts
@@ -34,10 +37,10 @@ one commit per task. The route, the model call, the limits and what is stored on
    lane on screen changes or leaves; other lanes update; the review step lists unseen cards read from the answers.
 2. The visitor deletes the sentence a kept card quotes: the card stays, and the brief sends without the server's
    refusal.
-3. A draft restored from localStorage that was saved by the old page (no last-seen lists, a `plain` flag, a step index
+3. A draft restored from localStorage that was saved by the old page (no last-seen lists, a `plain` flag that now means the outline's AI is off, a step index
    from the old plan): it opens on a valid step with its cards intact.
-4. "Skip these, no AI outline" on the third lane screen, then Back: the visitor lands on the last written question,
-   the dots count drops by four, and no request is sent afterwards.
+4. "Write these myself" on the third lane screen, then Back: the screens stay in the plan, the screen is drawn by hand,
+   the dots count does not change, and no request is sent afterwards.
 5. A lane at its limit when Undo or "Bring back" adds a card: the existing "is full" sentence still appears after the
    control.
 
@@ -97,23 +100,22 @@ adds a third (only the third appears until `leaveLane`).
   the outline", "Pause the outline" and "Use the plain form".
 - Plans, with the outline in the brief: website `[0, 1, L1, L2, L3, 7, 8, 3, 4, 5, 6]`, web app and workflow
   `[0, 1, 2, L1, L2, L3, 3, 4, 5, 6]`, where `L1` to `L3` are three new `data-step` sections in lane order. Without
-  it (the server switch off, or after "Skip these, no AI outline") the plans are today's. The progress dots render for
+  it (the server switch off) the plans are today's. The progress dots render for
   the longest plan and hide the rest, as today.
 - A lane screen: `h1` from `laneQuestions`, the hint, the status line (`laneChangesLine`, or "Reading your answers…"
   while a request waits or is in flight, in a `role="status"` element), the cards in a list with a bounded height that
-  scrolls inside, Add, the lane's set-aside list, Undo, and "Skip these, no AI outline". Card markup and actions are
+  scrolls inside, Add, the lane's set-aside list, Undo, and "Write these myself". Card markup and actions are
   the existing template's.
 - Requests per section 4; replies per section 2 rule 6, calling `leaveLane` whenever the step changes away from a lane
   screen. The "Show updates" button and the pointer and focus holding are deleted.
 - Review step: the outline as it will be sent (as today), then, when `unseenFromAnswers` is not empty, "New since you
-  last looked" with each card and a link to its lane screen. After a skip, a button "Add the outline back" restores the
-  three screens and the cards.
+  last looked" with each card and a link to its lane screen. 
 - Section 4 and section 6 for AI off, limits and failures; the existing status sentences are reused.
-- An old draft (review focus 3) is read without error: a saved `plain` flag means skipped; a saved step index beyond
+- An old draft (review focus 3) is read without error: a saved `plain` flag means the outline's AI is off; a saved step index beyond
   the plan opens the first written question.
 - Privacy page: only where it says the outline sits beside the answers.
-- `brief-flow.test.ts`: the new plans and dot counts for each path, skip and add back, review focus 3, 4 and 5.
+- `brief-flow.test.ts`: the new plans and dot counts for each path, Write these myself, review focus 3, 4 and 5.
 - Screenshot scenario: each lane screen for the website path at both sizes, a go-back-and-edit run showing the
-  changed line, the review step with "New since you last looked", and the skipped state.
+  changed line, the review step with "New since you last looked", and the screen after Write these myself.
 - Run `pnpm run build`, then `REQUIRE_CLIENT_BUNDLE=1 pnpm test`, then the `hallmark audit` on `/software/start`
   (`docs/design-standard.md`); defects are fixed, design-choice findings are listed in the report.

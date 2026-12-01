@@ -487,8 +487,8 @@ export type LaneScreen = {
 	readonly placeholder: string;
 	/** Whether the answer field is open on the screen, with an "Add" button, instead of behind the lane's "Add" link. */
 	readonly fieldOpen: boolean;
-	/** Whether "Skip these, no AI outline" is offered. */
-	readonly skipLink: boolean;
+	/** Whether "Write these myself" is offered. */
+	readonly writeLink: boolean;
 	/** Whether Undo is on the screen (with the AI on it always is, disabled when there is nothing to undo). */
 	readonly undoShown: boolean;
 	/** Whether a card the visitor wrote says "Your note": not in a lane where every card is the visitor's own, by hand. */
@@ -515,7 +515,7 @@ export function laneScreen(input: {
 			hint: laneCount(board, lane) ? LANE_HINT : LANE_HINT_EMPTY,
 			placeholder: "",
 			fieldOpen: false,
-			skipLink: true,
+			writeLink: true,
 			undoShown: true,
 			ownLabel: true,
 		};
@@ -530,7 +530,7 @@ export function laneScreen(input: {
 			board.cards.filter((card) => card.lane === lane).map((card) => card.text),
 		),
 		fieldOpen: true,
-		skipLink: false,
+		writeLink: false,
 		undoShown: undoLabel !== null,
 		ownLabel: hasAiCard(board, lane),
 	};
@@ -2422,9 +2422,10 @@ const savedCardFields = {
 
 export type SavedBoards = {
 	readonly boards: Partial<Record<SoftwarePath, Board>>;
-	readonly paused: boolean;
-	readonly plain: boolean;
 };
+
+/** The boards read back, and whether an old page saved them with the outline stopped ("plain" or "paused"). */
+export type ReadBoards = SavedBoards & { readonly stopped: boolean };
 
 /** The most set-aside cards a saved board keeps (the newest); older ones may be offered again after a reload. */
 export const ASIDE_SAVED_MAX = 200;
@@ -2441,7 +2442,7 @@ function savedCards(board: Board) {
 	);
 }
 
-/** What a page saves: each path's cards, and whether the outline is stopped (a page saves "plain" for a skipped outline, "paused" from before it). */
+/** What a page saves: each path's cards and the lists the visitor has seen. */
 export const savedBoards = (saved: SavedBoards) => ({
 	boards: Object.fromEntries(
 		Object.entries(saved.boards).map(([path, board]) => [
@@ -2452,8 +2453,6 @@ export const savedBoards = (saved: SavedBoards) => ({
 			},
 		]),
 	),
-	paused: saved.paused,
-	plain: saved.plain,
 });
 
 /**
@@ -2485,7 +2484,7 @@ function readSeen(raw: RawValue): Board["seen"] {
  * The boards read back from storage, which anything may have written: each path's cards that are well formed (a lane's
  * cards over its limit, repeated ids and anything else left out), with no request in flight and nothing to undo.
  */
-export function readSavedBoards(raw: RawValue): SavedBoards {
+export function readSavedBoards(raw: RawValue): ReadBoards {
 	const boards: Partial<Record<SoftwarePath, Board>> = {};
 
 	for (const path of ["website", "webapp", "workflow"] as const) {
@@ -2560,7 +2559,7 @@ export function readSavedBoards(raw: RawValue): SavedBoards {
 
 	return {
 		boards,
-		paused: ownField(raw, "paused") === true,
-		plain: ownField(raw, "plain") === true,
+		stopped:
+			ownField(raw, "paused") === true || ownField(raw, "plain") === true,
 	};
 }

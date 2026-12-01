@@ -2,9 +2,9 @@
 // the visitor's actions do, what is sent) are in src/lib/brief-board.ts; this file keeps what the rules cannot:
 //   - which screen is showing (a lane screen, a written question, or any other step) and so which lane a reply may not
 //     change: the lane on screen only receives new cards, and what the reply held back applies when the visitor leaves it;
-//   - one request at a time, after a pause in writing, at most REQUESTS_PER_PAGE per page, none while the outline is
-//     skipped or its AI is off, and none on the steps that are not written questions or lane screens;
-//   - the saved boards, whether the visitor skipped the outline, and the one line each lane screen shows;
+//   - one request at a time, after a pause in writing, at most REQUESTS_PER_PAGE per page, none while the outline's
+//     AI is off, and none on the steps that are not written questions or lane screens;
+//   - the saved boards and the one line each lane screen shows;
 //   - which "is full" reasons to show.
 // src/scripts/brief-board.ts draws the lane screens from it.
 import {
@@ -104,12 +104,14 @@ export type BoardCoreOptions = {
 	readonly startPass: (renew?: boolean) => Promise<boolean>;
 	/** Whether AI suggestions are on (the answers' "Turn off" switch). */
 	readonly aiEnabled: () => boolean;
+	/** Turns suggestions off, as the answers' "Turn off" does. */
+	readonly turnOffAi: () => void;
 	/** Sends one request; tests and the scripted preview replace it. */
 	readonly interpret?: (
 		body: string,
 		signal: AbortSignal,
 	) => Promise<InterpretAnswer>;
-	/** Called after any change the review or the draft should see: the cards, or whether the outline is skipped. */
+	/** Called after any change the review or the draft should see: the cards. */
 	readonly onChange?: () => void;
 	/** Called when the lane screens should be drawn again: a change, or a new status line. */
 	readonly onRender?: () => void;
@@ -124,22 +126,18 @@ export type BriefBoardHandle = {
 	pathChanged(): void;
 	answersChanged(): void;
 	aiChanged(): void;
-	/** What goes with the brief: undefined when the outline is skipped or holds nothing to send. */
+	/** What goes with the brief: undefined when the outline holds nothing to send. */
 	outline(): OutlineItem[] | undefined;
 	/** The open cards read from the answers that their lane has not shown the visitor, for the review. */
 	unseen(): BoardCard[];
-	/** Whether the visitor skipped the outline. */
-	skipped(): boolean;
-	/** "Skip these, no AI outline": leaves the lane on screen, stops asking and sends no outline. */
-	skip(): void;
-	/** "Add the outline back": asks again, and the cards the visitor had are back. */
-	addBack(): void;
+	/** "Write these myself": what "Turn off" does, and the lane on screen is drawn by hand. */
+	writeMyself(): void;
 	/** The brief was sent: the saved boards are forgotten. */
 	sent(): void;
 	/**
 	 * Called before the visitor leaves a lane screen (the page's board only, which has the editors): words left in an open
 	 * editor are applied as if confirmed, and every card editor is closed. False when a note could not be added (the list is
-	 * full), in which case the screen stays and says why. Never refuses once the outline is skipped.
+	 * full), in which case the screen stays and says why.
 	 */
 	leaveField?(): boolean;
 };
@@ -150,7 +148,7 @@ export type BriefBoardCore = BriefBoardHandle & {
 	change(next: Board): void;
 	/**
 	 * Whether the lane screens work by hand: the outline's AI is turned off or has stopped asking (a limit, three failures,
-	 * the server switch). Not while the visitor has skipped the outline, whose screens are then out of the plan.
+	 * the server switch).
 	 */
 	byHand(): boolean;
 	/** The line under a lane screen's hint. */
@@ -217,9 +215,7 @@ export function createBriefBoardCore(
 
 	const boards: Partial<Record<SoftwarePath, Board>> = { ...saved.boards };
 
-	// An old page saved "paused" and "plain": both stopped the outline, and this page has one way to do that.
-	let skipped = saved.plain || saved.paused,
-		where: Where = "other",
+	let where: Where = "other",
 		stopped = "",
 		failures = 0,
 		// After a failure, no request before this time, however the visitor writes (the back-off).
@@ -239,15 +235,15 @@ export function createBriefBoardCore(
 
 	const board = (): Board => (boards[options.path()] ??= emptyBoard());
 	const currentAnswers = () => answerText(options.answers(), options.path());
-	const paused = () => skipped || !options.aiEnabled();
+	const paused = () => !options.aiEnabled();
 	const render = () => options.onRender?.();
-	const byHand = () => !skipped && (!options.aiEnabled() || stopped !== "");
+	const byHand = () => !options.aiEnabled() || stopped !== "";
 
 	const persist = () => {
 		try {
 			localStorage.setItem(
 				BOARD_STORAGE_KEY,
-				JSON.stringify(savedBoards({ boards, paused: false, plain: skipped })),
+				JSON.stringify(savedBoards({ boards })),
 			);
 		} catch {
 			/* Storage is optional. */
@@ -270,7 +266,6 @@ export function createBriefBoardCore(
 
 	const canAsk = () =>
 		where !== "other" &&
-		!skipped &&
 		options.aiEnabled() &&
 		!stopped &&
 		requests < REQUESTS_PER_PAGE &&
@@ -432,7 +427,7 @@ export function createBriefBoardCore(
 				delete lastSent[path];
 			}
 		} catch {
-			// An aborted request (a skip, another path) was never answered, so it is asked again later.
+			// An aborted request (turning the AI off, another path) was never answered, so it is asked again later.
 			delete lastSent[path];
 
 			if (!controller.signal.aborted) failures++;
@@ -518,6 +513,13 @@ export function createBriefBoardCore(
 		);
 		persist();
 		render();
+	}
+
+	// An old page saved "paused" or "plain" for a stopped outline. This page has one switch for that, the suggestions'
+	// "Turn off", so it is thrown now and the flag is not saved again.
+	if (saved.stopped) {
+		options.turnOffAi();
+		persist();
 	}
 
 	return {
@@ -625,29 +627,13 @@ export function createBriefBoardCore(
 			schedule();
 		},
 		outline() {
-			if (skipped) return undefined;
 			const items = briefOutline(board(), currentAnswers());
 
 			return items.length ? items : undefined;
 		},
-		unseen: () => (skipped ? [] : unseenFromAnswers(board(), currentAnswers())),
-		skipped: () => skipped,
-		skip() {
-			const lane = laneOf(where);
-			skipped = true;
-			where = "other";
-			stopAsking();
-
-			// The reply held for the lane is dropped, not applied: the outline is paused.
-			if (lane) leave(lane);
-			else persist();
-		},
-		addBack() {
-			skipped = false;
-			// The reply dropped at the skip is asked for again, though nothing was written since.
-			forgetSent();
-			persist();
-			schedule();
+		unseen: () => unseenFromAnswers(board(), currentAnswers()),
+		writeMyself() {
+			options.turnOffAi();
 		},
 		sent() {
 			stopAsking();

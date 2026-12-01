@@ -103,7 +103,6 @@ const href = (path: string) =>
       <section data-step="6" hidden>
         <h1 tabindex="-1">Ready to send?</h1>
         <div class="intake-review"><dl data-review></dl></div>
-        {boardEnabled && <p class="board-links"><button type="button" data-outline-add-back hidden>Add the outline back</button></p>}
         {available ? <div class="cf-turnstile" data-sitekey={siteKey}></div> : <p class="intake-unavailable">This preview isn’t connected to delivery yet. You can try every step; sending is unavailable.</p>}
         <p data-form-error="turnstileToken" hidden></p>
         {boardEnabled && <p data-form-error="outline" hidden></p>}

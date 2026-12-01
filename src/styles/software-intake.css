@@ -58,12 +58,11 @@
    widths while every tap area stays at least 44px wide and tall. The group's negative margin keeps its first label's text on
    the text edge, and a right-aligned group (note rows, the set-aside list) takes it on the end. */
 .software-intake .board-controls{display:flex;flex-wrap:wrap;margin:.5rem 0 0 -.625rem}
-.software-intake :is(.board-controls,.board-card-actions,.board-editor-actions,.board-aside,.board-links) button,.software-intake .board-add{min-height:44px;min-width:44px;text-decoration:underline;text-underline-offset:.2em;cursor:pointer;font-size:.9rem}
-.software-intake :is(.board-controls,.board-card-actions,.board-editor-actions,.board-aside,.board-links) button:disabled,.software-intake .board-add:disabled{opacity:.5;cursor:not-allowed}
+.software-intake :is(.board-controls,.board-card-actions,.board-editor-actions,.board-aside) button,.software-intake .board-add{min-height:44px;min-width:44px;text-decoration:underline;text-underline-offset:.2em;cursor:pointer;font-size:.9rem}
+.software-intake :is(.board-controls,.board-card-actions,.board-editor-actions,.board-aside) button:disabled,.software-intake .board-add:disabled{opacity:.5;cursor:not-allowed}
 .software-intake .board-add{text-align:start}
-.software-intake :is(.board-controls,.board-card-actions,.board-editor-actions,.board-aside,.board-links) button{padding-inline:.625rem;text-align:center}
+.software-intake :is(.board-controls,.board-card-actions,.board-editor-actions,.board-aside) button{padding-inline:.625rem;text-align:center}
 .software-intake .board-scroll:not([hidden])+.board-add{margin-top:.5rem}
-.software-intake .board-links{margin:.75rem 0 0 -.625rem;font-size:.875rem}
 .software-intake .board-cards{list-style:none;margin:0;padding:0;display:grid;gap:.4rem}
 .software-intake .board-why{color:var(--muted);font-size:.875rem}.software-intake .board-full{margin:.25rem 0 .5rem}.software-intake .board-empty{color:var(--muted);font-size:.875rem}
 .software-intake .board-card{border:1px solid var(--field-border);border-radius:3px;padding:.5rem .65rem .1rem;background:var(--paper);min-width:0}
@@ -115,5 +114,4 @@
 .software-intake .board-cards-rows .board-editor{flex:1 1 100%;order:3;padding-bottom:.5rem}
 .software-intake .board-cards-rows .board-card.is-new{border-color:var(--rule)}
 @media (hover:hover) and (pointer:fine){.software-intake .board-editor-inline:hover{border-color:var(--muted)}}
-@media (hover:hover) and (pointer:fine){.software-intake :is(.board-controls,.board-card-actions,.board-editor-actions,.board-aside,.board-links) button:not(:disabled):hover,.software-intake .board-add:not(:disabled):hover{color:var(--accent)}}
-@media print{.software-intake .board-links{display:none!important}}
+@media (hover:hover) and (pointer:fine){.software-intake :is(.board-controls,.board-card-actions,.board-editor-actions,.board-aside) button:not(:disabled):hover,.software-intake .board-add:not(:disabled):hover{color:var(--accent)}}

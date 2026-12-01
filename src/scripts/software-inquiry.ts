@@ -255,11 +255,10 @@ export function setupSoftwareInquiry(
 		return isSoftwarePath(value) ? value : "workflow";
 	};
 
-	// Set once the outline is set up, below: the plan depends on whether the visitor skipped it.
+	// Set once the outline is set up, below: the plan has the lane screens only when the outline is on the page.
 	let briefBoard: BriefBoardHandle | null = null;
 
-	const plan = (): readonly number[] =>
-		briefPlan(path(), briefBoard !== null && !briefBoard.skipped());
+	const plan = (): readonly number[] => briefPlan(path(), briefBoard !== null);
 
 	const last = () => plan().length - 1;
 
@@ -336,7 +335,7 @@ export function setupSoftwareInquiry(
 				JSON.stringify({
 					answers: { ...payload(false), ...kept, ...answers },
 					step,
-					// The screen by its data-step: the plan changes when the outline is skipped or added back.
+					// The screen by its data-step, which does not depend on the plan's order.
 					section: plan()[step],
 					outlineScreens: OUTLINE_SCREENS,
 					submissionId,
@@ -515,14 +514,15 @@ export function setupSoftwareInquiry(
 					answers: writtenAnswers,
 					startPass,
 					aiEnabled: () => suggestions.isEnabled(),
+					turnOffAi: () => suggestions.turnOff(),
 					onChange: () => {
 						if (step === last()) renderSummary();
 					},
 				})
 			: null;
 
-	// Back to the screen the draft was left on, now that the plan is known. One that the plan no longer has (a lane screen
-	// of a skipped outline, or an index past the end) opens the first written question.
+	// Back to the screen the draft was left on, now that the plan is known. One that the plan does not have (an index
+	// past the end) opens the first written question.
 	if (resumeAt !== undefined) {
 		const at = plan().indexOf(resumeAt);
 
@@ -666,11 +666,6 @@ export function setupSoftwareInquiry(
 			list.appendChild(dt);
 			list.appendChild(dd);
 		}
-
-		// After a skip, the outline can come back from here.
-		const addBack = form.querySelector<HTMLElement>("[data-outline-add-back]");
-
-		if (addBack) addBack.hidden = !briefBoard?.skipped();
 	}
 
 	function showStep(index: number, focus = true) {
@@ -868,24 +863,12 @@ export function setupSoftwareInquiry(
 			continueStep();
 		}),
 	);
-	// "Skip these, no AI outline": the lane screens leave the plan and the visitor goes on to the step after them.
+	// "Write these myself": the same switch as "Turn off", so the lane screens stay and the screen is drawn by hand.
 	form
-		.querySelectorAll<HTMLButtonElement>("[data-board-skip]")
+		.querySelectorAll<HTMLButtonElement>("[data-board-write]")
 		.forEach((button) =>
-			button.addEventListener("click", () => {
-				const after = plan()[laneIndex(LANES[LANES.length - 1]) + 1];
-
-				briefBoard?.skip();
-				showStep(plan().indexOf(after));
-			}),
+			button.addEventListener("click", () => briefBoard?.writeMyself()),
 		);
-	// "Add the outline back" (on the review, after a skip): the screens and the cards return, and the visitor stays on the review.
-	form
-		.querySelector<HTMLButtonElement>("[data-outline-add-back]")
-		?.addEventListener("click", () => {
-			briefBoard?.addBack();
-			showStep(plan().indexOf(6));
-		});
 	form.addEventListener("keydown", (event) => {
 		if (
 			(event.ctrlKey || event.metaKey) &&

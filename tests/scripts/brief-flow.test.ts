@@ -308,10 +308,7 @@ async function setup(
 
 	if (board) {
 		for (const i of [9, 10, 11])
-			steps[i].nodes["[data-board-skip]"] = new Node();
-		form.nodes["[data-outline-add-back]"] = Object.assign(new Node(), {
-			hidden: true,
-		});
+			steps[i].nodes["[data-board-write]"] = new Node();
 	}
 
 	form.querySelector = (selector: string): Node | null => {
@@ -347,7 +344,7 @@ async function setup(
 
 		if (selector === "[data-skip]") return skips;
 
-		if (selector === "[data-board-skip]")
+		if (selector === "[data-board-write]")
 			return steps.slice(9).map((node) => node.nodes[selector]);
 
 		if (
@@ -2089,7 +2086,7 @@ it("keeps the website without lane screens when the server switch is off", () =>
 	expect(visibleDots()).toEqual(Array(8).fill(false));
 });
 
-it("records what a lane listed when the visitor leaves it, by Next, Back, Ctrl+Enter or a skip", async () => {
+it("records what a lane listed when the visitor leaves it, by Next, Back or Ctrl+Enter", async () => {
 	await boardSetup("website");
 	fill("purpose", ANSWER);
 	await readAnswers();
@@ -2105,7 +2102,7 @@ it("records what a lane listed when the visitor leaves it, by Next, Back, Ctrl+E
 	fire(form, "keydown", { ctrlKey: true, key: "Enter" });
 	fire(form, "keydown", { ctrlKey: true, key: "Enter" });
 	expect(current()).toBe(11);
-	fire(steps[11].nodes["[data-board-skip]"], "click");
+	click("[data-next]");
 	expect(savedBoard().seen.questions).toEqual(["c5"]);
 });
 
@@ -2221,28 +2218,28 @@ it("shows what changed in a lane after the visitor went back and edited an answe
 	expect(laneChanges(core.board(), "parts")).toEqual({ added: 1, removed: 1 });
 });
 
-it("skips the outline from the second lane screen: Back reaches the last written question, the dots drop by three and nothing is asked", async () => {
+it("does what Turn off does from a lane screen: the screens stay, it redraws by hand, nothing is asked and a late reply is dropped", async () => {
 	await boardSetup("website");
 	fill("purpose", ANSWER);
 	await readAnswers();
-	// A request is on its way when the visitor skips.
+	// A request is on its way when the visitor writes by hand.
 	fill("purpose", `${ANSWER} We also sell merch at shows.`);
 	click("[data-next]");
 	await vi.advanceTimersByTimeAsync(SECOND);
 	click("[data-next]");
 	expect(current()).toBe(10);
+	expect(core.byHand()).toBe(false);
 	const asked = bodies.length;
 	const before = core.board().cards;
-	fire(steps[10].nodes["[data-board-skip]"], "click");
-	expect(current()).toBe(7);
-	expect(visibleDots()).toEqual([
-		...Array(8).fill(false),
-		...Array(3).fill(true),
-	]);
-	expect(core.outline()).toBeUndefined();
-	click("[data-back]");
-	expect(current()).toBe(1);
-	expect(dots[1].nodes[".sr-only"].textContent).toBe("Question 2 of 8");
+	fire(steps[10].nodes["[data-board-write]"], "click");
+	expect(current()).toBe(10);
+	expect(core.byHand()).toBe(true);
+	expect(store.get("software-suggestions")).toBe("off");
+	expect(steps[1].nodes["[data-suggestions-toggle]"].textContent).toBe(
+		"Turn on",
+	);
+	expect(visibleDots()).toEqual(Array(11).fill(false));
+	expect(core.outline()).toBeDefined();
 	// The late reply is dropped, and no later change asks again.
 	await reply([said("parts", "Shop", "We also sell merch at shows")]);
 	expect(core.board().cards).toEqual(before);
@@ -2252,80 +2249,9 @@ it("skips the outline from the second lane screen: Back reaches the last written
 	);
 	await vi.advanceTimersByTimeAsync(30000);
 	expect(bodies).toHaveLength(asked);
-	fill("name", "Alex");
-	fill("email", "alex@example.com");
-	choose("updates", "self");
-	expect(visit()).toEqual([1, 7, 8, 3, 4, 5, 6]);
-});
-
-it("skips from a full lane with words in the Add editor: the visitor lands on the step after the lanes, with nothing refused", async () => {
-	// Leaving a lane screen is refused while the outline is on, as a full list refuses its open editor's words.
-	await boardSetup("website", {
-		...route,
-		leaveField: (board) => current() < 9 || board.skipped(),
-	});
-	fill("purpose", ANSWER);
-	await readAnswers();
-	expect(core.tryAddNote("audience", "Venues")).toBe(true);
-	expect(core.tryAddNote("audience", "Press")).toBe(true);
-	click("[data-next]");
-	expect(current()).toBe(9);
-	click("[data-next]");
-	expect(current()).toBe(9);
-	fire(steps[9].nodes["[data-board-skip]"], "click");
-	expect(current()).toBe(7);
-	expect(core.skipped()).toBe(true);
-});
-
-it("offers to add the outline back from the review after a skip, with the three screens and the cards", async () => {
-	await boardSetup("website");
-	fill("purpose", ANSWER);
-	await readAnswers();
-	click("[data-next]");
-	click("[data-next]");
-	fire(steps[10].nodes["[data-board-skip]"], "click");
-	toReview();
-	expect(current()).toBe(6);
-	expect(form.nodes["[data-outline-add-back]"].hidden).toBe(false);
-	expect(
-		reviewRows().some((node) => node.textContent === "Brief outline"),
-	).toBe(false);
-	const cards = core.board().cards.length;
-	fire(form.nodes["[data-outline-add-back]"], "click");
-	expect(current()).toBe(6);
-	expect(visibleDots()).toEqual(Array(11).fill(false));
-	expect(dots[10].attrs["aria-current"]).toBe("step");
-	expect(form.nodes["[data-outline-add-back]"].hidden).toBe(true);
-	expect(core.board().cards).toHaveLength(cards);
-	expect(
-		reviewRows().some((node) => node.textContent === "Brief outline"),
-	).toBe(true);
-
-	while (current() !== 1) click("[data-back]");
-	expect(visit().slice(0, 5)).toEqual([1, 9, 10, 11, 7]);
-});
-
-it("asks again after the outline is added back, though nothing was written since the skip", async () => {
-	await boardSetup("website");
-	fill("purpose", ANSWER);
-	await readAnswers();
-	click("[data-next]");
-	click("[data-next]");
-	fire(steps[10].nodes["[data-board-skip]"], "click");
-	const asked = bodies.length;
-	toReview();
-	// Skipped: nothing is asked, however long the visitor waits on a question.
 	click("[data-back]");
-	await vi.advanceTimersByTimeAsync(30000);
-	expect(bodies).toHaveLength(asked);
-	toReview();
-	fire(form.nodes["[data-outline-add-back]"], "click");
-	expect(bodies).toHaveLength(asked);
-
-	// A written question is next showing: one request goes out, with no edit.
-	while (current() !== 1) click("[data-back]");
-	await vi.advanceTimersByTimeAsync(30000);
-	expect(bodies).toHaveLength(asked + 1);
+	expect(current()).toBe(9);
+	expect(visit().slice(0, 5)).toEqual([9, 10, 11, 7, 8]);
 });
 
 it("asks again when suggestions are turned back on, though nothing was written while they were off", async () => {
@@ -2398,21 +2324,24 @@ it("reads a draft saved by the old page: its step from the old plan, its plain f
 			...extra,
 		});
 
-	// The old plan's fourth screen is "who keeps it up to date" (data-step 8), whichever plan the draft opens in.
-	for (const [flags, dotCount] of [
-		[{ paused: false, plain: true }, 8],
-		[{ paused: true, plain: false }, 8],
-		[{ paused: false, plain: false }, 11],
+	// The old plan's fourth screen is "who keeps it up to date" (data-step 8), whichever plan the draft opens in. A draft
+	// saved with the outline stopped ("plain" or "paused") opens with the lane screens in the plan and the AI off.
+	for (const [flags, aiOff] of [
+		[{ paused: false, plain: true }, true],
+		[{ paused: true, plain: false }, true],
+		[{ paused: false, plain: false }, false],
 	] as const) {
+		store.delete("software-suggestions");
 		store.set("software-brief-draft", draft(3));
 		store.set(BOARD_STORAGE_KEY, board(flags));
 		await boardSetup(undefined);
 		expect(current()).toBe(8);
-		expect(visibleDots().filter((hidden) => !hidden)).toHaveLength(dotCount);
+		expect(visibleDots().filter((hidden) => !hidden)).toHaveLength(11);
 		// The purpose card (c1) is not the outline's any more: only the audience card stays.
 		expect(core.board().cards.map((card) => card.id)).toEqual(["c2"]);
 		expect(core.board().seen).toEqual({});
-		expect(core.skipped()).toBe(dotCount === 8);
+		expect(core.byHand()).toBe(aiOff);
+		expect(store.get("software-suggestions") === "off").toBe(aiOff);
 	}
 
 	// A step index beyond the plan opens the first written question.
@@ -2424,6 +2353,65 @@ it("reads a draft saved by the old page: its step from the old plan, its plain f
 	store.set(BOARD_STORAGE_KEY, board({ paused: false, plain: false }));
 	await boardSetup(undefined);
 	expect(current()).toBe(1);
+});
+
+it("restores a draft saved while the outline was skipped with the AI off and the lane screens in the plan", async () => {
+	const draft = (section: number) =>
+		JSON.stringify({
+			answers: {
+				path: "website",
+				purpose: ANSWER,
+				timing: "flexible",
+				updates: "self",
+			},
+			section,
+			outlineScreens: 3,
+			submissionId: "00000000-0000-4000-8000-000000000001",
+		});
+
+	const skippedBoard = JSON.stringify({
+		boards: {
+			website: {
+				cards: [
+					{
+						id: "c1",
+						lane: "audience",
+						text: "Fans",
+						status: "wrote",
+						basis: "none",
+						quote: "",
+						reason: "",
+						answer: "",
+					},
+				],
+			},
+		},
+		paused: false,
+		plain: true,
+	});
+
+	// The same written question, the review, and a screen the plan does not have (the first written question).
+	for (const [section, opens] of [
+		[1, 1],
+		[6, 6],
+		[40, 1],
+	] as const) {
+		store.delete("software-suggestions");
+		store.set("software-brief-draft", draft(section));
+		store.set(BOARD_STORAGE_KEY, skippedBoard);
+		await boardSetup(undefined);
+		expect(current()).toBe(opens);
+		expect(visibleDots().filter((hidden) => !hidden)).toHaveLength(11);
+		expect(core.byHand()).toBe(true);
+		expect(store.get("software-suggestions")).toBe("off");
+		// What the visitor typed and wrote is all still there.
+		expect(core.board().cards.map((card) => card.text)).toEqual(["Fans"]);
+		expect(field("purpose").value).toBe(ANSWER);
+		// The flag is gone from the saved boards, so turning suggestions back on is not undone by the next visit.
+		expect(JSON.parse(store.get(BOARD_STORAGE_KEY) ?? "{}").plain).not.toBe(
+			true,
+		);
+	}
 });
 
 it("opens the first written question, path kept, when an unlinked visit's saved screen is not in the plan", async () => {
@@ -2529,7 +2517,7 @@ async function failThrice() {
 const toggleSuggestions = () =>
 	fire(steps[1].nodes["[data-suggestions-toggle]"], "click");
 
-it("is by hand while the AI is off or has stopped, and not while it is on, retrying or skipped", async () => {
+it("is by hand while the AI is off or has stopped, and not while it is on or retrying", async () => {
 	await boardSetup("website");
 	expect(core.byHand()).toBe(false);
 	toggleSuggestions();
@@ -2550,12 +2538,13 @@ it("is by hand while the AI is off or has stopped, and not while it is on, retry
 	await vi.advanceTimersByTimeAsync(0);
 	expect(core.byHand()).toBe(true);
 
-	// A skipped outline is out of the plan, so it is not by hand.
+	// "Write these myself" is the same switch as Turn off, so it is by hand too.
 	await boardSetup("website");
 	fill("purpose", ANSWER);
 	click("[data-next]");
-	fire(steps[9].nodes["[data-board-skip]"], "click");
 	expect(core.byHand()).toBe(false);
+	fire(steps[9].nodes["[data-board-write]"], "click");
+	expect(core.byHand()).toBe(true);
 });
 
 it("says a full list of only the visitor's own notes is full without Not this, with the AI on or off", async () => {

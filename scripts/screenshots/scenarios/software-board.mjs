@@ -1,6 +1,6 @@
 // The living brief's outline (docs/plans/2026-11-living-brief.md) on a fictional website brief, at both widths: each of its
 // three lane screens, the same screens by hand (the outline's AI turned off), going back to edit an answer and seeing what
-// changed in a lane, the review with "New since you last looked", the skipped outline, and the owner's readback. The route is answered locally by the scripted interpreter
+// changed in a lane, the review with "New since you last looked", and the owner's readback. The route is answered locally by the scripted interpreter
 // (../brief-board-script.mjs), a little late, as the model would be; no model is called and nothing is sent.
 import { scriptedReply } from "../brief-board-script.mjs";
 import { stubTurnstile } from "../turnstile-stub.mjs";
@@ -427,10 +427,10 @@ export default {
 
 				if (
 					await screen
-						.getByRole("button", { name: "Skip these, no AI outline" })
+						.getByRole("button", { name: "Write these myself" })
 						.isVisible()
 				)
-					throw new Error("A by-hand screen offers the AI skip");
+					throw new Error("A by-hand screen offers Write these myself");
 
 				if (await screen.locator("[data-board-undo]").isVisible())
 					throw new Error("Undo shows with nothing to undo");
@@ -758,86 +758,52 @@ export default {
 				},
 			);
 
-			// Skip never blocks: with a full lane and words in the Add editor, the visitor still lands past the lanes.
+			// "Write these myself" is "Turn off" from a lane screen: the screen redraws by hand, its cards stay and the field has focus.
 			await shot(
-				"skip-full-lane",
-				"The review after skipping from a full audience lane with words typed in Add",
+				"write-myself",
+				"The audience screen by hand after Write these myself, with the cards kept and the field focused",
 				async (page) => {
 					const state = await open(page);
 
 					await write(page, state, PURPOSE);
 					await toLane(page, "audience");
 					const screen = page.locator('[data-lane-screen="audience"]');
+					const cards = await screen.locator(".board-card").count();
+
+					if (cards === 0)
+						throw new Error("The audience screen has no cards to keep");
+
+					await screen
+						.getByRole("button", { name: "Write these myself" })
+						.click();
+
+					if (
+						await screen
+							.getByRole("button", { name: "Write these myself" })
+							.isVisible()
+					)
+						throw new Error("Write these myself is still on the screen");
+
+					if ((await screen.locator(".board-card").count()) !== cards)
+						throw new Error("The cards did not stay");
+
 					const input = screen.locator("[data-lane-input]");
 
-					// Fill the lane (the scripted reply may have left room for fewer than three notes).
-					for (let n = 1; n <= 3 && !(await input.isVisible()); n++) {
-						await screen.locator("[data-lane-add]").click();
-
-						if (!(await input.isVisible())) break;
-						await input.fill(`Note ${n}`);
-						await input.press("Enter");
-					}
-
-					// One card aside makes room to open Add; bringing it back fills the lane under the open editor.
-					await screen
-						.getByRole("button", { name: /^Not this:/ })
-						.first()
-						.click();
-					await screen.locator("[data-lane-add]").click();
-					await input.fill("Bookers at small venues");
-					await screen.locator("[data-lane-aside-summary]").click();
-					await screen
-						.getByRole("button", { name: /^Bring back:/ })
-						.first()
-						.click();
-					await screen
-						.getByRole("button", { name: "Skip these, no AI outline" })
-						.click();
-					await toReview(page);
+					if (!(await input.isVisible()))
+						throw new Error("The by-hand field is not open");
 
 					if (
-						!(await page
-							.getByRole("button", { name: "Add the outline back" })
-							.isVisible())
+						!(await input.evaluate((node) => node === document.activeElement))
 					)
-						throw new Error("Skip from a full lane did not reach the review");
-					await page.mouse.move(0, 0);
-				},
-			);
-
-			// "Skip these, no AI outline": the three screens leave the plan, no outline is sent, and the review can bring it back.
-			await shot(
-				"skipped",
-				"The review after skipping the outline, with Add the outline back",
-				async (page) => {
-					const state = await open(page);
-
-					await write(page, state, PURPOSE);
-					await toLane(page, "parts");
-					await page
-						.getByRole("button", { name: "Skip these, no AI outline" })
-						.click();
-					await toReview(page);
-
-					const review = await page.locator("[data-review]").innerText();
-
-					if (review.includes("Brief outline"))
-						throw new Error("A skipped outline is listed in the review");
+						throw new Error("Focus did not move to the by-hand field");
 
 					if (
-						!(await page
-							.getByRole("button", { name: "Add the outline back" })
-							.isVisible())
+						(await page
+							.locator("[data-suggestions-toggle]")
+							.first()
+							.innerText()) !== "Turn on"
 					)
-						throw new Error("The review does not offer the outline back");
-
-					if (
-						(await page.locator(".brief-dots li:not([hidden])").count()) !== 8
-					)
-						throw new Error(
-							"The dots did not drop to the plan without the outline",
-						);
+						throw new Error("Suggestions are not off");
 					await page.mouse.move(0, 0);
 				},
 			);

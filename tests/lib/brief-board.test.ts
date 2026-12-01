@@ -452,8 +452,6 @@ describe("the visitor's actions", () => {
 			JSON.stringify(
 				savedBoards({
 					boards: { website: board },
-					paused: false,
-					plain: false,
 				}),
 			),
 		).not.toContain("EPK");
@@ -651,14 +649,12 @@ describe("the saved boards", () => {
 		board = keepCard(board, "c1");
 
 		const saved = JSON.parse(
-			JSON.stringify(
-				savedBoards({ boards: { website: board }, paused: true, plain: false }),
-			),
+			JSON.stringify(savedBoards({ boards: { website: board } })),
 		);
 
 		const read = readSavedBoards(saved);
 
-		expect(read.paused).toBe(true);
+		expect(read.stopped).toBe(false);
 		expect(read.boards.website?.cards).toEqual(
 			board.cards.map((c) => ({ ...c, since: 0 })),
 		);
@@ -671,11 +667,8 @@ describe("the saved boards", () => {
 	});
 
 	it("read anything else as empty, and drop bad, repeated or overflowing cards", () => {
-		expect(readSavedBoards("{")).toEqual({
-			boards: {},
-			paused: false,
-			plain: false,
-		});
+		expect(readSavedBoards("{")).toEqual({ boards: {}, stopped: false });
+		expect(readSavedBoards({ paused: true }).stopped).toBe(true);
 
 		const good = {
 			id: "c1",
@@ -703,11 +696,10 @@ describe("the saved boards", () => {
 				},
 				other: { cards: [good] },
 			},
-			paused: false,
 			plain: true,
 		});
 
-		expect(read.plain).toBe(true);
+		expect(read.stopped).toBe(true);
 		expect(Object.keys(read.boards)).toEqual(["webapp"]);
 		expect(read.boards.webapp?.cards.map((c) => c.id)).toEqual([
 			"c1",
@@ -1056,8 +1048,6 @@ describe("found in the second review", () => {
 				JSON.stringify(
 					savedBoards({
 						boards: { website: board },
-						paused: false,
-						plain: false,
 					}),
 				),
 			),
@@ -2435,7 +2425,6 @@ describe("a board saved with its last-seen lists", () => {
 					],
 				},
 			},
-			paused: false,
 			plain: true,
 		});
 
@@ -2468,8 +2457,6 @@ describe("a board saved with its last-seen lists", () => {
 			JSON.stringify(
 				savedBoards({
 					boards: { website: board },
-					paused: false,
-					plain: false,
 				}),
 			),
 		);
@@ -2815,7 +2802,7 @@ describe("by hand", () => {
 			hint: LANE_HINT_EMPTY,
 			placeholder: "",
 			fieldOpen: false,
-			skipLink: true,
+			writeLink: true,
 			undoShown: true,
 			ownLabel: true,
 		});
@@ -2827,14 +2814,14 @@ describe("by hand", () => {
 		).toBe(LANE_HINT);
 	});
 
-	it("shows the by-hand screen: its own hint, an open field with an example, no skip link", () => {
+	it("shows the by-hand screen: its own hint, an open field with an example, no Write these myself link", () => {
 		const hand = screen(emptyBoard(), true);
 
 		expect(hand.heading).toBe(laneQuestions.website.audience);
 		expect(hand.hint).toBe(byHandHints.website.audience);
 		expect(hand.placeholder).toBe("New customers");
 		expect(hand.fieldOpen).toBe(true);
-		expect(hand.skipLink).toBe(false);
+		expect(hand.writeLink).toBe(false);
 	});
 
 	it("shows Undo by hand only when there is something to undo", () => {

@@ -35,7 +35,7 @@ sent. The lanes, named for the chosen path:
 A lane screen has the lane's question as its heading (below), a one-line hint, a status line, the lane's cards in a list
 that scrolls inside a bounded box, about three fifths of the screen's height and at most 34rem, with one hairline below it
 (however many cards arrive, the page does not grow; a card the visitor adds or brings back is scrolled into view), the lane's "Add" control, the
-lane's own "Set aside" list, Undo, and one link, "Skip these, no AI outline". The outline does not speak as the owner, so
+lane's own "Set aside" list, Undo, and one link, "Write these myself". The outline does not speak as the owner, so
 no heading says "I".
 
 Words left in an open editor when the visitor leaves a lane screen (Next, Back or a review Edit link) are applied as if
@@ -43,8 +43,8 @@ they had confirmed them, with the AI on or off: the open "Add" field adds its no
 takes its edit or answer. A blank "Add" editor adds nothing. An editor left unchanged (its words are those it opened
 with) is closed without applying anything, so a card the outline reworded meanwhile keeps its new words. Emptying an
 answer and leaving clears that answer, as confirming would. If a note cannot be added (the list is full) the visitor
-stays on the screen and sees the usual reason, so nothing typed is dropped. "Skip these, no AI outline" applies what it
-can, drops what a full list refuses without showing a refusal, closes every editor and never blocks.
+stays on the screen and sees the usual reason, so nothing typed is dropped. "Write these myself" is "Turn off" and
+leaves words in an open editor in the by-hand field.
 
 | Lane | Website | Web app | Workflow |
 |---|---|---|---|
@@ -82,8 +82,12 @@ holding a new card (owner decision 2026-12-01, in conversation, choosing "B, one
 card). Next is never blocked.
 
 **Without the AI.** "Turn off" under an answer box stops the outline's AI; the three lane screens stay and work by hand.
-"Skip these, no AI outline" on a lane screen takes the three screens out of the plan, sends no outline and stops its
-requests; the review step then offers "Add the outline back", which restores the three screens and the cards. At a limit,
+"Write these myself" on a lane screen (owner decision 2026-12-01, in conversation: "fix the things not blocking", in reply
+to a list that included renaming "Skip these, no AI outline" to "Write these myself") does exactly what "Turn off" does:
+the three screens stay in the plan, the current screen is drawn by hand with its cards kept and the by-hand field has focus,
+and nothing is announced, as "Turn off" announces nothing. It replaces the earlier skip, which took the screens out of
+the plan: the outline is context the owner needs, so it must not read as an optional extra. A draft saved while the outline
+was skipped opens with the AI off and the screens in the plan. At a limit,
 after three failures or with the switch off on the server, the lane screens work by hand. With
 `SOFTWARE_BOARD_ENABLED` off the page has no lane screens.
 
@@ -100,7 +104,7 @@ saved draft without sending them.
 **By hand** (owner decision, 2026-11-23). The outline is context the owner needs and a way for the visitor to order
 their thoughts, so with no AI its screens are ordinary questions of the brief, not an optional extra. A lane screen is
 by hand while the outline's AI is turned off or has stopped asking (a limit, three failures, the server switch); it is
-not by hand while the visitor has skipped the outline, because the screens are then out of the plan. By hand:
+by hand. By hand:
 
 - The heading is the lane's question as above.
 - The hint is the lane's own by-hand hint (below) in place of "From your answers…" and "Add your own, or go on."
@@ -114,7 +118,7 @@ not by hand while the visitor has skipped the outline, because the screens are t
 - The example changes as notes are added (no AI is involved): see the examples below.
 - The field cannot be closed, so Escape keeps its words. A switch to by hand while the visitor is typing keeps the words
   and the focus. Enter that confirms a word in an input method adds nothing.
-- There is no "Skip these, no AI outline" link. Undo shows only when there is something to undo.
+- There is no "Write these myself" link. Undo shows only when there is something to undo.
 - The status line is empty in a lane with no card the AI made. In a lane that has one (the AI stopped part-way), it
   keeps the one sentence that says the outline stopped, so the visitor knows why nothing new arrives.
 - A card the visitor wrote shows no "Your note" label in a lane where every card is the visitor's own. Such a note is a
@@ -191,7 +195,7 @@ that it was too much at once.
    that brings a kept card back to a lane a reply has since filled withdraws the lane's newest open card (suggestions
    before cards read from the answers) and says so.
 5. **Old replies never apply.** Requests are numbered. A reply applies only when its number is higher than the last one
-   applied, the outline is not paused (the model's word for skipped or turned off) or off, and the path has not changed since
+   applied, the outline is not paused (the model's word for its AI turned off) or off, and the path has not changed since
    it was sent.
 6. **Nothing moves under the visitor.** The lane on screen only receives the reply's new cards, at the end of its list;
    the cards already listed there do not change or leave while the visitor looks at them. The rest of that reply (its
@@ -258,12 +262,12 @@ stateDiagram-v2
     idle --> waiting: the visitor writes (1.5 s pause), or keeps, edits, answers, sets aside or adds a card (8 s pause)
     waiting --> waiting: more writing resets the 1.5 s pause
     waiting --> sending: 1.5 s without writing, at least 4 s since the last send, six words or more
-    sending --> idle: reply n applied (to the lane on screen, its additions only), or dropped as old, skipped, off or another path
+    sending --> idle: reply n applied (to the lane on screen, its additions only), or dropped as old, off or another path
     sending --> backoff: no answer, a 503 or 409 busy, a 429 busy (a per-minute limit), a timeout or an unreadable reply
     backoff --> waiting: 20 s later, if still dirty (writing does not cut the wait short)
     sending --> stopped: a 429 limit (for today), a 503 off, a 400, three failures in a row, or no pass
-    idle --> stopped: "Skip these, no AI outline"
-    stopped --> waiting: "Add the outline back"
+    idle --> stopped: "Turn off" or "Write these myself"
+    stopped --> waiting: "Turn on"
 ```
 
 Requests follow the writing, not the board. The page asks for the outline while a written question is showing and while
@@ -273,7 +277,7 @@ showing, and held changes for a lane are applied when it is left.
 
 One request is in flight at a time, and a page makes at most 24; after the last, the status says the page's limit was
 reached. A reply changes only open cards, so applying one never makes the board dirty, and spacing alone does not
-either. A request that a skip, a path change or leaving the brief aborts is asked again later. The page fits each request
+either. A request that turning the AI off, a path change or leaving the brief aborts is asked again later. The page fits each request
 to the route's 7,000-character limit (a body of up to 32 KB, so a script of three bytes a character fits) by leaving out
 set-aside cards, then the visitor's own, never the open ones. The reconciliation does not rely on any of that: the Quint
 model lets any number of requests overlap and arrive in any order.

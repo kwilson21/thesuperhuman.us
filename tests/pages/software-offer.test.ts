@@ -4425,7 +4425,7 @@ it("renders the outline's three lane screens inside the form, and no side board,
 		expect(hasAttr(lane, "hidden")).toBe(true);
 		expect(output).toContain('tabindex="-1"');
 		expect(output).toContain('role="status"');
-		expect(output).toContain("Skip these, no AI outline");
+		expect(output).toContain("Write these myself");
 		expect(output).toContain("Undo");
 		expect(output).toContain("Set aside");
 		expect(output).not.toContain("data-skip");
@@ -4471,15 +4471,11 @@ it("renders the outline's three lane screens inside the form, and no side board,
 		"Cards marked",
 	])
 		expect(html).not.toContain(gone);
-	expect(html).toContain("Add the outline back");
+	expect(html).not.toContain("Add the outline back");
 
 	const off = serialize(await render(false));
 
-	for (const absent of [
-		"data-lane-screen",
-		"Add the outline back",
-		"Skip these",
-	])
+	for (const absent of ["data-lane-screen", "Write these myself"])
 		expect(off).not.toContain(absent);
 });
 

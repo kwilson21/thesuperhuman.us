@@ -1,5 +1,5 @@
 // The outline's three lane screens in the page (docs/plans/2026-11-living-brief.md). Each is one step of the brief: the
-// lane's question, its cards, Add, its set-aside list, Undo and "Skip these, no AI outline". What a reply may change, when
+// lane's question, its cards, Add, its set-aside list, Undo and "Write these myself". What a reply may change, when
 // the page asks and what is saved are in src/scripts/brief-board-core.ts and src/lib/brief-board.ts; this file draws the
 // screens from them, handles the visitor's actions and keeps one promise: every card is drawn in place, a card's node is
 // kept while the card lives, so a focused button is never replaced.
@@ -63,7 +63,7 @@ export function setupBriefBoard(options: BriefBoardOptions): BriefBoardHandle {
 		asideSummary: HTMLElement;
 		asideList: HTMLElement;
 		undo: HTMLButtonElement;
-		skip: HTMLButtonElement;
+		write: HTMLButtonElement;
 	};
 
 	// BriefBoard.astro renders every lane screen with each of these parts; a missing one throws at the first use, as elsewhere.
@@ -93,7 +93,7 @@ export function setupBriefBoard(options: BriefBoardOptions): BriefBoardHandle {
 			asideSummary: part("[data-lane-aside-summary]"),
 			asideList: part("[data-lane-aside-list]"),
 			undo: part("[data-board-undo]"),
-			skip: part("[data-board-skip]"),
+			write: part("[data-board-write]"),
 		};
 	};
 
@@ -287,7 +287,7 @@ export function setupBriefBoard(options: BriefBoardOptions): BriefBoardHandle {
 			parts.editorLabel.textContent = addLabels[path][lane];
 			parts.input.maxLength = textLimits[lane];
 			parts.input.placeholder = screen.placeholder;
-			parts.skip.hidden = !screen.skipLink;
+			parts.write.hidden = !screen.writeLink;
 
 			// By hand the field stays open for the next note; with the AI on it opens from the lane's "Add".
 			// A field that holds words is never cleared by the change, and stays open for them.
@@ -715,9 +715,9 @@ export function setupBriefBoard(options: BriefBoardOptions): BriefBoardHandle {
 
 	/**
 	 * Applies what the shown lane screen's open editors hold, as if confirmed, and closes every card editor. False when a
-	 * note could not be added because the list is full: the screen then says why, unless `silent`, when the words are dropped.
+	 * note could not be added because the list is full: the screen then says why.
 	 */
-	function flushEditors(lane: Lane, silent: boolean) {
+	function flushEditors(lane: Lane) {
 		const parts = lanes[lane];
 
 		for (const input of parts.section.querySelectorAll<HTMLInputElement>(
@@ -748,15 +748,11 @@ export function setupBriefBoard(options: BriefBoardOptions): BriefBoardHandle {
 		});
 
 		if (text !== null && !core.tryAddNote(lane, text)) {
-			if (silent) {
-				parts.input.value = "";
-			} else {
-				announce(core.fullNote(lane));
-				parts.input.focus();
-				revealUnlessMouse(parts.full);
+			announce(core.fullNote(lane));
+			parts.input.focus();
+			revealUnlessMouse(parts.full);
 
-				return false;
-			}
+			return false;
 		}
 
 		parts.input.value = "";
@@ -772,20 +768,18 @@ export function setupBriefBoard(options: BriefBoardOptions): BriefBoardHandle {
 
 	return {
 		...core,
-		skip() {
+		writeMyself() {
+			core.writeMyself();
+
+			// The link is gone once the screen is drawn by hand: focus goes to the field that took its place.
 			const lane = shown();
 
-			// What can be applied is applied first, so the words are there if the outline is added back; the rest is dropped.
-			if (lane) flushEditors(lane, true);
-			core.skip();
+			if (lane) lanes[lane].input.focus();
 		},
 		leaveField() {
 			const lane = shown();
 
-			// A skipped outline's screens are out of the plan: nothing to flush, nothing to refuse.
-			if (!lane || core.skipped()) return true;
-
-			return flushEditors(lane, false);
+			return lane ? flushEditors(lane) : true;
 		},
 	};
 }
