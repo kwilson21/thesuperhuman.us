@@ -199,6 +199,7 @@ async function setup(
 		leaveField?: (core: BriefBoardCore) => boolean;
 		// What the page's fields hold for a lane's notes while they are edited together.
 		typedNotes?: (lane: string) => Record<string, string>;
+		typedAnswers?: (lane: string) => Record<string, string>;
 	},
 ) {
 	form = Object.assign(new Node(), { elements: [] });
@@ -452,6 +453,7 @@ async function setup(
 						...options,
 						interpret: board.interpret,
 						typedNotes: board.typedNotes,
+						typedAnswers: board.typedAnswers,
 					});
 
 					const { leaveField } = board;
@@ -2709,6 +2711,97 @@ it("names Edit these in the full sentence of a by-hand lane of notes, and keeps 
 	expect(core.fullNote("audience")).toBe(
 		`\u201c${audience}\u201d is full. Choose \u201cEdit these\u201d and remove a note, then try again.`,
 	);
+});
+
+// A by-hand lane that holds an AI card "Shows" and the notes "Music" and "Merch", the card then set aside: plain rows.
+const rowsAfterSetAside = async (typed: string) => {
+	await boardSetup("website", {
+		...route,
+		typedNotes: () => ({ [noteIds("audience")[0]]: typed }),
+	});
+	fill("purpose", ANSWER);
+	await readAnswers([
+		said("audience", "Shows", "see upcoming shows near them"),
+	]);
+	toggleSuggestions();
+	expect(core.tryAddNote("audience", "Music")).toBe(true);
+	expect(core.tryAddNote("audience", "Merch")).toBe(true);
+	const shows = core.board().cards.find((card) => card.text === "Shows")!;
+	core.change(setAside(core.board(), shows.id));
+	expect(core.beginEditing("audience")).not.toBeNull();
+
+	return shows.id;
+};
+
+it("applies the typed notes when Undo brings an AI card back and ends the rows, and does not reopen edit mode", async () => {
+	await rowsAfterSetAside("Music player");
+	core.undoLast();
+	expect(core.editing("audience")).toBe(false);
+	expect(listed("audience")).toEqual(["Shows", "Music player", "Merch"]);
+	const shows = core.board().cards.find((card) => card.text === "Shows")!;
+	core.change(setAside(core.board(), shows.id));
+	expect(core.editing("audience")).toBe(false);
+});
+
+it("applies the typed notes when Bring back ends the rows", async () => {
+	const showsId = await rowsAfterSetAside("Music player");
+	expect(core.tryBringBack(showsId)).toBe(true);
+	expect(core.editing("audience")).toBe(false);
+	expect(listed("audience")).toEqual(["Shows", "Music player", "Merch"]);
+});
+
+it("names Remove in the full sentence while the notes are edited, and Edit these at rest", async () => {
+	const audience = laneLabels.website.audience;
+	await boardSetup("website");
+	toggleSuggestions();
+
+	for (const n of [1, 2, 3]) core.tryAddNote("audience", `Person ${n}`);
+	core.tryOpenAdd("audience");
+	expect(core.fullNote("audience")).toContain("Choose \u201cEdit these\u201d");
+	core.beginEditing("audience");
+	expect(core.fullNote("audience")).toBe(
+		`\u201c${audience}\u201d is full. Remove a note, then try again.`,
+	);
+});
+
+it("sends focus to Add when Done leaves no note, and to Edit these otherwise", async () => {
+	await byHandWithNotes("Fans", "Venues");
+	const [a, b] = noteIds("audience");
+	core.beginEditing("audience");
+	expect(core.commitEdits("audience", { [a]: "" }, "done")).toBe("edit");
+	core.beginEditing("audience");
+	expect(core.commitEdits("audience", { [b]: "" }, "done")).toBe("add");
+});
+
+it("keeps an existing answer to a by-hand question editable, with one Undo step for each change", async () => {
+	await boardSetup("website");
+	toggleSuggestions();
+	expect(core.tryAddNote("questions", "Do we sell tickets online?")).toBe(true);
+	expect(core.tryAddNote("questions", "Who will write the text?")).toBe(true);
+	const [q1, q2] = noteIds("questions");
+	core.change(answerCard(core.board(), q1, "Yes"));
+
+	const answerOf = (id: string) =>
+		core.board().cards.find((card) => card.id === id)!.answer;
+
+	// Only the answered note has an answer field, and only while its lane is edited.
+	expect(core.editableAnswers("questions")).toEqual({});
+	core.beginEditing("questions");
+	expect(core.editableAnswers("questions")).toEqual({ [q1]: "Yes" });
+	expect(q2).toBeDefined();
+
+	core.commitEdits("questions", {}, "enter", { [q1]: "Yes, online" });
+	expect(answerOf(q1)).toBe("Yes, online");
+	core.commitEdits("questions", {}, "enter", { [q1]: "" });
+	expect(answerOf(q1)).toBe("");
+	core.undoLast();
+	expect(answerOf(q1)).toBe("Yes, online");
+	core.undoLast();
+	expect(answerOf(q1)).toBe("Yes");
+
+	// Removing the note removes its answer with it.
+	core.commitEdits("questions", { [q1]: "" }, "done", { [q1]: "Yes" });
+	expect(listed("questions")).toEqual(["Who will write the text?"]);
 });
 
 it.each([

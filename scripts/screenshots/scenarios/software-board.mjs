@@ -500,13 +500,20 @@ export default {
 					});
 
 					if (!(await editThese.isVisible()))
-						throw new Error("Edit these is not shown beside Undo");
+						throw new Error("Edit these is not shown");
 
+					// Beside Undo: on its row, to its right.
 					const undo = await screen.locator("[data-board-undo]").boundingBox();
 					const editBox = await editThese.boundingBox();
 
 					if (!undo || !editBox || editBox.height < 44)
 						throw new Error("Edit these is missing or under 44px");
+
+					if (
+						Math.abs(editBox.y - undo.y) > 2 ||
+						editBox.x < undo.x + undo.width - 1
+					)
+						throw new Error("Edit these is not on Undo's row, to its right");
 
 					if ((await screen.innerText()).includes("Your note"))
 						throw new Error("A lane of the visitor's own notes says Your note");

@@ -45,6 +45,9 @@ import { LANES, LANE_STEPS, addLabels, laneQuestions } from "~/lib/brief-board";
       <input type="text" data-row-input autocomplete="off" />
       <button type="button" data-row-remove>Remove</button>
     </div>
+    <div class="board-row-field" data-row-answer-field hidden>
+      <input type="text" data-row-answer autocomplete="off" />
+    </div>
     <div class="board-editor" data-card-editor hidden>
       <label class="intake-field"><span data-card-editor-label></span><input type="text" data-card-input autocomplete="off" /></label>
       <div class="board-editor-actions"><button type="button" data-card-save>Save</button><button type="button" data-card-cancel>Cancel</button></div>

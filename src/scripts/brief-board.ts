@@ -11,6 +11,7 @@ import {
 	type Lane,
 	addLabels,
 	answerText,
+	fieldTyped,
 	editCard,
 	answerCard,
 	keepCard,
@@ -21,6 +22,7 @@ import {
 	setAside,
 	standsOn,
 	textLimits,
+	typedNoteTexts,
 } from "../lib/brief-board";
 import {
 	type BoardCoreOptions,
@@ -120,6 +122,7 @@ export function setupBriefBoard(options: BriefBoardOptions): BriefBoardHandle {
 		...options,
 		onRender: render,
 		typedNotes: (lane) => rowTexts(lane),
+		typedAnswers: (lane) => rowAnswers(lane),
 	});
 
 	const currentAnswers = () => answerText(options.answers(), options.path());
@@ -211,7 +214,7 @@ export function setupBriefBoard(options: BriefBoardOptions): BriefBoardHandle {
 			// A field the visitor has not typed in follows the note (an Undo, or the edit just applied); typed words stay.
 			if (
 				input.dataset.opened === undefined ||
-				input.value === input.dataset.opened
+				!fieldTyped(input.value, input.dataset.opened)
 			)
 				input.value = card.text;
 			input.dataset.opened = card.text;
@@ -240,8 +243,32 @@ export function setupBriefBoard(options: BriefBoardOptions): BriefBoardHandle {
 		);
 		reason.textContent = reason.hidden ? "" : `Why: ${card.reason}`;
 		const answer = node.querySelector<HTMLElement>("[data-card-answer]")!;
-		answer.hidden = !card.answer;
+		answer.hidden = !card.answer || row.editing;
 		answer.textContent = card.answer ? `Your answer: ${card.answer}` : "";
+
+		// A note that already has an answer gets a field for it while the rows are edited; one without gets none.
+		const answerField = node.querySelector<HTMLElement>(
+			"[data-row-answer-field]",
+		)!;
+
+		const answerInput =
+			answerField.querySelector<HTMLInputElement>("[data-row-answer]")!;
+
+		answerField.hidden = !(row.editing && card.answer);
+
+		if (!answerField.hidden) {
+			answerInput.maxLength = ANSWER_MAX;
+
+			if (
+				answerInput.dataset.opened === undefined ||
+				!fieldTyped(answerInput.value, answerInput.dataset.opened)
+			)
+				answerInput.value = card.answer;
+			answerInput.dataset.opened = card.answer;
+			answerInput.setAttribute("aria-label", `Answer to “${card.text}”`);
+		} else {
+			delete answerInput.dataset.opened;
+		}
 
 		const actions = node.querySelector<HTMLElement>("[data-card-actions]")!;
 		const wanted = actionsFor(card);
@@ -531,20 +558,28 @@ export function setupBriefBoard(options: BriefBoardOptions): BriefBoardHandle {
 				: null) ?? lanes[lane].add;
 	}
 
-	/** What each note's field holds in a lane being edited, by note id. */
-	function rowTexts(lane: Lane) {
-		const texts: Record<string, string> = {};
+	/** What the fields the visitor typed in hold, by note id: the texts of the notes, and the answers that have a field. */
+	function rowFields(lane: Lane, selector: string) {
+		const fields: { id: string; value: string; drawn: string }[] = [];
 
 		for (const input of lanes[lane].list.querySelectorAll<HTMLInputElement>(
-			"[data-row-input]",
+			selector,
 		)) {
 			const id = input.closest<HTMLElement>("[data-card]")?.dataset.card;
 
-			if (id && !input.closest("[hidden]")) texts[id] = input.value;
+			if (id && !input.closest("[hidden]"))
+				fields.push({
+					id,
+					value: input.value,
+					drawn: input.dataset.opened ?? "",
+				});
 		}
 
-		return texts;
+		return typedNoteTexts(fields);
 	}
+
+	const rowTexts = (lane: Lane) => rowFields(lane, "[data-row-input]");
+	const rowAnswers = (lane: Lane) => rowFields(lane, "[data-row-answer]");
 
 	const rowInput = (id: string) =>
 		cardNode(id)?.querySelector<HTMLInputElement>("[data-row-input]");
@@ -602,8 +637,15 @@ export function setupBriefBoard(options: BriefBoardOptions): BriefBoardHandle {
 		if (lane && target.matches("[data-lane-edit]")) {
 			if (core.editing(lane)) {
 				// Done: every changed note applies, an emptied one is removed, and focus returns to the button.
-				core.commitEdits(lane, rowTexts(lane), "done");
-				lanes[lane].edit.focus();
+				const focus = core.commitEdits(
+					lane,
+					rowTexts(lane),
+					"done",
+					rowAnswers(lane),
+				);
+
+				// With no note left the button is gone, so focus goes to the Add field, as Remove does for the last note.
+				(focus === "add" ? lanes[lane].input : lanes[lane].edit).focus();
 			} else {
 				const first = core.beginEditing(lane);
 
@@ -687,7 +729,10 @@ export function setupBriefBoard(options: BriefBoardOptions): BriefBoardHandle {
 
 		const id = input?.closest<HTMLElement>("[data-card]")?.dataset.card;
 
-		if (input?.matches("[data-row-input]") && event.key === "Enter") {
+		if (
+			input?.matches("[data-row-input], [data-row-answer]") &&
+			event.key === "Enter"
+		) {
 			// Enter that confirms a word in an input method confirms nothing (Safari reports it as keyCode 229).
 			if (event.isComposing || event.keyCode === 229) return;
 
@@ -696,7 +741,8 @@ export function setupBriefBoard(options: BriefBoardOptions): BriefBoardHandle {
 			event.preventDefault();
 			const lane = shown();
 
-			if (lane) core.commitEdits(lane, rowTexts(lane), "enter");
+			if (lane)
+				core.commitEdits(lane, rowTexts(lane), "enter", rowAnswers(lane));
 
 			return;
 		}
@@ -836,9 +882,6 @@ export function setupBriefBoard(options: BriefBoardOptions): BriefBoardHandle {
 	function flushEditors(lane: Lane) {
 		const parts = lanes[lane];
 
-		// A list being edited applies what its fields hold, as an open editor would.
-		if (core.editing(lane)) core.commitEdits(lane, rowTexts(lane), "leave");
-
 		for (const input of parts.section.querySelectorAll<HTMLInputElement>(
 			"[data-card-input]",
 		)) {
@@ -881,6 +924,11 @@ export function setupBriefBoard(options: BriefBoardOptions): BriefBoardHandle {
 			parts.editor.hidden = true;
 			parts.add.hidden = false;
 		}
+
+		// A list being edited applies what its fields hold, as an open editor would; a screen that stays (the Add field's
+		// note was refused above) keeps editing.
+		if (core.editing(lane))
+			core.commitEdits(lane, rowTexts(lane), "leave", rowAnswers(lane));
 
 		return true;
 	}

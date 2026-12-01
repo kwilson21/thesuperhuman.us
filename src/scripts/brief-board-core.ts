@@ -112,6 +112,8 @@ export type BoardCoreOptions = {
 	readonly turnOffAi: () => void;
 	/** What the page's fields hold for a lane's notes while they are edited together, by note id. */
 	readonly typedNotes?: (lane: Lane) => Readonly<Record<string, string>>;
+	/** The same for the answers the page's fields hold, by note id. */
+	readonly typedAnswers?: (lane: Lane) => Readonly<Record<string, string>>;
 	/** Sends one request; tests and the scripted preview replace it. */
 	readonly interpret?: (
 		body: string,
@@ -180,7 +182,10 @@ export type BriefBoardCore = BriefBoardHandle & {
 		lane: Lane,
 		texts: Readonly<Record<string, string>>,
 		how: "done" | "enter" | "leave",
-	): void;
+		answers?: Readonly<Record<string, string>>,
+	): "edit" | "add";
+	/** The answers of the lane's notes that have one, by note id, while the lane is edited; each has a field of its own. */
+	editableAnswers(lane: Lane): Record<string, string>;
 	/** Removes a note at once; where focus goes: the next note, else the one before, else "add" (and editing ends). */
 	removeRow(lane: Lane, id: string): string;
 	/** Undoes the visitor's last action; what it undid, and the open cards Undo withdrew to keep a list within its limit. */
@@ -266,7 +271,24 @@ export function createBriefBoardCore(
 	const board = (): Board => (boards[options.path()] ??= emptyBoard());
 	const currentAnswers = () => answerText(options.answers(), options.path());
 	const paused = () => !options.aiEnabled();
-	const render = () => options.onRender?.();
+	// A lane being edited whose plain rows end because of a board change (Undo, Bring back, a reply, the AI switch) applies
+	// what its fields hold before it is drawn again, so this one place covers every way a change can reach the screen.
+	let settling = false;
+
+	const render = () => {
+		if (!settling) {
+			settling = true;
+
+			try {
+				settleEditing();
+			} finally {
+				settling = false;
+			}
+		}
+
+		options.onRender?.();
+	};
+
 	const byHand = () => !options.aiEnabled() || stopped !== "";
 
 	const persist = () => {
@@ -512,28 +534,41 @@ export function createBriefBoardCore(
 
 		if (hasAiCard(board(), lane)) return laneFull(label);
 
-		return rowsLayout(byHand(), board(), lane)
+		// At rest the rows have no Remove; while they are edited every row has one.
+		return rowsLayout(byHand(), board(), lane) && !editingLanes.has(tried(lane))
 			? laneFullOfRows(label)
 			: laneFullOfNotes(label);
 	};
 
-	/**
-	 * A lane being edited whose plain rows have ended (the AI came on, or its notes went) applies what the fields hold, as
-	 * leaving the step does, before it is drawn again: nothing typed is dropped.
-	 */
+	/** Ends the editing of a lane whose plain rows have ended, applying what its fields hold as leaving the step does. */
 	function settleEditing() {
 		for (const lane of LANES) {
-			const key = tried(lane);
-
-			if (!editingLanes.has(key)) continue;
+			if (!editingLanes.has(tried(lane))) continue;
 
 			if (rowsLayout(byHand(), board(), lane) && notesOf(lane).length) continue;
-			editingLanes.delete(key);
-			const typed = options.typedNotes?.(lane);
-			const next = typed ? applyNoteEdits(board(), lane, typed, true) : board();
-
-			if (next !== board()) change(next);
+			commitEdits(
+				lane,
+				options.typedNotes?.(lane) ?? {},
+				"leave",
+				options.typedAnswers?.(lane) ?? {},
+			);
 		}
+	}
+
+	function commitEdits(
+		lane: Lane,
+		texts: Readonly<Record<string, string>>,
+		how: "done" | "enter" | "leave",
+		answers: Readonly<Record<string, string>> = {},
+	): "edit" | "add" {
+		const next = applyNoteEdits(board(), lane, texts, how !== "done", answers);
+
+		if (how !== "enter") editingLanes.delete(tried(lane));
+
+		if (next !== board()) change(next);
+		else render();
+
+		return notesOf(lane).length ? "edit" : "add";
 	}
 
 	/** What the visitor sees of a lane's list when it is full and they tried to add. */
@@ -655,13 +690,15 @@ export function createBriefBoardCore(
 
 			return first.id;
 		},
-		commitEdits(lane, texts, how) {
-			const next = applyNoteEdits(board(), lane, texts, how !== "done");
+		commitEdits,
+		editableAnswers(lane) {
+			if (!editingLanes.has(tried(lane))) return {};
 
-			if (how !== "enter") editingLanes.delete(tried(lane));
-
-			if (next !== board()) change(next);
-			else render();
+			return Object.fromEntries(
+				notesOf(lane).flatMap((note) =>
+					note.answer ? [[note.id, note.answer]] : [],
+				),
+			);
 		},
 		removeRow(lane, id) {
 			const notes = notesOf(lane);
@@ -715,8 +752,6 @@ export function createBriefBoardCore(
 			schedule();
 		},
 		aiChanged() {
-			settleEditing();
-
 			if (!options.aiEnabled()) stopAsking();
 			// Turned back on: the reply dropped while it was off is asked for again, though nothing was written since.
 			else forgetSent();

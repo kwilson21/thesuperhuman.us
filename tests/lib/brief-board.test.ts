@@ -15,6 +15,8 @@ import {
 	laneLabels,
 	laneScreen,
 	applyNoteEdits,
+	fieldTyped,
+	typedNoteTexts,
 	laneFullOfRows,
 	laneLines,
 	nextExample,
@@ -3196,5 +3198,24 @@ describe("laneFullOfRows", () => {
 		expect(laneFullOfRows("Who it’s for")).toBe(
 			"“Who it’s for” is full. Choose “Edit these” and remove a note, then try again.",
 		);
+	});
+});
+
+describe("typed fields", () => {
+	it("compares what a field holds with what it was drawn with after the board's own tidying", () => {
+		expect(fieldTyped("Music player ", "Music player")).toBe(false);
+		expect(fieldTyped("  Music   player", "Music player")).toBe(false);
+		expect(fieldTyped("Music player", "Music")).toBe(true);
+		expect(fieldTyped("", "Music")).toBe(true);
+	});
+
+	it("reports only the fields the visitor typed in since they were drawn, so an Undo is not applied again", () => {
+		// "Music player " was applied as "Music player", then Undo put "Music" back and the field was drawn from it.
+		expect(
+			typedNoteTexts([
+				{ id: "c1", value: "Music player ", drawn: "Music player" },
+				{ id: "c2", value: "Merch shop", drawn: "Merch" },
+			]),
+		).toEqual({ c2: "Merch shop" });
 	});
 });

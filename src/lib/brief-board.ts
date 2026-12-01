@@ -2034,26 +2034,55 @@ export const laneFullOfRows = (label: string) =>
 
 /**
  * The board after the visitor applies the texts of a lane's notes (by id), each change its own Undo step: a changed text
- * is an edit; an emptied one removes the note unless `keepEmpty`, which leaves it as it is (leaving a screen applies
- * nothing blank, as an editor left open does not).
+ * is an edit; an emptied one removes the note (and its answer) unless `keepEmpty`, which leaves it as it is (leaving a
+ * screen applies nothing blank, as an editor left open does not). `answers` are the answers to the notes that have one:
+ * a changed answer is applied and an emptied one is cleared.
  */
 export function applyNoteEdits(
 	board: Board,
 	lane: Lane,
 	texts: Readonly<Record<string, string>>,
 	keepEmpty: boolean,
+	answers: Readonly<Record<string, string>> = {},
 ): Board {
 	return board.cards
 		.filter((card) => card.lane === lane && card.status === "wrote")
 		.reduce((now, card) => {
 			const text = texts[card.id];
 
-			if (text === undefined) return now;
+			if (text !== undefined && !oneLine(text)) {
+				if (keepEmpty) return answerNote(now, card.id, answers);
 
-			if (!oneLine(text)) return keepEmpty ? now : removeNote(now, card.id);
+				return removeNote(now, card.id);
+			}
 
-			return editCard(now, card.id, text);
+			return answerNote(
+				text === undefined ? now : editCard(now, card.id, text),
+				card.id,
+				answers,
+			);
 		}, board);
+}
+
+const answerNote = (
+	board: Board,
+	id: string,
+	answers: Readonly<Record<string, string>>,
+) => (answers[id] === undefined ? board : answerCard(board, id, answers[id]));
+
+/** Whether a note's field holds words the visitor typed since it was drawn: different after the board's own tidying. */
+export const fieldTyped = (value: string, drawn: string) =>
+	oneLine(value) !== oneLine(drawn);
+
+/** The texts of the fields the visitor typed in since they were drawn, by note id; the others hold what the board has. */
+export function typedNoteTexts(
+	fields: readonly { id: string; value: string; drawn: string }[],
+): Record<string, string> {
+	return Object.fromEntries(
+		fields.flatMap((field) =>
+			fieldTyped(field.value, field.drawn) ? [[field.id, field.value]] : [],
+		),
+	);
 }
 
 /** What Undo would undo, for its label; null when there is nothing. */
@@ -2417,14 +2446,6 @@ export function laneLines(
 			: [];
 	});
 }
-
-/** How each origin reads to the visitor and the owner. */
-export const originLabels: Record<OutlineOrigin, string> = {
-	answers: "From your answers",
-	kept: "You kept this",
-	edited: "Edited by you",
-	wrote: "Your note",
-};
 
 /** How each origin reads in the stored brief, which the owner and the visitor both read (the owner page and the copy). */
 export const outlineOriginWords: Record<OutlineOrigin, string> = {
