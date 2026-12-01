@@ -2145,15 +2145,16 @@ it("holds a reply for the lane on screen, updates the others and lists unseen ca
 		`${laneLabels.website.audience}: Visitors hear new music`,
 	);
 	expect(groupAfter("New since you last looked")).not.toContain("Shop");
-	// Items read like the outline's: the origin follows a space, a dot and a no-break space, and there is one Edit for the list.
-	expect(groupAfter("New since you last looked")).toContain(
-		"Visitors hear new music ·\u00a0From your answers",
-	);
 
+	// One line for the lane that has new items, with no origin text.
 	const newAt = reviewRows().findIndex(
 		(node) => node.textContent === "New since you last looked",
 	);
 
+	expect(textOf(reviewRows()[newAt + 1].children[0])).toBe(
+		`${laneLabels.website.audience}: Visitors hear new music`,
+	);
+	expect(reviewRows()[newAt + 1].children[0].children).toHaveLength(1);
 	expect(buttonsIn(reviewRows()[newAt + 1])).toHaveLength(1);
 	expect(buttonsIn(reviewRows()[newAt + 1])[0].textContent).toBe("Edit");
 
@@ -2732,6 +2733,26 @@ it("restores a draft left on the old purpose screen, with its purpose cards, wit
 	expect(JSON.stringify(bodies)).not.toContain("Sell music");
 });
 
+it("lists the outline as one line for each lane, in lane order, with no origin text", async () => {
+	await boardSetup("website");
+	fill("purpose", ANSWER);
+	await readAnswers();
+	toReview();
+
+	const at = reviewRows().findIndex(
+		(node) => node.textContent === "Brief outline",
+	);
+
+	const lines = reviewRows()[at + 1].children[0].children.map(textOf);
+
+	expect(lines).toEqual([
+		`${laneLabels.website.audience}: Fans`,
+		`${laneLabels.website.parts}: Music, Shows, Mailing list`,
+	]);
+	expect(groupAfter("Brief outline")).not.toMatch(/From your answers|·/);
+	expect(buttonsIn(reviewRows()[at + 1])).toHaveLength(1);
+});
+
 it("lists only the three lanes in the review", async () => {
 	await boardSetup("website");
 	fill("purpose", ANSWER);
@@ -2752,9 +2773,7 @@ it("lists only the three lanes in the review", async () => {
 	expect(outline).toBeDefined();
 	expect(groupAfter("Brief outline")).toContain("Fans");
 	expect(groupAfter("Brief outline")).not.toContain("A home for my band");
-	// The dot stays with the origin: an ordinary space before it, a no-break space after it.
-	expect(groupAfter("Brief outline")).toMatch(/ ·\u00a0\S/);
-	expect(groupAfter("Brief outline")).not.toMatch(/\u00a0·/);
+
 	expect(JSON.stringify(core.outline())).not.toContain("purpose");
 });
 

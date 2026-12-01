@@ -76,10 +76,12 @@ cards, or remove a note, then try again."; in a lane that holds only the visitor
 and tooltip say what it will undo; Ctrl or Cmd+Z inside a lane screen does the same.
 
 The review step lists the outline as it will be sent and, when a card read from the answers arrived in a lane after the
-visitor last left it, a group "New since you last looked". The group lists its cards like the outline, each as
-"<lane>: <text> · From your answers", with one Edit after the list that opens the first lane screen, in plan order,
-holding a new card (owner decision 2026-12-01, in conversation, choosing "B, one Edit (Recommended)" over an Edit on each
-card). Next is never blocked.
+visitor last left it, a group "New since you last looked". Both show one line for each lane that has items, in lane order:
+the lane's name in the muted colour, then the items' texts joined by commas ("Pages: Music, Shows"), with no origin
+labels, as one list item for each lane. Each has one Edit after it; the group's Edit opens the first lane screen, in plan
+order, holding a new card (owner decisions 2026-12-01, in conversation: one Edit, "B, one Edit (Recommended)", and after
+"why repeat "From your answers"?", "B, one line per section (Recommended)"). What the owner sees of the brief keeps each
+item's origin. Next is never blocked.
 
 **Without the AI.** "Turn off" under an answer box stops the outline's AI; the three lane screens stay and work by hand.
 "Write these myself" on a lane screen (owner decision 2026-12-01, in conversation: "fix the things not blocking", in reply

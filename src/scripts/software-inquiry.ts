@@ -7,7 +7,7 @@ import {
 	type Lane,
 	boardAnswerKeys,
 	laneLabels,
-	originLabels,
+	laneLines,
 } from "../lib/brief-board";
 import { setupSuggestionPass } from "./brief-suggestion-pass";
 import {
@@ -576,92 +576,61 @@ export function setupSoftwareInquiry(
 			list.appendChild(dd);
 		}
 
-		// The outline, as it will be sent: each item with where it came from. Suggestions not kept are not listed.
+		// One line for each lane that has items ("Pages: Music, Shows"), as a list so a screen reader reads each lane as one item.
+		const laneList = (items: Parameters<typeof laneLines>[0]) => {
+			const ul = document.createElement("ul");
+
+			ul.className = "review-outline";
+			ul.setAttribute("role", "list");
+
+			for (const line of laneLines(items)) {
+				const entry = document.createElement("li"),
+					label = document.createElement("span");
+
+				label.className = "review-outline-lane";
+				label.textContent = `${laneLabels[path()][line.lane]}: `;
+				entry.appendChild(label);
+				entry.appendChild(document.createTextNode(line.texts.join(", ")));
+				ul.appendChild(entry);
+			}
+
+			return ul;
+		};
+
+		// The outline, as it will be sent. Suggestions not kept are not listed.
 		const outline = briefBoard?.outline();
 
 		if (outline) {
 			const dt = document.createElement("dt"),
 				dd = document.createElement("dd"),
-				items = document.createElement("ul"),
 				edit = document.createElement("button");
 
 			dt.textContent = "Brief outline";
-			items.className = "review-outline";
-			items.setAttribute("role", "list");
-
-			for (const item of outline) {
-				const entry = document.createElement("li"),
-					origin = document.createElement("span");
-
-				origin.className = "review-outline-origin";
-				// An answered question reads as it did on its lane screen.
-				// The space after the dot does not break, so a wrapped line starts with "· origin" and never ends on the dot.
-				origin.textContent = ` ·\u00a0${item.answer && item.origin === "kept" ? "You answered" : originLabels[item.origin]}`;
-				// Each item with its lane, as the outline is grouped on its screens ("Pages: Shows").
-				entry.appendChild(
-					document.createTextNode(
-						`${laneLabels[path()][item.lane]}: ${item.text}`,
-					),
-				);
-				entry.appendChild(origin);
-
-				if (item.answer)
-					entry.appendChild(
-						document.createTextNode(` ·\u00a0Your answer: ${item.answer}`),
-					);
-				items.appendChild(entry);
-			}
-
 			edit.type = "button";
 			edit.textContent = "Edit";
 			edit.setAttribute("aria-label", "Edit Brief outline");
 			edit.addEventListener("click", () => showStep(laneIndex(LANES[0])));
-			dd.appendChild(items);
+			dd.appendChild(laneList(outline));
 			dd.appendChild(edit);
 			list.appendChild(dt);
 			list.appendChild(dd);
 		}
 
 		// Cards read from the answers that their lane has not shown the visitor: they go with the brief unless removed.
+		// One Edit opens the first lane screen, in plan order, holding a new item.
 		const unseen = briefBoard?.unseen() ?? [];
 
 		if (unseen.length) {
 			const dt = document.createElement("dt"),
 				dd = document.createElement("dd"),
-				items = document.createElement("ul");
+				edit = document.createElement("button");
 
 			dt.textContent = "New since you last looked";
-			items.className = "review-outline";
-			items.setAttribute("role", "list");
-
-			// Listed like the outline above, with one Edit that opens the first lane screen, in plan order, holding a new item.
-			for (const card of unseen) {
-				const entry = document.createElement("li"),
-					origin = document.createElement("span");
-
-				origin.className = "review-outline-origin";
-				origin.textContent = ` ·\u00a0${originLabels.answers}`;
-				entry.appendChild(
-					document.createTextNode(
-						`${laneLabels[path()][card.lane]}: ${card.text}`,
-					),
-				);
-				entry.appendChild(origin);
-
-				if (card.answer)
-					entry.appendChild(
-						document.createTextNode(` ·\u00a0Your answer: ${card.answer}`),
-					);
-				items.appendChild(entry);
-			}
-
-			const edit = document.createElement("button");
-
 			edit.type = "button";
 			edit.textContent = "Edit";
 			edit.setAttribute("aria-label", "Edit New since you last looked");
 			edit.addEventListener("click", () => showStep(laneIndex(unseen[0].lane)));
-			dd.appendChild(items);
+			dd.appendChild(laneList(unseen));
 			dd.appendChild(edit);
 			list.appendChild(dt);
 			list.appendChild(dd);

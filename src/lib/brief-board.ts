@@ -2349,6 +2349,19 @@ export function readBriefOutline(raw: RawValue, answers: string): OutlineRead {
 	};
 }
 
+/** The review's outline lines (a stored purpose item has no screen and no line): one for each lane that has items, in lane order, with the items' texts in the order given. */
+export function laneLines(
+	items: readonly { readonly lane: StoredLane; readonly text: string }[],
+): { readonly lane: Lane; readonly texts: readonly string[] }[] {
+	return LANES.flatMap((lane) => {
+		const texts = items.flatMap((item) =>
+			item.lane === lane ? [item.text] : [],
+		);
+
+		return texts.length ? [{ lane, texts }] : [];
+	});
+}
+
 /** How each origin reads to the visitor and the owner. */
 export const originLabels: Record<OutlineOrigin, string> = {
 	answers: "From your answers",

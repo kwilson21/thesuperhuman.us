@@ -14,6 +14,7 @@ import {
 	hasAiCard,
 	laneLabels,
 	laneScreen,
+	laneLines,
 	nextExample,
 	noteOnLeaving,
 	outlineText,
@@ -3091,5 +3092,21 @@ describe("editOnLeaving", () => {
 		expect(
 			editOnLeaving({ board, id: "nope", mode: "edit", text: "x", opened: "" }),
 		).toBeNull();
+	});
+});
+
+describe("laneLines", () => {
+	it("gives one line for each lane that has items, in lane order, keeping the items' order", () => {
+		expect(
+			laneLines([
+				{ lane: "parts", text: "Music" },
+				{ lane: "audience", text: "Fans" },
+				{ lane: "parts", text: "Shows" },
+			]),
+		).toEqual([
+			{ lane: "audience", texts: ["Fans"] },
+			{ lane: "parts", texts: ["Music", "Shows"] },
+		]);
+		expect(laneLines([])).toEqual([]);
 	});
 });
