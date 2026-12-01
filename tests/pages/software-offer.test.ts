@@ -4432,6 +4432,8 @@ it("renders the outline's three lane screens inside the form, and no side board,
 	}
 
 	expect(serialize(lanes[0])).toContain("Who is it for?");
+	// The card template carries the answer field's visible label.
+	expect(serialize(on)).toContain("Your answer");
 	expect(serialize(on)).not.toContain("Is this what it’s for?");
 
 	// Eleven dots for the website's longest plan, ten for the other two paths; none of the board's old parts.

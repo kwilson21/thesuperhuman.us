@@ -670,17 +670,10 @@ export function createBriefBoardCore(
 
 			return true;
 		},
-		editing(lane) {
-			const key = tried(lane);
-
-			if (!editingLanes.has(key)) return false;
-
-			if (rowsLayout(byHand(), board(), lane) && notesOf(lane).length)
-				return true;
-			editingLanes.delete(key);
-
-			return false;
-		},
+		editing: (lane) =>
+			editingLanes.has(tried(lane)) &&
+			rowsLayout(byHand(), board(), lane) &&
+			notesOf(lane).length > 0,
 		beginEditing(lane) {
 			const first = notesOf(lane)[0];
 

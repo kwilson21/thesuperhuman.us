@@ -2074,6 +2074,13 @@ const answerNote = (
 export const fieldTyped = (value: string, drawn: string) =>
 	oneLine(value) !== oneLine(drawn);
 
+/** What a field holds after the board changes: its own words if the visitor typed in it since it was drawn, else the board's. */
+export const fieldRedraw = (
+	value: string,
+	drawn: string | undefined,
+	shown: string,
+) => (drawn === undefined || !fieldTyped(value, drawn) ? shown : value);
+
 /** The texts of the fields the visitor typed in since they were drawn, by note id; the others hold what the board has. */
 export function typedNoteTexts(
 	fields: readonly { id: string; value: string; drawn: string }[],

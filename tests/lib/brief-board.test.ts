@@ -15,6 +15,7 @@ import {
 	laneLabels,
 	laneScreen,
 	applyNoteEdits,
+	fieldRedraw,
 	fieldTyped,
 	typedNoteTexts,
 	laneFullOfRows,
@@ -3207,6 +3208,18 @@ describe("typed fields", () => {
 		expect(fieldTyped("  Music   player", "Music player")).toBe(false);
 		expect(fieldTyped("Music player", "Music")).toBe(true);
 		expect(fieldTyped("", "Music")).toBe(true);
+	});
+
+	it("redraws an untouched field from the board and keeps what the visitor typed", () => {
+		// Untouched after an applied "Music player " and an Undo: the board's own text comes back.
+		expect(fieldRedraw("Music player ", "Music player", "Music")).toBe("Music");
+		expect(fieldRedraw("  Music  player", "Music player", "Music")).toBe(
+			"Music",
+		);
+		// Typed since the last draw: kept, even though the board has changed.
+		expect(fieldRedraw("Music box", "Music player", "Music")).toBe("Music box");
+		// Never drawn: the board's text.
+		expect(fieldRedraw("", undefined, "Music")).toBe("Music");
 	});
 
 	it("reports only the fields the visitor typed in since they were drawn, so an Undo is not applied again", () => {

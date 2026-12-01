@@ -78,58 +78,6 @@ plain rows, it says "“Audience” is full. Choose “Edit these” and remove 
 control and to screen readers. Undo's accessible name and tooltip say what it will undo; Ctrl or Cmd+Z inside a lane
 screen does the same.
 
-The review step lists the outline as it will be
-sent. The lanes, named for the chosen path:
-
-| Lane | Website | Web app | Workflow |
-|---|---|---|---|
-| `audience` | Who it’s for | Who uses it | Who does the work |
-| `parts` | Pages | What people can do | Steps today |
-| `questions` | Open questions | Open questions | Open questions |
-
-A lane screen has the lane's question as its heading (below), a one-line hint, a status line, the lane's cards in a list
-that scrolls inside a bounded box, about three fifths of the screen's height and at most 34rem, with one hairline below it
-(however many cards arrive, the page does not grow; a card the visitor adds or brings back is scrolled into view), the lane's "Add" control, the
-lane's own "Set aside" list, Undo, and one link, "Write these myself". The outline does not speak as the owner, so
-no heading says "I".
-
-Words left in an open editor when the visitor leaves a lane screen (Next, Back or a review Edit link) are applied as if
-they had confirmed them, with the AI on or off: the open "Add" field adds its note, and a card being edited in place
-takes its edit or answer. A blank "Add" editor adds nothing. An editor left unchanged (its words are those it opened
-with) is closed without applying anything, so a card the outline reworded meanwhile keeps its new words. Emptying an
-answer and leaving clears that answer, as confirming would. If a note cannot be added (the list is full) the visitor
-stays on the screen and sees the usual reason, so nothing typed is dropped. "Write these myself" is "Turn off" and
-leaves words in an open editor in the by-hand field.
-
-| Lane | Website | Web app | Workflow |
-|---|---|---|---|
-| `audience` | Who is it for? | Who will use it? | Who does the work? |
-| `parts` | Which pages does it need? | What should people be able to do? | What are the steps today? |
-| `questions` | What’s still undecided? | What’s still undecided? | What’s still undecided? |
-
-The hint with cards is "From your answers. Keep, change or add your own." and with none "Add your own, or go on." An empty
-lane shows its question and Add. The status line (readable by screen readers) says "Reading your answers…" while a
-request waits or is in flight; after an answer changed, it says what is different in the lane since the visitor last left
-it, for example "1 new, 1 removed since you last looked", only the parts that are not zero.
-
-Every item is a card with a visible origin, in words and in outline, never colour alone:
-
-| Origin | Label | Outline | Sent with the brief? |
-|---|---|---|---|
-| Read from the visitor's answers (the model's short wording of a passage the visitor wrote, with the passage quoted) | “From your answers” and the quoted passage | solid | Yes, unless removed |
-| An inference (a page, a question) | “Suggestion” and a short reason | dashed | Only if kept |
-| A suggestion the visitor kept | “You kept this” | solid | Yes |
-| A suggestion the visitor edited | “Edited by you” | solid | Yes |
-| A note the visitor added | “Your note” | solid | Yes |
-| A question the visitor answered | the answer under the question | solid | Yes, with the answer |
-
-Actions on a card: Keep, Edit, Not this (sets it aside), and on a question, Answer. Set-aside cards go to the lane's
-closed "Set aside" list with Bring back (an edited card comes back as edited). Each lane has "Add" for the visitor's own
-note. Add and Bring back are never disabled: on a full list they say why ("“Pages” is full. Use Not this on one of its
-cards, or remove a note, then try again."; in a lane that holds only the visitor's own notes, with the AI on or off,
-"“Audience” is full. Remove a note, then try again.") after the control and to screen readers. Undo's accessible name
-and tooltip say what it will undo; Ctrl or Cmd+Z inside a lane screen does the same.
-
 The review step lists the outline as it will be sent and, when a card read from the answers arrived in a lane after the
 visitor last left it, a group "New since you last looked". Both show one line for each lane that has items, in lane order:
 the lane's name in the muted colour, then the items' texts joined by commas ("Pages: Music, Shows"), with no origin
@@ -197,7 +145,8 @@ by hand while the outline's AI is turned off or has stopped asking (a limit, thr
   field, else the one before, else the Add field. The full-list sentence there is "“Pages” is full. Choose “Edit these”
   and remove a note, then try again.", since Remove is not on screen until then.
   A note that already has an answer (an answered question on the questions lane) shows a second field under its text while
-  the rows are edited, holding the answer ("Answer to “<question>”", no action inside it); changing it applies like the
+  the rows are edited, holding the answer (a visible muted label "Your answer", indented 1rem with its field so it reads as
+  belonging to the question above, named "Your answer to “<question>”" for screen readers; no action inside it); changing it applies like the
   text and clearing it removes the answer. A note without an answer gets no answer field. At rest the row keeps the
   "Your answer: …" line it always showed. Owner decision 2026-12-01, in conversation: "Keep existing answers editable
   (Recommended)".

@@ -123,7 +123,9 @@
 .software-intake .board-cards-rows.is-editing .board-card+.board-card{border-top:0}
 .software-intake .board-row-field{flex:1 1 100%;display:flex;align-items:center;border:1px solid var(--field-border);border-radius:3px;background:var(--paper)}
 .software-intake .board-row-field[hidden]{display:none}
-.software-intake .board-row-field+.board-row-field{margin-top:.5rem}
+.software-intake .board-row-answer{flex:1 1 100%;margin:.5rem 0 0 1rem}
+.software-intake .board-row-answer[hidden]{display:none}
+.software-intake .board-row-answer-label{display:block;margin-bottom:.25rem;color:var(--muted);font-size:.875rem;line-height:1.4}
 .software-intake .board-row-field:has(input:focus-visible){outline:2px solid var(--accent);outline-offset:4px}
 .software-intake .board-row-field input{flex:1 1 auto;min-width:0;min-height:44px;font-size:1rem;border:0;border-radius:0;background:transparent;text-overflow:ellipsis}
 @supports selector(:has(*)){.software-intake .board-row-field input:focus-visible{outline-color:transparent}}

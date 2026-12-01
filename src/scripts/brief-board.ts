@@ -11,7 +11,7 @@ import {
 	type Lane,
 	addLabels,
 	answerText,
-	fieldTyped,
+	fieldRedraw,
 	editCard,
 	answerCard,
 	keepCard,
@@ -184,7 +184,14 @@ export function setupBriefBoard(options: BriefBoardOptions): BriefBoardHandle {
 		card: BoardCard,
 		answers: string,
 		ownLabel: boolean,
-		row: { rows: boolean; editing: boolean; at: number; of: number },
+		row: {
+			rows: boolean;
+			editing: boolean;
+			at: number;
+			of: number;
+			/** The answer the note's answer field holds, when it has one (see editableAnswers). */
+			answer?: string;
+		},
 	) {
 		const grounded = card.basis === "said" && standsOn(card, answers);
 		node.dataset.status = card.status;
@@ -212,11 +219,7 @@ export function setupBriefBoard(options: BriefBoardOptions): BriefBoardHandle {
 			input.maxLength = textLimits[card.lane];
 
 			// A field the visitor has not typed in follows the note (an Undo, or the edit just applied); typed words stay.
-			if (
-				input.dataset.opened === undefined ||
-				!fieldTyped(input.value, input.dataset.opened)
-			)
-				input.value = card.text;
+			input.value = fieldRedraw(input.value, input.dataset.opened, card.text);
 			input.dataset.opened = card.text;
 			input.setAttribute("aria-label", `Note ${row.at} of ${row.of}`);
 			remove.setAttribute("aria-label", `Remove “${card.text}”`);
@@ -254,18 +257,24 @@ export function setupBriefBoard(options: BriefBoardOptions): BriefBoardHandle {
 		const answerInput =
 			answerField.querySelector<HTMLInputElement>("[data-row-answer]")!;
 
-		answerField.hidden = !(row.editing && card.answer);
+		answerField.hidden = row.answer === undefined;
 
-		if (!answerField.hidden) {
+		if (row.answer !== undefined) {
+			const label = answerField.querySelector<HTMLLabelElement>(
+				"[data-row-answer-label]",
+			)!;
+
+			answerInput.id = `answer-${card.id}`;
+			label.htmlFor = answerInput.id;
+			label.querySelector<HTMLElement>("[data-row-answer-for]")!.textContent =
+				` to “${card.text}”`;
 			answerInput.maxLength = ANSWER_MAX;
-
-			if (
-				answerInput.dataset.opened === undefined ||
-				!fieldTyped(answerInput.value, answerInput.dataset.opened)
-			)
-				answerInput.value = card.answer;
-			answerInput.dataset.opened = card.answer;
-			answerInput.setAttribute("aria-label", `Answer to “${card.text}”`);
+			answerInput.value = fieldRedraw(
+				answerInput.value,
+				answerInput.dataset.opened,
+				row.answer,
+			);
+			answerInput.dataset.opened = row.answer;
 		} else {
 			delete answerInput.dataset.opened;
 		}
@@ -388,6 +397,7 @@ export function setupBriefBoard(options: BriefBoardOptions): BriefBoardHandle {
 
 			let previous: Element | null = null;
 			const editing = screen.rows && core.editing(lane);
+			const editableAnswers = editing ? core.editableAnswers(lane) : {};
 
 			parts.list.classList.toggle("is-editing", editing);
 			parts.edit.hidden = !screen.rows || cards.length === 0;
@@ -418,6 +428,7 @@ export function setupBriefBoard(options: BriefBoardOptions): BriefBoardHandle {
 					editing,
 					at: at + 1,
 					of: cards.length,
+					answer: editableAnswers[card.id],
 				});
 
 				// New cards go after the ones before them. A node already in place is never moved, so focus inside it stays.
@@ -743,6 +754,9 @@ export function setupBriefBoard(options: BriefBoardOptions): BriefBoardHandle {
 
 			if (lane)
 				core.commitEdits(lane, rowTexts(lane), "enter", rowAnswers(lane));
+
+			// An emptied answer field is gone once applied: focus goes to its note's own field.
+			if (id && input.closest("[hidden]")) rowInput(id)?.focus();
 
 			return;
 		}

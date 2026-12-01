@@ -2750,6 +2750,19 @@ it("applies the typed notes when Bring back ends the rows", async () => {
 	expect(listed("audience")).toEqual(["Shows", "Music player", "Merch"]);
 });
 
+it("asks whether a lane is edited without changing anything", async () => {
+	await byHandWithNotes("Fans", "Venues");
+	core.beginEditing("audience");
+
+	const board = core.board();
+
+	expect(core.editing("audience")).toBe(true);
+	expect(core.editing("audience")).toBe(true);
+	expect(core.editing("parts")).toBe(false);
+	expect(core.board()).toBe(board);
+	expect(core.editableAnswers("audience")).toEqual({});
+});
+
 it("names Remove in the full sentence while the notes are edited, and Edit these at rest", async () => {
 	const audience = laneLabels.website.audience;
 	await boardSetup("website");

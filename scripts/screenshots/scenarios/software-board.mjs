@@ -584,6 +584,90 @@ export default {
 				},
 			);
 
+			// A visitor's own question that already has an answer, by hand: its answer has a field of its own under the question's.
+			await shot(
+				"byhand-edit-answer",
+				"The questions screen by hand in edit mode: the question's field focused, and its answer in a labelled field under it",
+				async (page) => {
+					await open(page);
+
+					// A saved draft on the questions screen with the AI off and one answered note of the visitor's own.
+					await page.addInitScript(
+						({ purpose }) => {
+							localStorage.setItem("software-suggestions", "off");
+							localStorage.setItem(
+								"software-brief-draft",
+								JSON.stringify({
+									answers: {
+										path: "website",
+										purpose,
+										timing: "flexible",
+										updates: "self",
+									},
+									section: 11,
+									outlineScreens: 3,
+									submissionId: "00000000-0000-4000-8000-000000000001",
+								}),
+							);
+							localStorage.setItem(
+								"software-brief-board",
+								JSON.stringify({
+									boards: {
+										website: {
+											cards: [
+												{
+													id: "c1",
+													lane: "questions",
+													text: "Do we sell tickets online?",
+													status: "wrote",
+													basis: "none",
+													quote: "",
+													reason: "",
+													answer: "Yes, through Bandcamp",
+												},
+											],
+											seen: {},
+										},
+									},
+								}),
+							);
+						},
+						{ purpose: PURPOSE },
+					);
+					await page.reload();
+
+					const screen = page.locator('[data-lane-screen="questions"]');
+
+					await screen.locator("h1").waitFor();
+					await screen
+						.getByRole("button", { name: "Edit these notes" })
+						.click();
+
+					const label = screen.getByText("Your answer", { exact: true });
+					const answer = screen.locator("[data-row-answer]");
+
+					if (!(await label.isVisible()))
+						throw new Error("The answer field has no visible label");
+
+					if ((await answer.inputValue()) !== "Yes, through Bandcamp")
+						throw new Error("The answer field does not hold the answer");
+
+					if (
+						(await answer.evaluate((node) => node.labels?.[0]?.htmlFor)) !==
+						(await answer.getAttribute("id"))
+					)
+						throw new Error("The label is not tied to the answer field");
+
+					if (
+						!(await screen
+							.locator("[data-row-input]:visible")
+							.evaluate((node) => node === document.activeElement))
+					)
+						throw new Error("The question's field does not have focus");
+					await page.mouse.move(0, 0);
+				},
+			);
+
 			// A full list by hand: three notes fill the audience list, and the reason names only what the screen has.
 			await shot(
 				"byhand-full",
