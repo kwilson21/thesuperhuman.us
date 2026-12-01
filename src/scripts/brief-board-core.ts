@@ -29,7 +29,7 @@ import {
 	laneChangesLine,
 	laneCount,
 	laneFull,
-	laneFullByHand,
+	laneFullOfNotes,
 	laneLabels,
 	laneLimits,
 	lastAction,
@@ -477,16 +477,17 @@ export function createBriefBoardCore(
 		schedule();
 	}
 
-	/** What the visitor sees of a lane's list when it is full and they tried to add. */
-	// A lane that holds only the visitor's own notes has no "Not this" to name; one with an AI card keeps both ways.
+	/**
+	 * Why a full lane cannot take a note: a lane that holds only the visitor's own notes has no card to set aside, whether
+	 * the AI is on or off, so it says to remove a note; a lane with an AI card also names "Not this".
+	 */
 	const fullSentence = (lane: Lane) => {
 		const label = laneLabels[options.path()][lane];
 
-		return byHand() && !hasAiCard(board(), lane)
-			? laneFullByHand(label)
-			: laneFull(label);
+		return hasAiCard(board(), lane) ? laneFull(label) : laneFullOfNotes(label);
 	};
 
+	/** What the visitor sees of a lane's list when it is full and they tried to add. */
 	const fullNote = (lane: Lane) => {
 		if (laneCount(board(), lane) < laneLimits[lane]) {
 			fullTried.delete(tried(lane));

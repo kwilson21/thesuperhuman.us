@@ -634,21 +634,35 @@ export function setupSoftwareInquiry(
 			items.className = "review-outline";
 			items.setAttribute("role", "list");
 
+			// Listed like the outline above, with one Edit that opens the first lane screen, in plan order, holding a new item.
 			for (const card of unseen) {
 				const entry = document.createElement("li"),
-					edit = document.createElement("button"),
-					label = `${laneLabels[path()][card.lane]}: ${card.text}`;
+					origin = document.createElement("span");
 
-				entry.appendChild(document.createTextNode(`${label} `));
-				edit.type = "button";
-				edit.textContent = "Edit";
-				edit.setAttribute("aria-label", `Edit ${label}`);
-				edit.addEventListener("click", () => showStep(laneIndex(card.lane)));
-				entry.appendChild(edit);
+				origin.className = "review-outline-origin";
+				origin.textContent = ` ·\u00a0${originLabels.answers}`;
+				entry.appendChild(
+					document.createTextNode(
+						`${laneLabels[path()][card.lane]}: ${card.text}`,
+					),
+				);
+				entry.appendChild(origin);
+
+				if (card.answer)
+					entry.appendChild(
+						document.createTextNode(` ·\u00a0Your answer: ${card.answer}`),
+					);
 				items.appendChild(entry);
 			}
 
+			const edit = document.createElement("button");
+
+			edit.type = "button";
+			edit.textContent = "Edit";
+			edit.setAttribute("aria-label", "Edit New since you last looked");
+			edit.addEventListener("click", () => showStep(laneIndex(unseen[0].lane)));
 			dd.appendChild(items);
+			dd.appendChild(edit);
 			list.appendChild(dt);
 			list.appendChild(dd);
 		}

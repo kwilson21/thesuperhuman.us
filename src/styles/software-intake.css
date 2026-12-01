@@ -47,17 +47,23 @@
    however many arrive the screen never grows with them and Next stays where it is. */
 .software-intake .board-status{color:var(--muted);font-size:.875rem;line-height:1.5;min-height:1.5em;margin:.25rem 0 .5rem}
 /* The box is about three fifths of the screen's height, at most 34rem on a computer, so a 1280x800 screen shows four or five
-   cards. One neutral hairline below it, the column's width (the box's side margins only keep the cards' focus rings from
-   being clipped); the first card's own border is the edge above. The line is a sticky last child, so it stays at the box's
+   cards. One neutral hairline below it, the column's width (the box's side margins keep the cards' focus rings and the
+   actions' tap areas, which reach .625rem past a row's text edge, from being clipped); the first card's own border is the edge above. The line is a sticky last child, so it stays at the box's
    bottom edge when cards overflow instead of being covered by a card. By hand the field's own border is the edge below the
    rows, so the line keeps its space and is not drawn. */
-.software-intake .board-scroll{overflow-y:auto;max-height:min(34rem,60vh);max-height:min(34rem,60dvh);padding:.5rem .375rem 0;margin-inline:-.375rem;overscroll-behavior:contain}
+.software-intake .board-scroll{overflow-y:auto;max-height:min(34rem,60vh);max-height:min(34rem,60dvh);padding:.5rem .625rem 0;margin-inline:-.625rem;overscroll-behavior:contain}
 .software-intake .board-scroll::after{content:"";display:block;position:sticky;bottom:0;height:1px;margin-top:.5rem;background:var(--rule)}
 .software-intake .board-scroll.is-by-hand::after{background:none}
-.software-intake .board-controls{display:flex;flex-wrap:wrap;gap:0 1.25rem;margin-top:.5rem}
-.software-intake :is(.board-controls,.board-card-actions,.board-editor-actions,.board-aside,.board-links) button,.software-intake .board-add{min-height:44px;min-width:44px;text-align:start;text-decoration:underline;text-underline-offset:.2em;cursor:pointer;font-size:.9rem}
+/* Actions in a group are spaced by their own padding, so the visible space between two labels is 1.25rem whatever the labels'
+   widths while every tap area stays at least 44px wide and tall. The group's negative margin keeps its first label's text on
+   the text edge, and a right-aligned group (note rows, the set-aside list) takes it on the end. */
+.software-intake .board-controls{display:flex;flex-wrap:wrap;margin:.5rem 0 0 -.625rem}
+.software-intake :is(.board-controls,.board-card-actions,.board-editor-actions,.board-aside,.board-links) button,.software-intake .board-add{min-height:44px;min-width:44px;text-decoration:underline;text-underline-offset:.2em;cursor:pointer;font-size:.9rem}
 .software-intake :is(.board-controls,.board-card-actions,.board-editor-actions,.board-aside,.board-links) button:disabled,.software-intake .board-add:disabled{opacity:.5;cursor:not-allowed}
-.software-intake .board-links{margin-top:.75rem;font-size:.875rem}
+.software-intake .board-add{text-align:start}
+.software-intake :is(.board-controls,.board-card-actions,.board-editor-actions,.board-aside,.board-links) button{padding-inline:.625rem;text-align:center}
+.software-intake .board-scroll:not([hidden])+.board-add{margin-top:.5rem}
+.software-intake .board-links{margin:.75rem 0 0 -.625rem;font-size:.875rem}
 .software-intake .board-cards{list-style:none;margin:0;padding:0;display:grid;gap:.4rem}
 .software-intake .board-why{color:var(--muted);font-size:.875rem}.software-intake .board-full{margin:.25rem 0 .5rem}.software-intake .board-empty{color:var(--muted);font-size:.875rem}
 .software-intake .board-card{border:1px solid var(--field-border);border-radius:3px;padding:.5rem .65rem .1rem;background:var(--paper);min-width:0}
@@ -69,13 +75,14 @@
 .software-intake .board-card-quote{margin-top:.2rem;color:var(--muted);font-size:.875rem;line-height:1.4;overflow-wrap:anywhere}
 .software-intake :is(.board-card-reason,.board-card-answer){color:var(--muted);font-size:.875rem;line-height:1.4;margin-top:.2rem;overflow-wrap:anywhere}
 .software-intake .board-card-answer{color:var(--ink)}
-.software-intake .board-card-actions{display:flex;flex-wrap:wrap;gap:0 1rem}
+.software-intake .board-card-actions{display:flex;flex-wrap:wrap;margin-left:-.625rem}
 .software-intake .board-editor .intake-field{margin-top:.5rem;font-size:.9rem}
 /* Fields keep 16px text (design.md, States), which also stops iOS zooming in on focus. */
 .software-intake .board-editor input{min-height:44px;font-size:1rem}
-.software-intake .board-editor-actions{display:flex;gap:1rem}
+.software-intake .board-editor-actions{display:flex;margin-left:-.625rem}
 .software-intake .board-aside{margin-top:1.25rem;border-block:1px solid var(--rule);padding:.25rem 0}
 .software-intake .board-aside ul{list-style:none;margin:0 0 .5rem;padding:0}
+.software-intake .board-aside li button{margin-right:-.625rem}
 .software-intake .board-aside li{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:0 1rem;color:var(--muted);font-size:.9rem;overflow-wrap:anywhere}
 .software-intake .review-outline{list-style:disc;margin:0 0 .25rem 1.1rem;white-space:normal}
 .software-intake .review-outline li{margin:.15rem 0}
@@ -94,7 +101,7 @@
 .software-intake .board-editor-inline .intake-field{flex:1 1 auto;margin-top:0;min-width:0}
 .software-intake .board-editor-inline input{border:0;border-radius:0;background:transparent;text-overflow:ellipsis}
 @supports selector(:has(*)){.software-intake .board-editor-inline input:focus-visible{outline-color:transparent}}
-.software-intake .board-editor-inline .board-editor-actions{flex:0 0 auto;padding-inline:.25rem .5rem}
+.software-intake .board-editor-inline .board-editor-actions{flex:0 0 auto;gap:1rem;margin-left:0;padding-inline:.25rem .5rem}
 .software-intake .board-editor-inline .board-editor-actions button{min-width:44px;text-align:center;padding-inline:.5rem}
 .software-intake .board-editor-inline .board-editor-actions button:focus-visible{outline-offset:-4px}
 /* A lane of the visitor's own notes: compact rows with the text left and its actions right, a hairline between rows, no box.
@@ -104,7 +111,7 @@
 .software-intake .board-cards-rows .board-card+.board-card{border-top:1px solid var(--rule)}
 .software-intake .board-cards-rows .board-card-text{flex:1 1 12rem;margin:0;padding-block:.4rem}
 .software-intake .board-cards-rows :is(.board-card-answer,.board-card-reason,.board-card-quote){flex:1 1 100%;order:2;margin-top:0}
-.software-intake .board-cards-rows .board-card-actions{flex:0 0 auto;margin-left:auto}
+.software-intake .board-cards-rows .board-card-actions{flex:0 0 auto;margin-left:auto;margin-right:-.625rem}
 .software-intake .board-cards-rows .board-editor{flex:1 1 100%;order:3;padding-bottom:.5rem}
 .software-intake .board-cards-rows .board-card.is-new{border-color:var(--rule)}
 @media (hover:hover) and (pointer:fine){.software-intake .board-editor-inline:hover{border-color:var(--muted)}}

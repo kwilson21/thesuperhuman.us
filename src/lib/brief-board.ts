@@ -2013,8 +2013,8 @@ export function addNoteIn<L extends string>(
 export const laneFull = (label: string) =>
 	`“${label}” is full. Use “Not this” on one of its cards, or remove a note, then try again.`;
 
-/** The same for a lane that holds only the visitor's own notes (by hand): there is no “Not this”, so removing a note is the way to make room. */
-export const laneFullByHand = (label: string) =>
+/** The same for a lane that holds only the visitor’s own notes: there is no “Not this”, so removing a note makes room. */
+export const laneFullOfNotes = (label: string) =>
 	`“${label}” is full. Remove a note, then try again.`;
 
 /** What Undo would undo, for its label; null when there is nothing. */

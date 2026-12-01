@@ -2148,6 +2148,18 @@ it("holds a reply for the lane on screen, updates the others and lists unseen ca
 		`${laneLabels.website.audience}: Visitors hear new music`,
 	);
 	expect(groupAfter("New since you last looked")).not.toContain("Shop");
+	// Items read like the outline's: the origin follows a space, a dot and a no-break space, and there is one Edit for the list.
+	expect(groupAfter("New since you last looked")).toContain(
+		"Visitors hear new music ·\u00a0From your answers",
+	);
+
+	const newAt = reviewRows().findIndex(
+		(node) => node.textContent === "New since you last looked",
+	);
+
+	expect(buttonsIn(reviewRows()[newAt + 1])).toHaveLength(1);
+	expect(buttonsIn(reviewRows()[newAt + 1])[0].textContent).toBe("Edit");
+
 	const row = reviewRows().find((node) => node.textContent === "Brief outline");
 	expect(row).toBeDefined();
 });
@@ -2172,6 +2184,7 @@ it("sends the visitor to a card's lane screen from the review, and stops listing
 		(node) => node.textContent === "New since you last looked",
 	);
 
+	expect(buttonsIn(reviewRows()[at + 1])).toHaveLength(1);
 	fire(buttonsIn(reviewRows()[at + 1])[0], "click");
 	expect(current()).toBe(9);
 	click("[data-next]");
@@ -2545,7 +2558,22 @@ it("is by hand while the AI is off or has stopped, and not while it is on, retry
 	expect(core.byHand()).toBe(false);
 });
 
-it("names only controls by hand has when a list is full, and keeps the AI sentence with the AI on", async () => {
+it("says a full list of only the visitor's own notes is full without Not this, with the AI on or off", async () => {
+	await boardSetup("website");
+	const audience = laneLabels.website.audience;
+	expect(core.byHand()).toBe(false);
+
+	// The visitor writes before any reply: the lane holds only their notes, so there is no card to set aside.
+	for (let n = 1; n <= 3; n++)
+		expect(core.tryAddNote("audience", `Person ${n}`)).toBe(true);
+	expect(core.tryOpenAdd("audience")).toBe(false);
+	expect(core.fullNote("audience")).toBe(
+		`\u201c${audience}\u201d is full. Remove a note, then try again.`,
+	);
+	expect(core.fullNote("audience")).not.toContain("Not this");
+});
+
+it("names only controls by hand has when a list is full", async () => {
 	await boardSetup("website");
 	const audience = laneLabels.website.audience;
 	expect(core.byHand()).toBe(false);
