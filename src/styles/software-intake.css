@@ -47,11 +47,13 @@
    however many arrive the screen never grows with them and Next stays where it is. */
 .software-intake .board-status{color:var(--muted);font-size:.875rem;line-height:1.5;min-height:1.5em;margin:.25rem 0 .5rem}
 /* The box is about three fifths of the screen's height, at most 34rem on a computer, so a 1280x800 screen shows four or five
-   cards. One neutral hairline below it, the column's width (the box's side margins keep the cards' focus rings and the
-   actions' tap areas, which reach .625rem past a row's text edge, from being clipped); the first card's own border is the edge above. The line is a sticky last child, so it stays at the box's
-   bottom edge when cards overflow instead of being covered by a card. By hand the field's own border is the edge below the
-   rows, so the line keeps its space and is not drawn. */
-.software-intake .board-scroll{overflow-y:auto;max-height:min(34rem,60vh);max-height:min(34rem,60dvh);padding:.5rem .625rem 0;margin-inline:-.625rem;overscroll-behavior:contain}
+   cards. One neutral hairline below it, the column's width, with the first card's own border as the edge above. The box's
+   side padding (and the equal negative margin that keeps the cards on the column) is 1rem: an action's tap area reaches
+   .625rem past a row's text edge and its focus ring (2px at a 4px offset) another 6px, and the box scrolls, so anything
+   less would clip the ring. The line is a sticky last child, so it stays at the box's bottom edge when cards overflow
+   instead of being covered by a card. By hand the field's own border is the edge below the rows, so the line keeps its
+   space and is not drawn. */
+.software-intake .board-scroll{overflow-y:auto;max-height:min(34rem,60vh);max-height:min(34rem,60dvh);padding:.5rem 1rem 0;margin-inline:-1rem;overscroll-behavior:contain}
 .software-intake .board-scroll::after{content:"";display:block;position:sticky;bottom:0;height:1px;margin-top:.5rem;background:var(--rule)}
 .software-intake .board-scroll.is-by-hand::after{background:none}
 /* Actions in a group are spaced by their own padding, so the visible space between two labels is 1.25rem whatever the labels'

@@ -194,7 +194,7 @@ module briefBoard {
     text' = text, cards' = cards, history' = history, rejected' = rejected, restoredAt' = restoredAt, keepRequestsAndGhosts,
   }
 
-  // The outline is added back, or its AI turned back on.
+  // The outline's AI is turned back on ("Turn on").
   action resume = all {
     paused, paused' = false,
     text' = text, cards' = cards, history' = history, rejected' = rejected, restoredAt' = restoredAt, keepRequestsAndGhosts,

@@ -85,7 +85,9 @@ card). Next is never blocked.
 "Write these myself" on a lane screen (owner decision 2026-12-01, in conversation: "fix the things not blocking", in reply
 to a list that included renaming "Skip these, no AI outline" to "Write these myself") does exactly what "Turn off" does:
 the three screens stay in the plan, the current screen is drawn by hand with its cards kept and the by-hand field has focus,
-and nothing is announced, as "Turn off" announces nothing. It replaces the earlier skip, which took the screens out of
+and no sentence is announced for the switch itself, as "Turn off" announces none. A lane that holds an AI card then shows
+the status line "Suggestions are off, so the outline is too. You can still add your own notes.", which screen readers read
+as a live region; a lane with no AI card shows no line. It replaces the earlier skip, which took the screens out of
 the plan: the outline is context the owner needs, so it must not read as an optional extra. A draft saved while the outline
 was skipped opens with the AI off and the screens in the plan. At a limit,
 after three failures or with the switch off on the server, the lane screens work by hand. With
@@ -103,8 +105,7 @@ saved draft without sending them.
 
 **By hand** (owner decision, 2026-11-23). The outline is context the owner needs and a way for the visitor to order
 their thoughts, so with no AI its screens are ordinary questions of the brief, not an optional extra. A lane screen is
-by hand while the outline's AI is turned off or has stopped asking (a limit, three failures, the server switch); it is
-by hand. By hand:
+by hand while the outline's AI is turned off or has stopped asking (a limit, three failures, the server switch). By hand:
 
 - The heading is the lane's question as above.
 - The hint is the lane's own by-hand hint (below) in place of "From your answers…" and "Add your own, or go on."

@@ -109,7 +109,7 @@ adds a third (only the third appears until `leaveLane`).
 - Requests per section 4; replies per section 2 rule 6, calling `leaveLane` whenever the step changes away from a lane
   screen. The "Show updates" button and the pointer and focus holding are deleted.
 - Review step: the outline as it will be sent (as today), then, when `unseenFromAnswers` is not empty, "New since you
-  last looked" with each card and a link to its lane screen. 
+  last looked", listed like the outline with one Edit that opens the first step holding a new card.
 - Section 4 and section 6 for AI off, limits and failures; the existing status sentences are reused.
 - An old draft (review focus 3) is read without error: a saved `plain` flag means the outline's AI is off; a saved step index beyond
   the plan opens the first written question.
