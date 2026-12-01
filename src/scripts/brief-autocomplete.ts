@@ -85,29 +85,29 @@ export function setupBriefAutocomplete(
 			});
 	};
 
-	toggles.forEach((button) =>
-		button.addEventListener("click", () => {
-			enabled = !enabled;
-			clear();
-			updateToggles();
+	const toggle = () => {
+		enabled = !enabled;
+		clear();
+		updateToggles();
 
-			if (
-				enabled &&
-				form.querySelector(
-					'[data-step="1"]:not([hidden]), [data-step="2"]:not([hidden])',
-				)
+		if (
+			enabled &&
+			form.querySelector(
+				'[data-step="1"]:not([hidden]), [data-step="2"]:not([hidden])',
 			)
-				start();
+		)
+			start();
 
-			try {
-				localStorage.setItem("software-suggestions", enabled ? "on" : "off");
-			} catch {
-				/* Storage is optional. */
-			}
+		try {
+			localStorage.setItem("software-suggestions", enabled ? "on" : "off");
+		} catch {
+			/* Storage is optional. */
+		}
 
-			onToggle();
-		}),
-	);
+		onToggle();
+	};
+
+	toggles.forEach((button) => button.addEventListener("click", toggle));
 	form.querySelectorAll<HTMLTextAreaElement>("[data-answer]").forEach((box) => {
 		const section = box.closest<HTMLElement>("[data-step]")!;
 		const control = section.querySelector<HTMLButtonElement>("[data-accept]")!;
@@ -286,5 +286,13 @@ export function setupBriefAutocomplete(
 	});
 	updateToggles();
 
-	return { clear, start, isEnabled: () => enabled };
+	return {
+		clear,
+		start,
+		isEnabled: () => enabled,
+		/** What the "Turn off" button does, for other controls that stop the suggestions. */
+		turnOff() {
+			if (enabled) toggle();
+		},
+	};
 }
