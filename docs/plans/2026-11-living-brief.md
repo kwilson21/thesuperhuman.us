@@ -132,24 +132,26 @@ by hand while the outline's AI is turned off or has stopped asking (a limit, thr
   plain row: its text, a hairline between rows and no box around each note, and no Edit or Remove of its own. A newly
   added note gets no accent edge or border colour, only the short fade-in (not with reduced motion); the AI-on boxed
   cards keep their new-card outline and their own actions, and so does a lane that mixes AI cards with notes.
-- One "Edit these" for the list (owner decision 2026-12-01, in conversation; he asked "Same thing for the edit and remove
-  buttons, why repeat things like that?" and chose "B, one Edit for the list (Recommended)"). It sits in the lane's
-  controls row beside Undo (accessible name "Edit these notes") and is shown when the lane has a note. Choosing it turns
-  each row into a field in the by-hand style, full width, holding the note with "Remove" at its right inner edge
-  (accessible name `Remove “<note>”`); each field is labelled "Note 1 of 3", under the lane's question. The button becomes
-  "Done" ("Done editing notes"); the Add field stays. Done applies every changed text (an emptied field removes its note);
-  Enter in a field applies the changed texts and stays; Remove removes the note at once. Each applied change is one Undo
-  step. Leaving the step applies the typed texts as an open editor's words are applied (a blank field changes nothing),
-  so nothing typed is dropped; the same applies when a board change (Undo, Bring back, a reply, the AI switch) ends the
-  rows while they are edited, and a field the visitor has not typed in follows the board after an Undo. Focus: "Edit these" goes to the first field, Done to "Edit these", and Remove to the next
-  field, else the one before, else the Add field. The full-list sentence there is "“Pages” is full. Choose “Edit these”
-  and remove a note, then try again.", since Remove is not on screen until then.
-  A note that already has an answer (an answered question on the questions lane) shows a second field under its text while
-  the rows are edited, holding the answer (a visible muted label "Your answer", indented 1rem with its field so it reads as
-  belonging to the question above, named "Your answer to “<question>”" for screen readers; no action inside it); changing it applies like the
-  text and clearing it removes the answer. A note without an answer gets no answer field. At rest the row keeps the
-  "Your answer: …" line it always showed. Owner decision 2026-12-01, in conversation: "Keep existing answers editable
-  (Recommended)".
+- One "Edit these" for the list (owner decision 2026-12-01, in conversation; he asked "Same thing for the edit and
+  remove buttons, why repeat things like that?" and chose "B, one Edit for the list (Recommended)"). It sits in the
+  lane's controls row beside Undo (accessible name "Edit these notes") and is shown when the lane has a note. Choosing
+  it turns each row into a field in the by-hand style, full width, holding the note with "Remove" at its right inner
+  edge (accessible name `Remove “<note>”`); each field is labelled "Note 1 of 3", under the lane's question. The
+  button becomes "Done" ("Done editing notes"); the Add field stays. Done applies every changed text (an emptied field
+  removes its note); Enter in a field applies the changed texts and stays; Remove removes the note at once. Each
+  applied change is one Undo step. Leaving the step applies the typed texts as an open editor's words are applied (a
+  blank field changes nothing), so nothing typed is dropped; the same applies when a board change (Undo, Bring back, a
+  reply, the AI switch) ends the rows while they are edited, and a field the visitor has not typed in follows the
+  board after an Undo. Focus: "Edit these" goes to the first field, Done to "Edit these", and Remove to the next
+  field, else the one before, else the Add field. The full-list sentence there is "“Pages” is full. Choose “Edit
+  these” and remove a note, then try again.", since Remove is not on screen until then. A note that already has an
+  answer (an answered question on the questions lane) shows a second field under its text while the rows are edited,
+  holding the answer (a visible muted label "Your answer", indented 1rem with its field so it reads as belonging to
+  the question above, named "Your answer to “<question>”" for screen readers; no action inside it); changing it
+  applies like the text and clearing it removes the answer. Enter in an emptied answer field applies it, and since the
+  field is then gone, focus moves to that note's question field. A note without an answer gets no answer field. At
+  rest the row keeps the "Your answer: …" line it always showed. Owner decision 2026-12-01, in conversation: "Keep
+  existing answers editable (Recommended)".
 
 | Lane | Website | Web app | Workflow |
 |---|---|---|---|

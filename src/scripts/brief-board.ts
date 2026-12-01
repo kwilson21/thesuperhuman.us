@@ -756,7 +756,8 @@ export function setupBriefBoard(options: BriefBoardOptions): BriefBoardHandle {
 				core.commitEdits(lane, rowTexts(lane), "enter", rowAnswers(lane));
 
 			// An emptied answer field is gone once applied: focus goes to its note's own field.
-			if (id && input.closest("[hidden]")) rowInput(id)?.focus();
+			if (id && input.closest<HTMLElement>("[data-row-answer-field]")?.hidden)
+				rowInput(id)?.focus();
 
 			return;
 		}

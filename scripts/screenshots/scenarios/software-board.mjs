@@ -643,11 +643,17 @@ export default {
 						.getByRole("button", { name: "Edit these notes" })
 						.click();
 
-					const label = screen.getByText("Your answer", { exact: true });
+					const label = screen.locator("[data-row-answer-label]:visible");
 					const answer = screen.locator("[data-row-answer]");
 
 					if (!(await label.isVisible()))
 						throw new Error("The answer field has no visible label");
+
+					// The label's text also carries a screen-reader-only suffix naming the question.
+					if (!(await label.innerText()).startsWith("Your answer"))
+						throw new Error(
+							"The answer field's label does not say Your answer",
+						);
 
 					if ((await answer.inputValue()) !== "Yes, through Bandcamp")
 						throw new Error("The answer field does not hold the answer");
