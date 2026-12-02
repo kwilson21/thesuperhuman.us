@@ -205,7 +205,7 @@ pnpm run audio:upload path/to/track.mp3
 
 ### Audio tracks content collection
 
-Track metadata lives in `src/content/audio-tracks/` as one YAML file per track. The schema is defined in `src/content/config.ts`. Add a YAML file and upload the corresponding MP3 to R2 via the upload script, and the file is servable at `/audio/file/<slug>`. No page currently renders these tracks; a future page can group them by `groupTracksByService` from `src/lib/audio-tracks.ts`.
+Track metadata lives in `src/content/audio-tracks/` as one YAML file per track. The schema is defined in `src/content/config.ts`. Add a YAML file and upload the corresponding MP3 to R2 via the upload script, and the file is servable at `/audio/file/<slug>`. No page currently renders track details; `/audio` already uses `groupTracksByService` from `src/lib/audio-tracks.ts` to decide which service categories have tracks, but a future page can show the tracks themselves.
 
 Notes are optional. Native audio controls and explicit user-initiated playback remain the baseline.
 
