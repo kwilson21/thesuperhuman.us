@@ -16,27 +16,35 @@ const failed = loggedAnswer(ROUTE, mediaFailed);
 
 const notFound = (say: string) => new Response(say, { status: 404 });
 
-export const GET: APIRoute = ({ params, request, locals }) => {
+const serve: APIRoute = ({ params, request, locals }) => {
 	const slug = readSlug(params.slug);
 
 	return runRoute(
 		// The bucket is read when the first read starts, after the file is found, as the route always has.
 		liveMediaObjects(() => locals.runtime.env.AUDIO),
-		readAudioFile({ slug, range: request.headers.get("range") }).pipe(
-			Effect.map(({ size, slice, body }) => {
+		readAudioFile({
+			slug,
+			range: request.headers.get("range"),
+			method: request.method,
+		}).pipe(
+			Effect.map(({ size, slice, body, etag }) => {
 				const headers = new Headers({
 					"content-type": "audio/mpeg",
 					"accept-ranges": "bytes",
 					"content-length": String(slice?.length ?? size),
-					"cache-control": "public, max-age=31536000, immutable",
+					"cache-control": "public, max-age=3600, s-maxage=3600",
 					"content-disposition": `inline; filename="${slug}.mp3"`,
 				});
+
+				if (etag) headers.set("etag", etag);
 
 				if (slice)
 					headers.set(
 						"content-range",
 						`bytes ${slice.offset}-${slice.offset + slice.length - 1}/${size}`,
 					);
+
+				if (request.method === "HEAD") return new Response(null, { headers });
 
 				return new Response(body, { status: slice ? 206 : 200, headers });
 			}),
@@ -61,3 +69,6 @@ export const GET: APIRoute = ({ params, request, locals }) => {
 		{ route: ROUTE, answer: mediaFailed },
 	);
 };
+
+export const GET: APIRoute = serve;
+export const HEAD: APIRoute = serve;

@@ -71,6 +71,7 @@ function makeContext(
 			env: partial<TestRuntime["env"]>({
 				RESEND_API_KEY: "key",
 				CONTACT_FROM_EMAIL: "noreply@thesuperhuman.us",
+				CONTACT_TO_EMAIL: "owner@example.com",
 				RATE_LIMIT: kv,
 				RESUME_STORE: kv,
 			}),
@@ -166,17 +167,29 @@ describe("owner resume approval", () => {
 		expectPrivateResponse(post);
 	});
 
-	it("authenticated GET renders one explicit confirmation and performs no delivery", async () => {
-		const kv = makeBinaryKv({});
+	it("authenticated GET renders requester details for explicit confirmation and performs no delivery", async () => {
+		const kv = makeBinaryKv({}, { "req:abc": sampleRequest });
 		const response = await ownerGet(makeContext(kv, "GET", { owner: true }));
 		const text = await response.text();
 		expect(response.status).toBe(200);
 		expect(text).toContain('method="post"');
 		expect(text).toContain('name="id" value="abc"');
 		expect(text).toContain("Approve and send resume");
-		expect(text).not.toContain("jane@example.com");
+		expect(text).toContain("Jane Doe");
+		expect(text).toContain("jane@example.com");
+		expect(text).toContain("Acme");
 		expect(text).not.toContain("https://fonts.");
-		expect(kv.get).not.toHaveBeenCalled();
+		expect(kv.get).toHaveBeenCalledWith("req:abc");
+		expect(kv.delete).not.toHaveBeenCalled();
+		expect(fetchMock).not.toHaveBeenCalled();
+		expectPrivateResponse(response);
+	});
+
+	it("authenticated GET returns 404 when the resume request is missing or expired", async () => {
+		const kv = makeBinaryKv({});
+		const response = await ownerGet(makeContext(kv, "GET", { owner: true }));
+		expect(response.status).toBe(404);
+		expect(kv.delete).not.toHaveBeenCalled();
 		expect(fetchMock).not.toHaveBeenCalled();
 		expectPrivateResponse(response);
 	});
@@ -211,9 +224,14 @@ describe("owner resume approval", () => {
 		);
 
 		expect(resend).toBeTruthy();
-		expect(JSON.parse(String(resend?.[1]?.body)).to).toEqual([
-			"jane@example.com",
-		]);
+
+		const payload = JSON.parse(String(resend?.[1]?.body));
+
+		expect(payload.to).toEqual(["jane@example.com"]);
+		expect(payload.reply_to).toBe("owner@example.com");
+		expect(new Headers(resend?.[1]?.headers).get("idempotency-key")).toBe(
+			"resume-delivery-abc",
+		);
 		expectPrivateResponse(response);
 	});
 

@@ -57,7 +57,11 @@ export const readMusicFile = (input: {
 				body: null,
 			} satisfies MusicFileRead;
 
-		const object = yield* objects.get(asset.key, slice ?? undefined);
+		const object = yield* objects.get(
+			asset.key,
+			slice ?? undefined,
+			head.etag || undefined,
+		);
 
 		if (object === null) return yield* Effect.fail(new MusicObjectMissing());
 

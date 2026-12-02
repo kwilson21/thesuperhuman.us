@@ -9,8 +9,7 @@ import {
 	MailUncertain,
 	RateLimit,
 	ResumeStore,
-	Turnstile,
-	TurnstileFailed,
+	TurnstileCheck,
 } from "../../src/server/services";
 import { fakeKv } from "../helpers/doubles";
 import { answerOfRun, done, refuse, refuseWith } from "../helpers/rule-answers";
@@ -28,7 +27,7 @@ const mailAnswer = (outcome: Outcome) =>
 			? Effect.fail(new MailRefused())
 			: Effect.fail(new MailUncertain());
 
-const ALLOWANCE = "rl:203.0.113.7";
+const ALLOWANCE = "rl:resume:203.0.113.7";
 
 const input: ResumeRequestInput = {
 	name: "Grace Hopper",
@@ -86,11 +85,9 @@ const askToRequest = async (world: RequestWorld) => {
 					},
 				}),
 			),
-			Effect.provideService(Turnstile, {
-				verify: () =>
-					world.captcha === "fail"
-						? Effect.fail(new TurnstileFailed())
-						: Effect.void,
+			Effect.provideService(TurnstileCheck, {
+				check: () =>
+					Effect.succeed(world.captcha === "fail" ? "refused" : "passed"),
 			}),
 			Effect.provideService(Mail, {
 				send: (message: MailMessage) => {

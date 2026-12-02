@@ -1,4 +1,5 @@
 src/lib/invoice-event-order.ts
+src/lib/software-invoice-terms.ts
 tests/fixtures/discount-installments.ts
 src/lib/offer-pricing.ts
 src/lib/software-deposit-block.ts

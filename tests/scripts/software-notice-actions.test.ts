@@ -10,7 +10,7 @@ const panel = readFileSync(
 );
 
 // Execute the template's actual visibility condition without a browser or build.
-const expression = panel.match(/\{([^{}]+) && <>\<p class="rail-muted">/)![1];
+const expression = panel.match(/\{([^{}]+) && <><p class="rail-muted">/)![1];
 const visible = new Function("update", `return ${expression}`);
 
 it.each(["pending", "failed", "sending"])(

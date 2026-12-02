@@ -37,18 +37,18 @@ function headersFor(path: string) {
 }
 
 describe("security headers", () => {
-	it("adds a general report-only CSP while leaving route enforcement policies untouched", () => {
-		expect(securityHeaders["content-security-policy-report-only"]).toContain(
+	it("adds an enforced site-wide CSP while leaving route enforcement policies untouched", () => {
+		expect(securityHeaders["content-security-policy"]).toContain(
 			"script-src 'self'",
 		);
-		expect(securityHeaders["content-security-policy-report-only"]).toContain(
+		expect(securityHeaders["content-security-policy"]).toContain(
 			"https://challenges.cloudflare.com",
 		);
 		expect(
 			withSecurityHeaders(new Response("x")).headers.get(
-				"content-security-policy-report-only",
+				"content-security-policy",
 			),
-		).toBe(securityHeaders["content-security-policy-report-only"]);
+		).toBe(securityHeaders["content-security-policy"]);
 
 		const oauth = withSecurityHeaders(
 			new Response("x", {

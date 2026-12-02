@@ -771,3 +771,57 @@ it("deletes offer-scoped events when owner retention deletes the offer", async (
 		)[0].n,
 	).toBe(0);
 });
+
+it("never sweeps brand-new inquiries or live offers when another software project has an open invoice or held agreement (C1)", async () => {
+	const database = fixture();
+	database.db.exec(`
+		INSERT INTO owner_requests(id,kind,name,email,summary,status,created_at,updated_at)
+			VALUES ('active-proj-req','software','Active Client','active@example.com','Project A','reviewed','2026-09-01','2026-09-01');
+		INSERT INTO software_offers(id,request_id,version,status,terms_json,created_at,updated_at)
+			VALUES ('active-proj-offer','active-proj-req',1,'sent','{}','2026-09-01','2026-09-01');
+		INSERT INTO software_projects(request_id,offer_id,terms_json,payment_mode,signatures_recorded_at,first_payment_recorded_at,started_at,started_by,created_at,updated_at)
+			VALUES ('active-proj-req','active-proj-offer','{}','standard','2026-09-01','2026-09-01','2026-09-01','owner','2026-09-01','2026-09-01');
+		INSERT INTO software_invoices(id,request_id,offer_id,milestone_index,kind,amount_cents,days_until_due,stripe_invoice_id,status,created_by,created_at,updated_at)
+			VALUES ('open-inv-a','active-proj-req','active-proj-offer',0,'deposit',50000,7,'in_open_a','open','owner','2026-09-01','2026-09-01');
+		INSERT INTO owner_requests(id,kind,name,email,summary,status,created_at,updated_at)
+			VALUES ('brand-new-purchase','purchase','New Buyer','buyer@example.com','Old News','new','2026-09-18','2026-09-18');
+		INSERT INTO owner_requests(id,kind,name,email,summary,status,created_at,updated_at)
+			VALUES ('live-offer-req','software','Live Prospect','prospect@example.com','New Tool','reviewed','2026-09-18','2026-09-18');
+		INSERT INTO software_offers(id,request_id,version,status,terms_json,created_at,updated_at)
+			VALUES ('live-offer-1','live-offer-req',1,'sent','{"scope":"live"}','2026-09-18','2026-09-18');
+	`);
+
+	const manifest = await previewOwnerRetention(
+		database,
+		"Local test data",
+		now,
+	);
+
+	await applyOwnerRetention(database, manifest, "Local test data", now);
+
+	expect(
+		database.db
+			.prepare(
+				"SELECT name,email,status FROM owner_requests WHERE id='brand-new-purchase'",
+			)
+			.get(),
+	).toEqual({ name: "New Buyer", email: "buyer@example.com", status: "new" });
+
+	expect(
+		database.db
+			.prepare(
+				"SELECT name,email,status FROM owner_requests WHERE id='live-offer-req'",
+			)
+			.get(),
+	).toEqual({
+		name: "Live Prospect",
+		email: "prospect@example.com",
+		status: "reviewed",
+	});
+
+	expect(
+		database.db
+			.prepare("SELECT status FROM software_offers WHERE id='live-offer-1'")
+			.get(),
+	).toEqual({ status: "sent" });
+});

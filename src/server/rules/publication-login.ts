@@ -51,7 +51,35 @@ export type AuthorizationAsked = {
 	readonly scope: readonly string[];
 	/** The library gives the one configured resource as a string; a one-element array holding it is read as the same. */
 	readonly resource?: string | readonly string[] | undefined;
+	readonly redirectUri?: string | undefined;
 };
+
+const LOOPBACK_HOSTS = new Set(["127.0.0.1", "[::1]", "localhost"]);
+
+/**
+ * Validates an OAuth redirect URI and returns its safe origin for consent display and CSP `form-action`.
+ * Permits only `https:` or loopback `http:`, with no embedded credentials or fragment.
+ */
+export function allowedRedirectOrigin(uri: string | undefined): string | null {
+	if (!uri) return null;
+
+	try {
+		const parsed = new URL(uri);
+
+		if (parsed.username || parsed.password || parsed.hash) return null;
+
+		if (parsed.origin === "null") return null;
+
+		if (parsed.protocol === "https:") return parsed.origin;
+
+		if (parsed.protocol === "http:" && LOOPBACK_HOSTS.has(parsed.hostname))
+			return parsed.origin;
+
+		return null;
+	} catch {
+		return null;
+	}
+}
 
 /** Whether a request's resource is this site's: the resource itself, or an array of exactly that one. */
 export const namesResource = (
@@ -85,7 +113,8 @@ export const showConsent = alwaysWrites({
 					Boolean(g.auth.codeChallenge) &&
 					g.auth.scope.length > 0 &&
 					g.auth.scope.every((s) => g.supported.includes(s)) &&
-					namesResource(g.auth.resource, g.resource),
+					namesResource(g.auth.resource, g.resource) &&
+					allowedRedirectOrigin(g.auth.redirectUri) !== null,
 			),
 			refuse,
 		),

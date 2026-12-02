@@ -8,12 +8,12 @@
 //   accept:   action "use" (the proposal the page showed, by its id, laid over the current research and saved through
 //             the versioned save; then that id is removed)
 //   discard:  action "discard" (removes that id only)
-// The module that must keep every property (`refresh`) is the design. What is left out, on purpose: whether a run
-// searches (the rule in src/server/rules/market-refresh.ts decides from facts read first, and any run may search here),
-// the versioned save itself (verification/pricing-save.qnt), search failures (a failed run saves nothing), and KV's
-// delay (a read a few seconds old moves an ask to the next day's run). The run's read of the ask and its delete are one
-// step here; in the code they are two KV calls, so an ask written between them is lost. The harm is one search not run
-// until the owner asks again or the research turns 90 days old; KV has no compare-and-delete to close it.
+// The module that must keep every property (`refresh`) is the implemented design on D1 (`owner_market_refresh_state`,
+// `owner_market_proposals`, migration 0029). The run clears the ask with one atomic SQLite compare-and-delete
+// (`clearAskIfServed`), and accepting a proposal verifies newest-proposal + pricing version + writes pricing + deletes
+// the proposal in one D1 batch (`applyProposalCas`). What is left out, on purpose: whether a run searches (the rule in
+// src/server/rules/market-refresh.ts decides from facts read first, and any run may search here), the versioned save
+// itself (verification/pricing-save.qnt), and search failures (a failed run saves nothing).
 //
 // Run (from the repo root):  pnpm run verify:quint   and   pnpm run verify:quint:mutants
 module marketRefreshModel {

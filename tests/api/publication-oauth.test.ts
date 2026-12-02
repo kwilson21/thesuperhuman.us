@@ -259,3 +259,84 @@ it.each([
 		"Publication connection is not configured.",
 	);
 });
+
+it("rejects unsafe redirect_uris and rate-limits dynamic client registration (H6 & M2)", async () => {
+	const rateStore = new Map<string, string>();
+	const oauthStore = new Map<string, { value: string; ttl?: number }>();
+
+	const env = partial<TestRuntime["env"]>({
+		OAUTH_KV: fakeKv({
+			get: async (key: string) => oauthStore.get(key)?.value ?? null,
+			put: async (
+				key: string,
+				value: string,
+				options?: { expirationTtl?: number },
+			) => {
+				oauthStore.set(key, { value, ttl: options?.expirationTtl });
+			},
+			delete: async (key: string) => {
+				oauthStore.delete(key);
+			},
+		}),
+		RATE_LIMIT: fakeKv({
+			get: async (key: string) => rateStore.get(key) ?? null,
+			put: async (key: string, value: string) => {
+				rateStore.set(key, value);
+			},
+		}),
+		PUBLICATION_DB: double<D1Database>({}),
+		PUBLICATION_OWNER_ID: "10987837",
+		PUBLICATION_GITHUB_CLIENT_ID: "test-client",
+		PUBLICATION_GITHUB_CLIENT_SECRET: "test-secret",
+		PUBLICATION_COOKIE_KEY: btoa("k".repeat(32)),
+	});
+
+	const register = (redirectUris: string[], ip = "198.51.100.1") =>
+		publicationOAuthRoute(
+			partial<APIContext>({
+				request: new Request(
+					"https://thesuperhuman.us/api/publication/register",
+					{
+						method: "POST",
+						headers: {
+							"Content-Type": "application/json",
+							"cf-connecting-ip": ip,
+						},
+						body: JSON.stringify({
+							client_name: "Test Client",
+							redirect_uris: redirectUris,
+							token_endpoint_auth_method: "none",
+						}),
+					},
+				),
+				locals: {
+					runtime: partial<TestRuntime>({
+						env,
+						ctx: double<ExecutionContext>({ waitUntil() {} }),
+					}),
+				},
+			}),
+		);
+
+	expect((await register(["evil://steal"])).status).toBe(400);
+	expect((await register(["http://attacker.example/cb"])).status).toBe(400);
+	expect((await register(["https://user:pass@example.com/cb"])).status).toBe(
+		400,
+	);
+	expect((await register(["http://127.0.0.1:8080/cb"])).status).toBe(201);
+
+	const savedClient = [...oauthStore.entries()].find(([key]) =>
+		key.startsWith("client:"),
+	);
+
+	expect(savedClient?.[1].ttl).toBe(2592000);
+
+	// Remaining attempts on the same IP eventually hit 429.
+	let status = 201;
+
+	for (let attempt = 0; attempt < 10; attempt++) {
+		status = (await register(["https://chatgpt.com/callback"])).status;
+	}
+
+	expect(status).toBe(429);
+});

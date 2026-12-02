@@ -2,7 +2,9 @@ const assert = require("node:assert/strict");
 const path = require("node:path");
 
 const { chromium } = require(
-	path.join(process.env.PW_SKILL_DIR, "node_modules/playwright"),
+	process.env.PW_SKILL_DIR
+		? path.join(process.env.PW_SKILL_DIR, "node_modules/playwright")
+		: "playwright",
 );
 
 const targetUrl = process.env.TARGET_URL || "http://127.0.0.1:4321";

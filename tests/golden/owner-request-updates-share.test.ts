@@ -953,7 +953,7 @@ const cases: Case[] = [
 		{ ...ACCEPTED, invoices: [invoice("si1")] },
 		{
 			failures: [
-				{ on: /INTO software_milestone_payments/, message: "D1 unavailable" },
+				{ on: /INTO software_milestone_payments/, message: "malformed JSON" },
 				{
 					on: /FROM software_invoices WHERE request_id=\?/,
 					message: "D1 unavailable",

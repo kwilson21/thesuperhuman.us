@@ -22,6 +22,7 @@ import {
 	payableSoftwareInvoice,
 	manualPaymentReminder,
 } from "~/lib/software-invoices";
+import { classifyFailure, logUnexpected } from "~/server/failure";
 
 export const prerender = false;
 
@@ -519,7 +520,19 @@ export const POST: APIRoute = async ({ params, request, locals }) => {
 			projectUpdatedAt: at,
 			shared: share,
 		});
-	} catch {
+	} catch (error) {
+		if (classifyFailure(error).kind !== "stale") {
+			logUnexpected("/api/owner/requests/[id]/updates", error);
+
+			return json(
+				{
+					ok: false,
+					error: "The draft could not be saved right now. Please try again.",
+				},
+				500,
+			);
+		}
+
 		const project = await getSoftwareProject(db, id);
 
 		if (

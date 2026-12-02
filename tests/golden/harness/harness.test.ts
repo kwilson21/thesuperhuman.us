@@ -542,7 +542,7 @@ describe("what is recorded", () => {
 		const answer = got.steps[0].answer;
 
 		expect(answer.outcome === "response" && answer.body).toMatch(
-			/^studio_session=[0-9a-f-]{72}$/,
+			/^__Host-studio_session=[0-9a-f-]{72}$/,
 		);
 		expect(got.effects).toEqual([]);
 	});

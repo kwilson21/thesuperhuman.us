@@ -751,6 +751,7 @@ export function setupSoftwareComposer() {
 			form
 				.querySelectorAll<HTMLButtonElement>("button")
 				.forEach((button) => (button.disabled = false));
+			render();
 		}
 	}
 

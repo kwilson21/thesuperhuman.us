@@ -13,7 +13,7 @@ import { runRoute } from "~/server/run";
 import {
 	bindingsOrUnavailable,
 	liveOwnerAlert,
-	liveTurnstile,
+	liveTurnstileCheck,
 } from "~/server/services";
 
 export const prerender = false;
@@ -38,7 +38,10 @@ export const POST: APIRoute = async ({ request, locals }) => {
 
 	return runRoute(
 		Context.merge(
-			Context.merge(bindings.services, liveTurnstile(env.TURNSTILE_SECRET_KEY)),
+			Context.merge(
+				bindings.services,
+				liveTurnstileCheck(env.TURNSTILE_SECRET_KEY),
+			),
 			liveOwnerAlert(env),
 		),
 		submitInterest({
@@ -61,6 +64,10 @@ export const POST: APIRoute = async ({ request, locals }) => {
 				VerificationExpired: (refusal) =>
 					Effect.succeed(
 						Response.json({ ok: false, error: refusal.say }, { status: 403 }),
+					),
+				VerificationUnavailable: (refusal) =>
+					Effect.succeed(
+						Response.json({ ok: false, error: refusal.say }, { status: 503 }),
 					),
 				MusicStoreFailed: () => Effect.succeed(musicFailed()),
 				RateLimitStoreFailed: () => Effect.succeed(musicFailed()),

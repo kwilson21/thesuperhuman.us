@@ -38,6 +38,8 @@ export type LastRun = {
 	readonly result: "started" | "proposal" | "nothing-new" | "failed";
 	/** A failed search: Tavily's HTTP status, or 0 when it gave no answer. */
 	readonly status?: number;
+	/** What failed: the web search or the AI reader. */
+	readonly reason?: "search" | "reader";
 };
 
 export type RefreshFacts = {

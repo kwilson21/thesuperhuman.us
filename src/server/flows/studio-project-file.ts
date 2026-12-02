@@ -115,6 +115,12 @@ export const readProjectFile = (input: {
 			tokenHash,
 			input.download,
 			input.now().toISOString(),
+		).pipe(
+			Effect.tapError(() =>
+				Effect.promise(() =>
+					Promise.resolve(object.body?.cancel()).catch(() => undefined),
+				),
+			),
 		);
 
 		return {

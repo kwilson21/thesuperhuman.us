@@ -8,8 +8,7 @@ import {
 	MailRefused,
 	MailUncertain,
 	RateLimit,
-	Turnstile,
-	TurnstileFailed,
+	TurnstileCheck,
 } from "../../src/server/services";
 import { fakeKv } from "../helpers/doubles";
 import { answerOfRun, done, refuse } from "../helpers/rule-answers";
@@ -17,7 +16,7 @@ import { answerOfRun, done, refuse } from "../helpers/rule-answers";
 // The contact form's rule as stories: each row is what the world was like (who already submitted, what the captcha and
 // Resend said) and what the rule answered, with what it counted and emailed. The addresses are plain inputs.
 
-const ALLOWANCE = "rl:203.0.113.7";
+const ALLOWANCE = "rl:contact:203.0.113.7";
 
 const input: ContactInput = {
 	name: "Ada Lovelace",
@@ -61,11 +60,9 @@ const ask = async (world: World) => {
 					},
 				}),
 			),
-			Effect.provideService(Turnstile, {
-				verify: () =>
-					world.captcha === "fail"
-						? Effect.fail(new TurnstileFailed())
-						: Effect.void,
+			Effect.provideService(TurnstileCheck, {
+				check: () =>
+					Effect.succeed(world.captcha === "fail" ? "refused" : "passed"),
 			}),
 			Effect.provideService(Mail, {
 				send: (message: MailMessage) => {

@@ -4,12 +4,9 @@
 // 404 as one that was never there. It builds no response text; each refusal carries the sentence the route answers.
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import { mediaRange } from "../../lib/music-media";
 import { readAudioTracks } from "../media-store";
-import {
-	decideAudioFile,
-	decideAudioRange,
-	readAudioRange,
-} from "../rules/audio-file";
+import { decideAudioFile } from "../rules/audio-file";
 import { type MediaRange, MediaObjects } from "../services";
 
 /** The bucket has no object for a file the collection names. */
@@ -27,22 +24,24 @@ export type AudioFileRead = {
 	readonly size: number;
 	/** The bytes read, or the whole file when `null`. */
 	readonly slice: MediaRange | null;
-	readonly body: ReadableStream;
+	readonly body: ReadableStream | null;
+	readonly etag?: string;
 };
 
 export const readAudioFile = (input: {
 	/** The slug as `readSlug` read it: `null` when it is not well formed. */
 	readonly slug: string | null;
 	readonly range: string | null;
+	readonly method?: string;
 }) =>
 	Effect.gen(function* () {
 		// A slug that is not well formed names no track, so the collection is not read for it.
 		const tracks = input.slug === null ? [] : yield* readAudioTracks();
 		const key = yield* decideAudioFile.decide({ slug: input.slug }, tracks);
 		const objects = yield* MediaObjects;
-		const plan = readAudioRange(input.range);
+		const isHead = input.method === "HEAD";
 
-		if (plan.kind === "whole") {
+		if (!isHead && !input.range) {
 			const full = yield* objects.get(key);
 
 			if (full === null) return yield* Effect.fail(new AudioObjectMissing());
@@ -51,6 +50,7 @@ export const readAudioFile = (input: {
 				size: full.size,
 				slice: null,
 				body: full.body,
+				etag: full.etag,
 			} satisfies AudioFileRead;
 		}
 
@@ -58,21 +58,33 @@ export const readAudioFile = (input: {
 
 		if (head === null) return yield* Effect.fail(new AudioObjectMissing());
 
-		const slice = yield* decideAudioRange
-			.decide({ start: plan.start, end: plan.end }, { size: head.size })
-			.pipe(
-				Effect.catchTag("AudioRangeUnsatisfiable", () =>
-					Effect.fail(new AudioRangeOutsideFile({ size: head.size })),
-				),
-			);
+		const slice = isHead ? null : mediaRange(input.range, head.size);
 
-		const partial = yield* objects.get(key, slice);
+		if (slice === "invalid") {
+			return yield* Effect.fail(new AudioRangeOutsideFile({ size: head.size }));
+		}
 
-		if (partial === null) return yield* Effect.fail(new AudioObjectMissing());
+		if (isHead) {
+			return {
+				size: head.size,
+				slice: null,
+				body: null,
+				etag: head.etag,
+			} satisfies AudioFileRead;
+		}
+
+		const object = yield* objects.get(
+			key,
+			slice ?? undefined,
+			head.etag || undefined,
+		);
+
+		if (object === null) return yield* Effect.fail(new AudioObjectMissing());
 
 		return {
 			size: head.size,
 			slice,
-			body: partial.body,
+			body: object.body,
+			etag: head.etag,
 		} satisfies AudioFileRead;
 	});

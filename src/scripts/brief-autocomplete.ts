@@ -4,6 +4,23 @@ function isSuggestionText(value: unknown): value is string {
 	return typeof value === "string";
 }
 
+function withTimeout(signal: AbortSignal, ms: number) {
+	const controller = new AbortController();
+	const abort = () => controller.abort();
+
+	if (signal.aborted) abort();
+	else signal.addEventListener("abort", abort, { once: true });
+	const timer = setTimeout(abort, ms);
+
+	return {
+		signal: controller.signal,
+		clear: () => {
+			clearTimeout(timer);
+			signal.removeEventListener("abort", abort);
+		},
+	};
+}
+
 export function setupBriefAutocomplete(
 	form: HTMLFormElement,
 	earlier: () => Record<string, string>,
@@ -88,6 +105,8 @@ export function setupBriefAutocomplete(
 	toggles.forEach((button) =>
 		button.addEventListener("click", () => {
 			enabled = !enabled;
+
+			if (enabled) unavailable = false;
 			clear();
 			updateToggles();
 
@@ -208,16 +227,20 @@ export function setupBriefAutocomplete(
 
 					if (JSON.stringify(payload).length > 2000) return;
 
-					const suggest = () =>
-						fetch("/api/software/brief/suggest", {
-							method: "POST",
-							headers: { "content-type": "application/json" },
-							body: JSON.stringify(payload),
-							signal: AbortSignal.any([
-								requestController.signal,
-								AbortSignal.timeout(2000),
-							]),
-						});
+					const suggest = async () => {
+						const timed = withTimeout(requestController.signal, 2000);
+
+						try {
+							return await fetch("/api/software/brief/suggest", {
+								method: "POST",
+								headers: { "content-type": "application/json" },
+								body: JSON.stringify(payload),
+								signal: timed.signal,
+							});
+						} finally {
+							timed.clear();
+						}
+					};
 
 					let response = await suggest();
 
@@ -241,12 +264,20 @@ export function setupBriefAutocomplete(
 						}
 
 						renewedRetry = requestController;
-						response = await suggest();
-						// SAFETY: the same suggest endpoint and response shape as the first request above; suggestion is checked as a string before use.
-						result = (await response.json()) as typeof result;
 
-						if (!response.ok || result.passRequired === true) return;
+						try {
+							response = await suggest();
+							// SAFETY: the same suggest endpoint and response shape as the first request above; suggestion is checked as a string before use.
+							result = (await response.json()) as typeof result;
+						} catch (error) {
+							unavailable = false;
+							throw error;
+						}
+
+						if (result.passRequired === true) return;
 						unavailable = false;
+
+						if (!response.ok) return;
 					}
 
 					if (

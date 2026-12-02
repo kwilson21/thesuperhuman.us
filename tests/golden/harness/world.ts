@@ -647,7 +647,9 @@ async function runOn(
 
 				const cookie = response.headers
 					.getSetCookie()
-					.map((value) => value.match(/^studio_session=([^;]+)/)?.[1])
+					.map(
+						(value) => value.match(/^(?:__Host-)?studio_session=([^;]+)/)?.[1],
+					)
 					.find(Boolean);
 
 				if (!cookie)
@@ -753,11 +755,15 @@ async function runOn(
 				headers.set(name, value);
 		}
 
+		const cookieName = (step.origin ?? c.origin ?? ORIGIN).startsWith("https:")
+			? "__Host-studio_session"
+			: "studio_session";
+
 		if (actor.kind === "client")
-			headers.set("cookie", `studio_session=${await signIn(actor.email)}`);
+			headers.set("cookie", `${cookieName}=${await signIn(actor.email)}`);
 
 		if (actor.kind === "client-cookie")
-			headers.set("cookie", `studio_session=${actor.token}`);
+			headers.set("cookie", `${cookieName}=${actor.token}`);
 
 		const extra = resolved(step.headers, prior);
 

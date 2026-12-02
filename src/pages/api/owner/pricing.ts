@@ -8,7 +8,7 @@ import type { APIRoute } from "astro";
 import * as Effect from "effect/Effect";
 import { musicRequest } from "~/lib/music-request";
 import { readPricingInput } from "~/server/pricing-input";
-import { readPricing, writePricing } from "~/server/pricing-store";
+import { readPricing, savePricingCas } from "~/server/pricing-store";
 import { savePricing } from "~/server/rules/pricing";
 import { runRoute } from "~/server/run";
 import { bindingsOrUnavailable } from "~/server/services";
@@ -39,7 +39,7 @@ export const POST: APIRoute = async ({ request, locals }) => {
 			{ ok: false, error: read.error },
 			{ status: 400, headers: noStore },
 		);
-	const bindings = bindingsOrUnavailable(locals.runtime.env, ["RESUME_STORE"]);
+	const bindings = bindingsOrUnavailable(locals.runtime.env, ["MUSIC_DB"]);
 
 	if (!bindings.ok)
 		return Response.json(
@@ -57,7 +57,7 @@ export const POST: APIRoute = async ({ request, locals }) => {
 				stored,
 			);
 
-			yield* writePricing(next);
+			yield* savePricingCas(read.value.expectedVersion, next);
 
 			return Response.json(
 				{ ok: true, version: next.version },

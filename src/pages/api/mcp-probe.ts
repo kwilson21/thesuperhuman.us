@@ -5,9 +5,12 @@ import * as Effect from "effect/Effect";
 import { mcpObjectSentences, mcpSized } from "~/lib/mcp-readers";
 import { defineTool, serveTools } from "~/lib/mcp-tools";
 import { record } from "~/lib/readers";
+import { readBounded } from "~/server/bounded-body";
 import { runRoute } from "~/server/run";
 
 export const prerender = false;
+
+const LARGEST_PROBE_BODY = 32768;
 
 /** The MCP transport failed while it read or answered the request. */
 class ProbeFailed extends Data.TaggedError("ProbeFailed") {}
@@ -64,15 +67,39 @@ const probe = (request: Request) =>
 		],
 	);
 
+const boundProbeRequest = (request: Request) =>
+	Effect.gen(function* () {
+		if (!request.body) return request;
+		const bytes = yield* readBounded(request.body, LARGEST_PROBE_BODY);
+
+		return new Request(request.url, {
+			method: request.method,
+			headers: request.headers,
+			body: bytes,
+		});
+	});
+
 export const ALL: APIRoute = ({ request }) =>
 	runRoute(
 		Context.empty(),
-		Effect.tryPromise({
-			try: () => probe(request),
-			catch: () => new ProbeFailed(),
-		}).pipe(
+		boundProbeRequest(request).pipe(
+			Effect.flatMap((bounded) =>
+				Effect.tryPromise({
+					try: () => probe(bounded),
+					catch: () => new ProbeFailed(),
+				}),
+			),
 			// The probe has no fixed sentence: a transport failure answers a bare 500, as it did when it threw.
 			Effect.catchTags({
+				BodyTooLarge: () =>
+					Effect.succeed(
+						new Response("Request too large", {
+							status: 413,
+							headers: { "cache-control": "no-store" },
+						}),
+					),
+				BodyUnreadable: () =>
+					Effect.succeed(new Response(null, { status: 400 })),
 				ProbeFailed: () => Effect.succeed(new Response(null, { status: 500 })),
 			}),
 		),

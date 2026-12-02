@@ -8,10 +8,14 @@ import {
 	SESSION_LIFETIME_MS,
 } from "./client-portal";
 
-/** A fresh random sign-in code: eight digits, drawn as one 32-bit value. */
+/** A fresh random sign-in code: eight digits, drawn with rejection sampling to avoid modulo bias. */
 export function newSigninCode(): string {
 	const values = new Uint32Array(1);
-	crypto.getRandomValues(values);
+	const limit = 4_200_000_000;
+
+	do {
+		crypto.getRandomValues(values);
+	} while (values[0] >= limit);
 
 	return String(values[0] % 100_000_000).padStart(8, "0");
 }
@@ -189,8 +193,11 @@ export async function clientProjectsForSession(
 	return projects.results;
 }
 
+const sessionCookieName = (secure: boolean) =>
+	secure ? "__Host-studio_session" : "studio_session";
+
 export function studioSessionCookie(token: string, secure: boolean): string {
-	return `studio_session=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${SESSION_LIFETIME_MS / 1000}${secure ? "; Secure" : ""}`;
+	return `${sessionCookieName(secure)}=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${SESSION_LIFETIME_MS / 1000}${secure ? "; Secure" : ""}`;
 }
 
 // Over https the pending cookie is __Host- prefixed (Secure, Path=/, no Domain), so a sibling subdomain cannot plant or
@@ -244,15 +251,32 @@ export async function deleteRetiredCodes(
 }
 
 export function clearStudioSessionCookie(secure: boolean): string {
-	return `studio_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${secure ? "; Secure" : ""}`;
+	return `${sessionCookieName(secure)}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${secure ? "; Secure" : ""}`;
 }
 
 export function studioSessionFromRequest(request: Request): string | null {
-	const match = request.headers
-		.get("cookie")
-		?.match(/(?:^|;\s*)studio_session=([0-9a-f-]{72})(?:;|$)/i);
+	const secure = new URL(request.url).protocol === "https:";
+	const primary = sessionCookieName(secure);
+	const cookieHeader = request.headers.get("cookie");
 
-	return match?.[1] ?? null;
+	if (!cookieHeader) return null;
+
+	const primaryMatch = cookieHeader.match(
+		new RegExp(`(?:^|;\\s*)${primary}=([0-9a-f-]{72})(?:;|$)`, "i"),
+	);
+
+	if (primaryMatch) return primaryMatch[1];
+
+	// Accept legacy unprefixed studio_session during transition if no __Host- cookie is present.
+	if (secure) {
+		const legacyMatch = cookieHeader.match(
+			/(?:^|;\s*)studio_session=([0-9a-f-]{72})(?:;|$)/i,
+		);
+
+		return legacyMatch?.[1] ?? null;
+	}
+
+	return null;
 }
 
 type ListedProject = { stage: string; final_expires_at: string | null };

@@ -209,13 +209,16 @@ export async function changeOwnerRequest(
 	const closingSoftware =
 		current.kind === "software" && command.action === "withdraw";
 
+	const closingService =
+		current.kind === "service" && command.action === "withdraw";
+
 	const resolvingSoftware =
 		current.kind === "software" && command.action === "resolve";
 
 	const reopeningSoftware =
 		current.kind === "software" && command.action === "reopen";
 
-	if (closingSoftware) {
+	if (closingSoftware || resolvingSoftware) {
 		const block = await depositOfferBlock(db, command.id, true);
 
 		if (block) throw new Error(block);
@@ -242,10 +245,6 @@ export async function changeOwnerRequest(
 							"SELECT 1 WHERE NOT EXISTS(SELECT 1 FROM software_agreements WHERE request_id=? AND status='client_signed')",
 							[command.id],
 						),
-					]
-				: []),
-			...(closingSoftware
-				? [
 						offerSendingGuard(db, command.id),
 						depositOfferGuard(db, command.id, true),
 					]
@@ -305,9 +304,15 @@ export async function changeOwnerRequest(
 								"UPDATE software_offer_links SET revoked_at=? WHERE request_id=? AND revoked_at IS NULL",
 							)
 							.bind(now, command.id),
+						db
+							.prepare(`UPDATE software_offers SET status='withdrawn',updated_at=?
+        WHERE request_id=? AND status='sent'
+          AND NOT EXISTS(SELECT 1 FROM software_projects p WHERE p.offer_id=software_offers.id)
+          AND NOT EXISTS(SELECT 1 FROM software_agreements a WHERE a.offer_id=software_offers.id AND a.status='executed')`)
+							.bind(now, command.id),
 					]
 				: []),
-			...(current.kind === "software" && command.action === "withdraw"
+			...(closingSoftware
 				? [
 						softwareGuard(
 							db,
@@ -315,6 +320,28 @@ export async function changeOwnerRequest(
 							[command.id, now],
 						),
 						...softwareAccessRevocation(db, command.id, actor, now),
+					]
+				: []),
+			...(closingService
+				? [
+						db
+							.prepare(`INSERT INTO audio_project_audit(request_id,action,actor,occurred_at)
+        SELECT request_id,'revoked',?,? FROM audio_projects WHERE request_id=? AND revoked_at IS NULL`)
+							.bind(actor, now, command.id),
+						db
+							.prepare(
+								"UPDATE audio_projects SET revoked_at=?,updated_at=? WHERE request_id=? AND revoked_at IS NULL",
+							)
+							.bind(now, now, command.id),
+						db
+							.prepare(`UPDATE audio_client_sessions SET revoked_at=?
+        WHERE email=(SELECT r.email FROM owner_requests r WHERE r.id=? AND r.status='withdrawn' AND r.updated_at=?)
+          AND revoked_at IS NULL`)
+							.bind(now, command.id, now),
+						db
+							.prepare(`DELETE FROM audio_client_signin_codes
+        WHERE email=(SELECT r.email FROM owner_requests r WHERE r.id=? AND r.status='withdrawn' AND r.updated_at=?)`)
+							.bind(command.id, now),
 					]
 				: []),
 		]);
@@ -336,26 +363,29 @@ export async function changeOwnerRequest(
 		if (reopeningSoftware && (await getSoftwareProject(db, command.id)))
 			throw new Error(projectStartedMessage);
 
-		if (closingSoftware) {
+		if (closingSoftware || resolvingSoftware) {
 			const block = await depositOfferBlock(db, command.id, true);
 
 			if (block) throw new Error(block);
 		}
 
-		if (closingSoftware && (await offerIsSending(db, command.id)))
+		if (
+			(closingSoftware || resolvingSoftware) &&
+			(await offerIsSending(db, command.id))
+		)
 			throw new Error(offerSendingMessage);
 		throw error;
 	}
 
-	if (current.kind === "software" && command.action === "withdraw")
+	if (closingSoftware || closingService)
 		await deleteRetiredCodes(db, command.id);
 
 	const update =
 		results[
-			closingSoftware ? 3 : resolvingSoftware ? 2 : reopeningSoftware ? 1 : 0
+			resolvingSoftware ? 4 : closingSoftware ? 3 : reopeningSoftware ? 1 : 0
 		];
 
-	// SAFETY: the batch has exactly one UPDATE owner_requests ... RETURNING ${requestColumns}, placed after the guards: a software withdraw has 3 (countersign, offer-sending, deposit), a software resolve 2 (countersign, project), a software reopen 1, and any other request or command 0, which is the index chosen above; requestColumns lists every OwnerRequestRow field.
+	// SAFETY: the batch has exactly one UPDATE owner_requests ... RETURNING ${requestColumns}, placed after the guards: a software resolve has 4 (countersign, offer-sending, deposit, project), a software withdraw has 3 (countersign, offer-sending, deposit), a software reopen 1, and any other request or command 0, which is the index chosen above; requestColumns lists every OwnerRequestRow field.
 	const row = update.results[0] as OwnerRequestRow | undefined;
 
 	if (!row) throw new Error("Request changed while it was being updated.");

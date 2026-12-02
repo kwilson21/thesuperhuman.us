@@ -14,7 +14,7 @@ export class AssetsAnswered extends Data.TaggedError("AssetsAnswered")<{
 }> {}
 
 export type OgVideoRead = {
-	readonly bytes: ArrayBuffer;
+	readonly bytes: ArrayBuffer | null;
 	readonly size: number;
 	/** The bytes to answer with, or the whole file when `null` (and always for HEAD). */
 	readonly slice: MediaRange | null;
@@ -36,9 +36,11 @@ export const readOgVideo = (input: {
 		);
 
 		const assets = yield* OgAssets;
+		const assetUrl = new URL(`/og/raw/${name}.mp4`, input.requestUrl);
 
 		const answer = yield* assets.fetch(
-			new URL(`/og/raw/${name}.mp4`, input.requestUrl),
+			assetUrl,
+			input.method === "HEAD" ? "HEAD" : "GET",
 		);
 
 		yield* judgeOgSource
@@ -48,6 +50,18 @@ export const readOgVideo = (input: {
 					Effect.fail(new AssetsAnswered({ status: answer.status })),
 				),
 			);
+
+		if (
+			input.method === "HEAD" &&
+			answer.size !== undefined &&
+			answer.size !== null
+		) {
+			return {
+				bytes: null,
+				size: answer.size,
+				slice: null,
+			} satisfies OgVideoRead;
+		}
 
 		const bytes = yield* answer.bytes();
 		const size = bytes.byteLength;

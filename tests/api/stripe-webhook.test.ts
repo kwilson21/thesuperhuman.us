@@ -5,7 +5,7 @@ import type { APIContext } from "astro";
 import { double, partial } from "../helpers/doubles";
 import { fakeBatch, fakeFirst } from "../helpers/d1";
 import { sqliteD1 } from "../helpers/sqlite-d1";
-import { testRuntime } from "../helpers/runtime";
+import { type TestRuntime, testRuntime } from "../helpers/runtime";
 import { signStripeWebhook } from "../golden/harness";
 
 import { POST } from "~/pages/api/stripe/webhook";
@@ -660,4 +660,51 @@ it("software: a paid event applies when the creation response links the same Str
 			.prepare("SELECT COUNT(*) AS total FROM software_stripe_unmatched_events")
 			.get(),
 	).toEqual({ total: 0 });
+});
+
+it("returns 503 when STRIPE_WEBHOOK_SECRET is not configured and records refund/dispute events for reconciliation (M5)", async () => {
+	const missingSecret = await POST(
+		partial<APIContext>({
+			request: new Request("https://thesuperhuman.us/api/stripe/webhook", {
+				method: "POST",
+				headers: { "stripe-signature": "t=1,v1=deadbeef" },
+				body: "{}",
+			}),
+			locals: {
+				runtime: partial<TestRuntime>({
+					env: partial<TestRuntime["env"]>({ MUSIC_DB: db }),
+				}),
+			},
+		}),
+	);
+
+	expect(missingSecret.status).toBe(503);
+
+	const refundEvent = {
+		id: "evt_refund_1",
+		type: "charge.refunded",
+		created: BASE,
+		data: {
+			object: {
+				id: "ch_123",
+				invoice: "in_refunded_1",
+				payment_intent: "pi_123",
+			},
+		},
+	};
+
+	const refundResponse = await POST(deliver(refundEvent));
+	expect(refundResponse.status).toBe(200);
+	expect(
+		sql
+			.prepare(
+				"SELECT event_id,event_type,invoice_id,status FROM software_stripe_unmatched_events WHERE event_id='evt_refund_1'",
+			)
+			.get(),
+	).toEqual({
+		event_id: "evt_refund_1",
+		event_type: "charge.refunded",
+		invoice_id: "ch_123",
+		status: "charge.refunded",
+	});
 });

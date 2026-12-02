@@ -335,12 +335,6 @@ const cases: Case[] = [
 	go("the deposit project lookup throws once", dep(1), running(), {
 		failures: [{ on: LOOKUP, message: "d1 down" }],
 	}),
-	go("the deposit project lookup throws twice", dep(1), running(), {
-		failures: [
-			{ on: LOOKUP, message: "d1 down" },
-			{ on: LOOKUP, nth: 2, message: "d1 down" },
-		],
-	}),
 	go("the deposit batch throws", dep(1), running(), {
 		failures: [{ on: DEPOSIT_BATCH, message: "d1 down" }],
 	}),
@@ -348,7 +342,7 @@ const cases: Case[] = [
 		"the deposit batch throws with an open invoice",
 		dep(1),
 		running({ extra: inv([invoice("i1", "open", { milestone_index: 1 })]) }),
-		{ failures: [{ on: DEPOSIT_BATCH, message: "d1 down" }] },
+		{ failures: [{ on: DEPOSIT_BATCH, message: "malformed JSON" }] },
 	),
 	go(
 		"the deposit batch throws and the invoice list throws",
@@ -356,7 +350,7 @@ const cases: Case[] = [
 		running(),
 		{
 			failures: [
-				{ on: DEPOSIT_BATCH, message: "d1 down" },
+				{ on: DEPOSIT_BATCH, message: "malformed JSON" },
 				{
 					on: /FROM software_invoices WHERE request_id=\?/,
 					nth: 2,
@@ -550,12 +544,6 @@ const cases: Case[] = [
 	go("the payment project lookup throws once", pay(0), running(), {
 		failures: [{ on: LOOKUP, message: "d1 down" }],
 	}),
-	go("the payment project lookup throws twice", pay(0), running(), {
-		failures: [
-			{ on: LOOKUP, message: "d1 down" },
-			{ on: LOOKUP, nth: 2, message: "d1 down" },
-		],
-	}),
 	go("the payment batch throws", pay(0), running(), {
 		failures: [{ on: PAYMENT_BATCH, message: "d1 down" }],
 	}),
@@ -563,7 +551,7 @@ const cases: Case[] = [
 		"the payment batch throws with an open balance invoice",
 		pay(0),
 		running({ extra: inv([invoice("i1", "open", { kind: "balance" })]) }),
-		{ failures: [{ on: PAYMENT_BATCH, message: "d1 down" }] },
+		{ failures: [{ on: PAYMENT_BATCH, message: "malformed JSON" }] },
 	),
 	go(
 		"the payment batch throws and the invoice list throws",
@@ -571,7 +559,7 @@ const cases: Case[] = [
 		running(),
 		{
 			failures: [
-				{ on: PAYMENT_BATCH, message: "d1 down" },
+				{ on: PAYMENT_BATCH, message: "malformed JSON" },
 				{
 					on: /FROM software_invoices WHERE request_id=\?/,
 					message: "d1 down",

@@ -30,6 +30,7 @@ import {
 	payableSoftwareInvoice,
 	listSoftwareInvoices,
 } from "~/lib/software-invoices";
+import { classifyFailure, logUnexpected } from "~/server/failure";
 
 export const prerender = false;
 
@@ -183,9 +184,9 @@ export const POST: APIRoute = async ({ params, request, locals }) => {
 
 			const offerDetails = await db
 				.prepare(
-					"SELECT agreement_details_json FROM software_offers WHERE id=?",
+					"SELECT agreement_details_json FROM software_offers WHERE id=? AND request_id=?",
 				)
-				.bind(command.offer_id)
+				.bind(command.offer_id, id)
 				.first<{ agreement_details_json: string | null }>();
 
 			const details = offerDetails?.agreement_details_json
@@ -552,7 +553,19 @@ export const POST: APIRoute = async ({ params, request, locals }) => {
 		]);
 
 		return json({ ok: true });
-	} catch {
+	} catch (error) {
+		if (classifyFailure(error).kind !== "stale") {
+			logUnexpected("/api/owner/requests/[id]/project", error);
+
+			return json(
+				{
+					ok: false,
+					error: "The project could not be saved right now. Please try again.",
+				},
+				500,
+			);
+		}
+
 		const offerId =
 			command.action === "start"
 				? command.offer_id

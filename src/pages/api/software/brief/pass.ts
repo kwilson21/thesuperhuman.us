@@ -1,6 +1,7 @@
 import type { APIRoute } from "astro";
 import * as Effect from "effect/Effect";
 import { suggestionPassCookie } from "~/lib/brief-suggestion-pass";
+import { checkRateLimit } from "~/lib/rate-limit";
 import { BodyReadFailed, readBody, readPassInput } from "~/server/brief-input";
 import { loggedAnswer } from "~/server/answers";
 import { issuePass, PassSigningFailed } from "~/server/flows/brief-pass";
@@ -27,10 +28,25 @@ export const POST: APIRoute = async ({ request, locals }) => {
 
 	if (
 		!env?.TURNSTILE_SECRET_KEY ||
-		env.SOFTWARE_SUGGESTIONS_ENABLED !== "true" ||
+		(env.SOFTWARE_SUGGESTIONS_ENABLED !== "true" &&
+			env.SOFTWARE_BOARD_ENABLED !== "true") ||
 		!ip
 	)
 		return notIssued();
+
+	if (env.RATE_LIMIT) {
+		const attempt = await checkRateLimit(
+			env.RATE_LIMIT,
+			ip,
+			"rl:brief-pass:",
+			10,
+		);
+
+		if (!attempt.allowed) {
+			return Response.json({ ok: false }, { status: 429, headers: headers() });
+		}
+	}
+
 	const secret = env.TURNSTILE_SECRET_KEY;
 
 	return runRoute(

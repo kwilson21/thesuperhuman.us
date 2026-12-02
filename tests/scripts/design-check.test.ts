@@ -566,7 +566,7 @@ describe("gates", () => {
 		expect(
 			gates(
 				astro,
-				`<p class="bg-[var(--paper)] [--accent:#fff] bg-[url(/a.svg#abc)] [&[href=\'#abc\']]:underline w-[calc(100%-2rem)]">x</p>`,
+				`<p class="bg-[var(--paper)] [--accent:#fff] bg-[url(/a.svg#abc)] [&[href='#abc']]:underline w-[calc(100%-2rem)]">x</p>`,
 			),
 		).toEqual([]);
 		expect(css(".a { @apply bg-[#123456]; }")).toEqual(["raw-hex"]);

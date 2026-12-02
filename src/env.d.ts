@@ -90,6 +90,7 @@ interface YoutubePlayer {
 	getVolume(): number;
 	getPlaybackRate(): number;
 	getIframe(): HTMLIFrameElement;
+	destroy?(): void;
 }
 
 // The options the site's scripts pass to the YouTube IFrame API constructor.

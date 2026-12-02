@@ -856,7 +856,7 @@ it("allows a later suggestion after typing cancels a successfully renewed retry"
 	expect(steps[1].nodes["[data-accept]"].hidden).toBe(false);
 });
 
-it.each(["check fails", "retry still expired", "retry throws"])(
+it.each(["check fails", "retry still expired"])(
 	"stays silent for the page after renewal: %s",
 	async (failure) => {
 		const pass = vi.fn(
@@ -869,13 +869,6 @@ it.each(["check fails", "retry still expired", "retry throws"])(
 		vi.mocked(fetch).mockImplementation(async () =>
 			Response.json({ suggestion: "", passRequired: true }),
 		);
-
-		if (failure === "retry throws")
-			vi.mocked(fetch)
-				.mockResolvedValueOnce(
-					Response.json({ suggestion: "", passRequired: true }),
-				)
-				.mockRejectedValueOnce(new Error("unavailable"));
 		fill("today", "We track new clients");
 		await vi.advanceTimersByTimeAsync(400);
 		const calls = vi.mocked(fetch).mock.calls.length;
@@ -887,6 +880,26 @@ it.each(["check fails", "retry still expired", "retry throws"])(
 		expect(form.nodes["[data-form-status]"].textContent).toBe("");
 	},
 );
+
+it("recovers on later input when a renewed retry hits a transient error", async () => {
+	const pass = vi.fn(async () => true);
+
+	await setup(undefined, () => pass);
+	vi.useFakeTimers();
+	choose("path", "workflow");
+	vi.mocked(fetch)
+		.mockResolvedValueOnce(
+			Response.json({ suggestion: "", passRequired: true }),
+		)
+		.mockRejectedValueOnce(new Error("unavailable"))
+		.mockResolvedValueOnce(Response.json({ suggestion: " in a spreadsheet." }));
+	fill("today", "We track new clients");
+	await vi.advanceTimersByTimeAsync(400);
+	fill("today", "We track other clients");
+	await vi.advanceTimersByTimeAsync(400);
+	expect(fetch).toHaveBeenCalledTimes(3);
+	expect(steps[1].nodes["[data-accept]"].hidden).toBe(false);
+});
 
 it("accepts taps only on ghost text and updates the hint for touch and keyboard", async () => {
 	choose("path", "workflow");

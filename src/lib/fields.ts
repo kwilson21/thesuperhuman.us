@@ -11,7 +11,7 @@ import * as SchemaIssue from "effect/SchemaIssue";
 
 /** The email pattern Zod 3.25 checked with, kept so that an address is accepted or refused exactly as it was. */
 export const emailPattern =
-	/^(?!\.)(?!.*\.\.)([A-Z0-9_'+\-\.]*)[A-Z0-9_+-]@([A-Z0-9][A-Z0-9\-]*\.)+[A-Z]{2,}$/i;
+	/^(?!\.)(?!.*\.\.)([A-Z0-9_'+\-.]*)[A-Z0-9_+-]@([A-Z0-9][A-Z0-9-]*\.)+[A-Z]{2,}$/i;
 
 /** The UUID pattern Zod 3.25 checked with (it is not RFC 4122's: it asks for no version), kept for the same reason. */
 export const uuidPattern =
@@ -192,6 +192,7 @@ const readValue = <A>(read: (raw: RawValue) => Reading<A>) =>
 export const fieldOf = <A>(read: (raw: RawValue) => Reading<A>) =>
 	refusing(read).pipe(
 		Schema.decodeTo(
+			// oxlint-disable-next-line no-unused-vars
 			Schema.declare((_: unknown): _ is A => true),
 			{
 				decode: readValue(read),

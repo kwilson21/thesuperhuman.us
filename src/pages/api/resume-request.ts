@@ -1,6 +1,7 @@
 import type { APIRoute } from "astro";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import { siteOrigin } from "~/lib/site-origin.mjs";
 import { readResumeRequestInput } from "~/server/contact-input";
 import {
 	forbidden,
@@ -13,7 +14,7 @@ import { runRoute } from "~/server/run";
 import {
 	legacyBindingsOrDefect,
 	liveMail,
-	liveTurnstile,
+	liveTurnstileCheck,
 } from "~/server/services";
 
 export const prerender = false;
@@ -26,7 +27,7 @@ export const POST: APIRoute = async (context) => {
 
 	const parsed = await readJsonBody(request);
 
-	if (!parsed.ok) return invalidJson();
+	if (!parsed.ok) return invalidJson(parsed.status);
 
 	const input = readResumeRequestInput(parsed.body);
 
@@ -38,7 +39,7 @@ export const POST: APIRoute = async (context) => {
 	const services = Context.merge(
 		Context.merge(
 			legacyBindingsOrDefect(env),
-			liveTurnstile(env.TURNSTILE_SECRET_KEY),
+			liveTurnstileCheck(env.TURNSTILE_SECRET_KEY),
 		),
 		liveMail(env.RESEND_API_KEY),
 	);
@@ -53,8 +54,7 @@ export const POST: APIRoute = async (context) => {
 			},
 			now: Date.now(),
 			id: crypto.randomUUID(),
-			// The request's own origin, so a preview deployment's link points at the preview.
-			origin: new URL(request.url).origin,
+			origin: siteOrigin(env.SITE_ORIGIN),
 			from: env.CONTACT_FROM_EMAIL,
 			to: env.CONTACT_TO_EMAIL,
 		}).pipe(
@@ -67,6 +67,10 @@ export const POST: APIRoute = async (context) => {
 				CaptchaFailed: (refusal) =>
 					Effect.succeed(
 						Response.json({ ok: false, error: refusal.say }, { status: 403 }),
+					),
+				CaptchaUnavailable: (refusal) =>
+					Effect.succeed(
+						Response.json({ ok: false, error: refusal.say }, { status: 503 }),
 					),
 				ResumeRequestNotSent: (refusal) =>
 					Effect.succeed(

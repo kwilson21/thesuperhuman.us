@@ -28,17 +28,24 @@ function isCanonicalObject(
 
 export function canonicalJson(value: CanonicalJson): string {
 	if (Array.isArray(value))
-		return "[" + value.map(canonicalJson).join(",") + "]";
-
-	if (isCanonicalObject(value))
 		return (
-			"{" +
-			Object.keys(value)
-				.sort()
-				.map((k) => JSON.stringify(k) + ":" + canonicalJson(value[k]))
+			"[" +
+			value
+				.map((item) => (item === undefined ? "null" : canonicalJson(item)))
 				.join(",") +
-			"}"
+			"]"
 		);
+
+	if (isCanonicalObject(value)) {
+		const parts: string[] = [];
+
+		for (const k of Object.keys(value).sort()) {
+			if (value[k] !== undefined)
+				parts.push(JSON.stringify(k) + ":" + canonicalJson(value[k]));
+		}
+
+		return "{" + parts.join(",") + "}";
+	}
 
 	return JSON.stringify(value);
 }

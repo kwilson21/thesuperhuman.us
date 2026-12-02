@@ -29,10 +29,11 @@ const wave = peaks.map((peak, index) => {
 
 const reflection = rest + 6;
 const viewHeight = reflection + 37;
+const scene = Math.random() < 0.5 ? "horizon" : "wave";
 ---
 <BaseLayout title="Page not found · Kazon Wilson" description="This page could not be found. Explore Kazon Wilson’s projects or return to the homepage." ogScene="not-found" noindex>
   <section class="missing-page site-shell" aria-labelledby="missing-title">
-    <div class="missing-scene" data-scene="horizon" aria-hidden="true">
+    <div class="missing-scene" data-scene={scene} aria-hidden="true">
       <div class="scene-horizon">
         <div class="horizon-sky"><span class="horizon-sun"></span></div>
         <div class="horizon-water"><i></i><i></i><i></i></div>
@@ -45,7 +46,6 @@ const viewHeight = reflection + 37;
         <g>{wave.map(({ x, up }, index) => <rect class="wave-up" style={`--i:${index}`} x={x} y={+(rest - up).toFixed(1)} width={bar} height={up} rx={bar / 2} />)}</g>
         <g mask="url(#missing-wave-mask)">{wave.map(({ x, down }, index) => <rect class="wave-down" style={`--i:${index}`} x={x} y={reflection} width={bar} height={down} rx={bar / 2} />)}</g>
       </svg>
-      <script is:inline>document.currentScript.parentElement.dataset.scene = Math.random() < .5 ? 'horizon' : 'wave';</script>
     </div>
     <div class="missing-copy">
       <p class="missing-status">404</p>

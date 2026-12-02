@@ -53,6 +53,9 @@ import {
 	softwareLabels,
 } from "~/lib/software-inquiry";
 
+if (!Astro.locals.owner)
+	return new Response("Owner access required.", { status: 403 });
+
 const db = Astro.locals.runtime.env.MUSIC_DB;
 
 if (!db)
@@ -278,14 +281,13 @@ const resumeStore = Astro.locals.runtime.env.RESUME_STORE;
 // nothing saved.
 let offerPricingUnreadable = false;
 
-const offerPricing =
-	offerBoardOpen && resumeStore
-		? await loadPricing(resumeStore).catch(() => {
-				offerPricingUnreadable = true;
+const offerPricing = offerBoardOpen
+	? await loadPricing(db, resumeStore).catch(() => {
+			offerPricingUnreadable = true;
 
-				return emptyPricing();
-			})
-		: emptyPricing();
+			return emptyPricing();
+		})
+	: emptyPricing();
 
 const offerPast =
 	offerBoardOpen && offerKind

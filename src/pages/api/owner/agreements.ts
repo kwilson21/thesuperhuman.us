@@ -233,7 +233,4 @@ const post: APIRoute = async ({ request, locals }) => {
 	);
 };
 
-export const POST = nativeAgreementRoute(
-	post,
-	(context) => "/owner/agreements",
-);
+export const POST = nativeAgreementRoute(post, () => "/owner/agreements");

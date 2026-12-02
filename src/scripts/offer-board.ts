@@ -1861,8 +1861,6 @@ export function setupOfferBoard() {
 		if (target.matches("[data-card-save], [data-card-cancel]")) {
 			const input = node.querySelector<HTMLInputElement>("[data-card-input]")!;
 
-			const error = node.querySelector<HTMLElement>("[data-card-error]")!;
-
 			if (target.matches("[data-card-save]") && !input.value.trim()) {
 				const message =
 					"A card needs some words. Use Cancel to keep it as it was, or Not this to set it aside.";

@@ -17,13 +17,17 @@ import { loadPricing } from "~/server/pricing-store";
 
 export const prerender = false;
 
+if (!Astro.locals.owner)
+	return new Response("Owner access required.", { status: 403 });
+
+const db = Astro.locals.runtime.env.MUSIC_DB;
 const kv = Astro.locals.runtime.env.RESUME_STORE;
 // A read that fails says so, and the forms stay out, so nothing is saved over what could not be read.
 
 let readFailed = false;
 
-const pricing = kv
-	? await loadPricing(kv).catch(() => {
+const pricing = db
+	? await loadPricing(db, kv).catch(() => {
 			readFailed = true;
 
 			return emptyPricing();
@@ -64,7 +68,7 @@ const inEastern = (iso: string) =>
 const hasSearchKey = Boolean(Astro.locals.runtime.env.TAVILY_API_KEY);
 
 const refresh =
-	kv && !readFailed ? await loadRefreshView(kv).catch(() => null) : null;
+	db && !readFailed ? await loadRefreshView(db).catch(() => null) : null;
 
 const proposal = refresh?.proposal ?? null;
 
@@ -73,7 +77,13 @@ const proposal = refresh?.proposal ?? null;
 const shown = proposal && rebaseProposal(proposal, market);
 
 /** Why the last search failed, in words. */
-const failedBecause = (status: number | undefined) => {
+const failedBecause = (
+	status: number | undefined,
+	reason: "search" | "reader" | undefined,
+) => {
+	if (reason === "reader")
+		return "the AI reader could not read the search results";
+
 	if (status === 401) return "Tavily refused the key; check TAVILY_API_KEY";
 
 	if (status === 432 || status === 433)
@@ -99,7 +109,7 @@ const lastSearch = (() => {
 	if (last.result === "started")
 		return `${when} and did not finish. It tries again in a week, or the day after you ask.`;
 
-	return `${when} and failed: ${failedBecause(last.status)}. It tries again in a week, or the day after you ask.`;
+	return `${when} and failed: ${failedBecause(last.status, last.reason)}. It tries again in a week, or the day after you ask.`;
 })();
 
 /** A proposal row's label: "Website, small", or "Senior day rate". */

@@ -22,7 +22,12 @@ const requiredConfiguration = [
 
 const requiredSchema = [
 	"brief_suggestion_budget",
+	"music_interest",
 	"owner_campaigns",
+	"owner_campaign_tags",
+	"owner_pricing",
+	"owner_market_refresh_state",
+	"owner_market_proposals",
 	"owner_requests",
 	"owner_request_audit",
 	"music_playback_events",
@@ -34,9 +39,13 @@ const requiredSchema = [
 	"stripe_invoice_attempts",
 	"stripe_unmatched_events",
 	"audio_projects",
+	"audio_client_allowances",
 	"audio_client_signin_codes",
+	"audio_client_signin_codes_email",
 	"audio_client_sessions",
 	"audio_client_access_audit",
+	"audio_project_audit",
+	"audio_project_file_access",
 	"audio_project_messages",
 	"audio_project_updates",
 	"audio_project_files",
@@ -460,15 +469,19 @@ async function main() {
 	const baseUrl =
 		process.env.OWNER_HEALTH_BASE_URL || "https://thesuperhuman.us";
 
-	const configuredNames = new Set([
-		"MUSIC_DB",
-		"AUDIO",
-		...requiredConfiguration.filter((name) => process.env[name]),
-	]);
+	const configuredNames = new Set(
+		requiredConfiguration.filter((name) => process.env[name]),
+	);
 
 	const config = parseJsonc(
 		await readFile(new URL("../wrangler.jsonc", import.meta.url), "utf8"),
 	);
+
+	for (const binding of config.d1_databases ?? [])
+		if (binding?.binding) configuredNames.add(binding.binding);
+
+	for (const binding of config.r2_buckets ?? [])
+		if (binding?.binding) configuredNames.add(binding.binding);
 
 	for (const [name, value] of Object.entries(config.vars ?? {}))
 		if (value) configuredNames.add(name);
@@ -489,6 +502,10 @@ async function main() {
 		if (secretList.status === 0) {
 			for (const secret of JSON.parse(secretList.stdout))
 				if (typeof secret.name === "string") configuredNames.add(secret.name);
+		} else {
+			console.error(
+				`owner-health: wrangler secret list exited with status ${secretList.status ?? "unknown"}`,
+			);
 		}
 	}
 

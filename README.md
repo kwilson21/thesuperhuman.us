@@ -49,6 +49,11 @@ Push to `main` → Cloudflare's git integration rebuilds and runs `wrangler depl
 | `CONTACT_TO_EMAIL` | `wrangler.jsonc` `vars` | Not sensitive |
 | `CONTACT_FROM_EMAIL` | `wrangler.jsonc` `vars` (currently `noreply@notifs.thesuperhuman.us`, the verified Resend sending subdomain) | Not sensitive |
 | `PUBLIC_TURNSTILE_SITE_KEY` | `wrangler.jsonc` `vars` | Public widget key, read by the server-rendered forms from the Worker runtime |
+| `SITE_ORIGIN` | `wrangler.jsonc` `vars` | Canonical site origin used for approval and signing links |
+| `SOFTWARE_SUGGESTIONS_ENABLED` / `SOFTWARE_BOARD_ENABLED` | `wrangler.jsonc` `vars` | Feature gates for Living Brief autocomplete and board |
+| `TAVILY_API_KEY` | Dashboard secret | Web search credential for the daily market refresh cron |
+| `OWNER_ACCESS_TEAM_DOMAIN` / `OWNER_ACCESS_AUD` / `OWNER_EMAIL` | Dashboard secrets / vars | Cloudflare Access JWT verification for `/owner*` and `/api/owner*` |
+| `PUBLICATION_OWNER_ID` / `PUBLICATION_GITHUB_CLIENT_ID` / `PUBLICATION_GITHUB_CLIENT_SECRET` / `PUBLICATION_COOKIE_KEY` | Dashboard secrets / vars | Publication OAuth & MCP authentication |
 
 Update version-controlled vars by editing `wrangler.jsonc` and pushing. Update dashboard secrets in the Cloudflare Worker settings (Variables and Secrets → Secrets).
 
@@ -103,8 +108,9 @@ All three bindings point at the same physical KV namespace; key prefixes keep th
 
 | Binding | Keys stored |
 | --- | --- |
-| `RATE_LIMIT` | `rl:<ip>` for per-IP rate-limit windows |
+| `RATE_LIMIT` | `rl:<scope>:<ip>` for per-IP rate-limit windows |
 | `RESUME_STORE` | `req:<uuid>` for pending resume-request approval tokens · `pdf:general` / `pdf:dod` for the binary resume PDFs · `doc:services-overview` for the one-page services PDF |
+| `OAUTH_KV` | Separate KV namespace for `@cloudflare/workers-oauth-provider` registered clients (30-day TTL) and OAuth tokens/grants |
 | `SESSION` | unused; satisfies the `@astrojs/cloudflare` adapter's default expectation. Astro sessions aren't used. |
 
 Declared in `wrangler.jsonc` `kv_namespaces` with explicit namespace IDs.
@@ -318,6 +324,10 @@ A code request sets a pending sign-in cookie (HttpOnly, SameSite=Lax, 10 minutes
 ### Update image size migration
 
 Apply music migration `0028_software_update_visual_size.sql` after `0027_audio_client_signin_codes.sql` and **before** deploying the code that reads it. It adds two nullable columns, `visual_width` and `visual_height`, to `software_project_updates`, so the code running before the deploy keeps working on the migrated database. Deploying the code first breaks every place that names the new columns, which are `sharedSoftwareUpdates` (the client project page `/studio/software/[id]`, the owner update page `/owner/requests/[id]/update`, and the project panel on `/owner/requests/[id]` for a software request that has a project) and the UPDATE in the owner image upload (`PUT /api/owner/requests/[id]/updates/[updateId]/visual`): each fails on the missing column, so those pages error and an image upload does not save. Reads that use `SELECT *` or name other columns keep working. `pnpm run owner:health` reports the missing columns as a schema attention. A new upload stores the image's pixel size in them (read from the file's headers by `imageSize` in `src/lib/image-structure.ts`), and the page then renders the image with `width` and `height` so the space is reserved before it loads. Images uploaded before this change keep NULL and render as before, with no backfill; so does an image whose size cannot be known for certain (for example a rotated PNG or WebP). Before 0028 is applied, an image upload answers 409 with "The draft changed. The visual was not replaced." even though the draft did not change: the update batch fails on the unknown column, the catch deletes the new object from storage and answers that 409. Applying the migration is done by hand, as for 0027 above.
+
+### Owner pricing and market refresh migration
+
+Apply music migration `0029_owner_pricing.sql` after `0028_software_update_visual_size.sql` and **before** deploying code that reads or writes `owner_pricing`, `owner_market_refresh_state`, or `owner_market_proposals`. This moves owner pricing and market refresh state from KV into D1 with atomic compare-and-set and compare-and-delete matching `verification/pricing-save.qnt` and `verification/market-refresh.qnt`. `pnpm run owner:health` verifies all three tables are present.
 
 ## Credits
 

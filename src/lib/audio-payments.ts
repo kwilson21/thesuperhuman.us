@@ -746,7 +746,7 @@ export async function applyStripeInvoiceEvent(
 
 	const statements = [
 		db
-			.prepare(`INSERT INTO stripe_webhook_events (id,event_type,invoice_id,occurred_at,processed_at)
+			.prepare(`INSERT OR IGNORE INTO stripe_webhook_events (id,event_type,invoice_id,occurred_at,processed_at)
       VALUES (?,?,?,?,?)`)
 			.bind(
 				input.eventId,
@@ -765,7 +765,7 @@ export async function applyStripeInvoiceEvent(
         SELECT 1 FROM audio_payments WHERE request_id=? AND ${installment}_invoice_id=?
           AND ${installment}_status<>'paid'
           AND (${installment}_status_updated_at IS NULL OR ${installment}_status_updated_at<=?)
-      )`)
+      ) AND NOT EXISTS (SELECT 1 FROM stripe_webhook_events WHERE id=?)`)
 				.bind(
 					row.request_id,
 					`${installment}-payment-updated`,
@@ -775,12 +775,14 @@ export async function applyStripeInvoiceEvent(
 					row.request_id,
 					input.invoiceId,
 					guardAt,
+					input.eventId,
 				),
 			db
 				.prepare(`UPDATE audio_payments SET ${installment}_status=?,${installment}_status_updated_at=?,updated_at=?
       WHERE request_id=? AND ${installment}_invoice_id=?
         AND ${installment}_status<>'paid'
-        AND (${installment}_status_updated_at IS NULL OR ${installment}_status_updated_at<=?)`)
+        AND (${installment}_status_updated_at IS NULL OR ${installment}_status_updated_at<=?)
+        AND NOT EXISTS (SELECT 1 FROM stripe_webhook_events WHERE id=?)`)
 				.bind(
 					input.status,
 					input.occurredAt,
@@ -788,6 +790,7 @@ export async function applyStripeInvoiceEvent(
 					row.request_id,
 					input.invoiceId,
 					guardAt,
+					input.eventId,
 				),
 		);
 	await db.batch(statements);

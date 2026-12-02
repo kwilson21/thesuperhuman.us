@@ -166,15 +166,21 @@ export function resumeApprovalMessage(args: {
 	};
 }
 
+type MutableMailMessage = {
+	-readonly [K in keyof MailMessage]: MailMessage[K];
+};
+
 /** The email to the person who asked, with the resume attached. */
 export function resumeDeliveryMessage(args: {
 	from: string;
 	to: string;
+	replyTo?: string;
 	name: string;
 	pdf: ArrayBuffer;
 	filename: string;
+	idempotencyKey?: string;
 }): MailMessage {
-	return {
+	const message: MutableMailMessage = {
 		from: args.from,
 		to: [args.to],
 		subject: "Your requested resume (Kazon Wilson)",
@@ -186,4 +192,10 @@ export function resumeDeliveryMessage(args: {
 			},
 		],
 	};
+
+	if (args.replyTo) message.reply_to = args.replyTo;
+
+	if (args.idempotencyKey) message.idempotencyKey = args.idempotencyKey;
+
+	return message;
 }

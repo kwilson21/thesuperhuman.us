@@ -13,7 +13,12 @@ import {
 import { signingEnabled } from "~/lib/agreement-access";
 import { projectToday } from "~/lib/project-dates";
 
-const db = Astro.locals.runtime.env.MUSIC_DB!;
+if (!Astro.locals.owner)
+	return new Response("Owner access required.", { status: 403 });
+
+const db = Astro.locals.runtime.env.MUSIC_DB;
+
+if (!db) return new Response("Agreements are unavailable.", { status: 503 });
 
 const enabled = await signingEnabled(db),
 	templates = await Promise.all(

@@ -1,3 +1,4 @@
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import {
 	RESUME_REQUEST_TTL_SECONDS,
@@ -34,7 +35,7 @@ type ResumeStoreReader = {
 	}): Promise<ResumeStoreListResult>;
 };
 
-const decodeRequest = Schema.decodeUnknownSync(
+const decodeRequest = Schema.decodeUnknownResult(
 	Schema.fromJsonString(
 		Schema.Struct({
 			name: Schema.String,
@@ -75,7 +76,10 @@ export async function listResumeRequestsToday(
 			const raw = values.get(name);
 
 			if (!id || raw == null) continue;
-			const request = decodeRequest(raw);
+			const decoded = decodeRequest(raw);
+
+			if (Result.isFailure(decoded)) continue;
+			const request = decoded.success;
 
 			if (
 				!Number.isFinite(request.ts) ||

@@ -497,9 +497,23 @@ export function setupMusicPlayback() {
 								youtubePlayer.playVideo();
 								lastMedium = "video";
 							} else {
-								if (youtubePlayer) return;
+								if (youtubePlayer) {
+									loading = false;
+
+									return;
+								}
+
 								const api = await youtubeAPI();
 								const meter = engagement(youtube, "video");
+								let timer: number | undefined;
+
+								const stopTimer = () => {
+									if (timer !== undefined) {
+										clearInterval(timer);
+										timer = undefined;
+									}
+								};
+
 								youtubePlayer = new api.Player(
 									youtube.querySelector<HTMLElement>("[data-youtube-mount]")!,
 									{
@@ -529,12 +543,44 @@ export function setupMusicPlayback() {
 														youtubePlayer!.getCurrentTime() < 0.5
 													)
 														meter.restart(0);
+
+													if (timer === undefined) {
+														const active = youtubePlayer!;
+
+														timer = window.setInterval(() => {
+															if (active.getPlayerState)
+																meter.sample(
+																	active.getCurrentTime(),
+																	active.getPlayerState() === 1 &&
+																		!active.isMuted() &&
+																		active.getVolume() > 0,
+																	active.getPlaybackRate(),
+																	active.getDuration(),
+																);
+														}, 500);
+													}
+												} else {
+													stopTimer();
 												}
 
 												videoState(event.data === 1);
 												meter.reset(youtubePlayer!.getCurrentTime());
 											},
 											onError: () => {
+												stopTimer();
+
+												if (youtubePlayer) {
+													players.delete(youtubePlayer);
+
+													try {
+														youtubePlayer.destroy?.();
+													} catch {
+														/* Ignore teardown errors from a broken iframe. */
+													}
+												}
+
+												youtubePlayer = undefined;
+												youtubeIsReady = false;
 												loading = false;
 												status.textContent =
 													"The video is unavailable here. Try the YouTube link or listen to the song.";
@@ -549,23 +595,7 @@ export function setupMusicPlayback() {
 									},
 								});
 
-								const timer = window.setInterval(() => {
-									if (player.getPlayerState)
-										meter.sample(
-											player.getCurrentTime(),
-											player.getPlayerState() === 1 &&
-												!player.isMuted() &&
-												player.getVolume() > 0,
-											player.getPlaybackRate(),
-											player.getDuration(),
-										);
-								}, 500);
-
-								window.addEventListener(
-									"pagehide",
-									() => clearInterval(timer),
-									{ once: true },
-								);
+								window.addEventListener("pagehide", stopTimer, { once: true });
 							}
 						}
 

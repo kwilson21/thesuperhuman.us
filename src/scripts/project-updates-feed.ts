@@ -1,6 +1,9 @@
 import { feedChange } from "~/lib/project-story";
 import type { ProjectFeed } from "~/lib/publication/read";
 
+const BASE_POLL_MS = 15000;
+const MAX_POLL_MS = 120000;
+
 export function setupProjectUpdatesFeed() {
 	document
 		.querySelectorAll<HTMLElement>("[data-project-updates]")
@@ -11,7 +14,27 @@ export function setupProjectUpdatesFeed() {
 			) as ProjectFeed | null;
 
 			let cleared = false;
+			let stopped = false;
+			let delayMs = BASE_POLL_MS;
+			let timer: ReturnType<typeof setTimeout> | undefined;
 			const notice = root.querySelector<HTMLElement>("[data-notice]")!;
+
+			function clearTimer() {
+				if (timer !== undefined) {
+					clearTimeout(timer);
+					timer = undefined;
+				}
+			}
+
+			function schedule(ms = delayMs) {
+				clearTimer();
+
+				if (stopped || document.hidden) return;
+				timer = setTimeout(() => {
+					timer = undefined;
+					void poll();
+				}, ms);
+			}
 
 			function clearPublished() {
 				if (cleared) return;
@@ -30,6 +53,8 @@ export function setupProjectUpdatesFeed() {
 			}
 
 			async function poll() {
+				if (stopped || document.hidden) return;
+
 				try {
 					const response = await fetch(
 						`/api/work-feed?project=${encodeURIComponent(root.dataset.project!)}`,
@@ -39,6 +64,7 @@ export function setupProjectUpdatesFeed() {
 					if (response.status === 404) {
 						clearPublished();
 						previous = null;
+						stopped = true;
 						notice.hidden = false;
 						notice.querySelector("span")!.textContent =
 							"This project’s published updates have been removed.";
@@ -56,10 +82,20 @@ export function setupProjectUpdatesFeed() {
 						!Number.isSafeInteger(next.revision)
 					)
 						return;
-					const change = previous ? feedChange(previous, next) : "new";
+
+					delayMs = BASE_POLL_MS;
+
+					const hasContent = next.current !== null || next.history.length > 0;
+
+					const change = previous
+						? feedChange(previous, next)
+						: hasContent
+							? "new"
+							: "none";
 
 					if (change === "replace") {
 						clearPublished();
+						stopped = true;
 					}
 
 					if (change === "new" || change === "replace") {
@@ -70,16 +106,33 @@ export function setupProjectUpdatesFeed() {
 								: "New project updates are ready when you are.";
 					}
 				} catch {
+					delayMs = Math.min(delayMs * 2, MAX_POLL_MS);
 					notice.hidden = false;
 					notice.querySelector("span")!.textContent =
 						cleared || !previous
 							? "Live updates are temporarily unavailable."
 							: "Live updates are unavailable. Showing the last loaded version.";
 				} finally {
-					setTimeout(poll, 15000);
+					schedule();
 				}
 			}
 
-			setTimeout(poll, 15000);
+			const onVisibility = () => {
+				if (document.hidden) clearTimer();
+				else schedule(BASE_POLL_MS);
+			};
+
+			document.addEventListener("visibilitychange", onVisibility);
+			window.addEventListener(
+				"pagehide",
+				() => {
+					stopped = true;
+					clearTimer();
+					document.removeEventListener("visibilitychange", onVisibility);
+				},
+				{ once: true },
+			);
+
+			schedule(BASE_POLL_MS);
 		});
 }

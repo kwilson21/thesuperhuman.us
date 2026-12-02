@@ -3,6 +3,7 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { escapeHtml } from "~/lib/email-template";
+import { getResumeRequest } from "~/lib/resume-requests";
 import { approveResume } from "~/server/flows/resume";
 import { runRoute } from "~/server/run";
 import { legacyBindingsOrDefect, liveMail } from "~/server/services";
@@ -71,11 +72,45 @@ export const GET: APIRoute = async ({ locals, url }) => {
 			400,
 		);
 
+	const store = locals.runtime.env.RESUME_STORE;
+
+	if (!store)
+		return htmlResponse(
+			htmlPage(
+				"Resume store unavailable",
+				"<h1>Resume store unavailable</h1><p>Try again shortly.</p>",
+			),
+			503,
+		);
+
+	const stored = await getResumeRequest(store, id);
+
+	if (!stored)
+		return htmlResponse(
+			htmlPage(
+				"Request not found",
+				"<h1>Already processed or expired</h1><p>This approval link has either been used already or expired. Requests are single-use and live for seven days.</p>",
+			),
+			404,
+		);
+
+	const companyLine = stored.company
+		? `<p><strong>Company:</strong> ${escapeHtml(stored.company)}</p>`
+		: "";
+
+	const noteLine = stored.note
+		? `<p><strong>Note:</strong> ${escapeHtml(stored.note)}</p>`
+		: "";
+
 	return htmlResponse(
 		htmlPage(
 			"Resume request approval",
 			`<h1>Approve resume request</h1>
-<p>Confirm that you want to email the requested resume to the person who submitted the request.</p>
+<p><strong>Requester:</strong> ${escapeHtml(stored.name)} (${escapeHtml(stored.email)})</p>
+${companyLine}
+<p><strong>Resume:</strong> ${escapeHtml(stored.audience)}</p>
+${noteLine}
+<p>Confirm that you want to email this resume to the requester above.</p>
 <form method="post" action="/owner/resume-approve">
 <input type="hidden" name="id" value="${escapeHtml(id)}" />
 <button type="submit">Approve and send resume</button>
@@ -134,7 +169,11 @@ export const POST: APIRoute = async ({ locals, request }) => {
 
 	return runRoute(
 		services,
-		approveResume({ id, from: env.CONTACT_FROM_EMAIL }).pipe(
+		approveResume({
+			id,
+			from: env.CONTACT_FROM_EMAIL,
+			replyTo: env.CONTACT_TO_EMAIL,
+		}).pipe(
 			Effect.map(() =>
 				htmlResponse(
 					htmlPage(

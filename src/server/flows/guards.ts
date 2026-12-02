@@ -6,7 +6,7 @@
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import { checkRateLimit } from "../../lib/rate-limit";
-import { RateLimit, Turnstile } from "../services";
+import { RateLimit, TurnstileCheck } from "../services";
 
 export class RateLimited extends Data.TaggedError("RateLimited") {
 	readonly say = "Please wait a few minutes before submitting again.";
@@ -14,6 +14,10 @@ export class RateLimited extends Data.TaggedError("RateLimited") {
 
 export class CaptchaFailed extends Data.TaggedError("CaptchaFailed") {
 	readonly say = "Captcha failed.";
+}
+
+export class CaptchaUnavailable extends Data.TaggedError("CaptchaUnavailable") {
+	readonly say = "Verification is temporarily unavailable. Please try again.";
 }
 
 /** Who is submitting: the address Cloudflare saw, and the captcha token the form sent. */
@@ -30,7 +34,7 @@ const ATTEMPTS = 10;
  * visitor's allowance. A rate limit store that cannot be read or written is a defect, not a refusal: the route answers
  * 500 as it did.
  */
-export const passGuards = (visitor: Visitor) =>
+export const passGuards = (visitor: Visitor, prefix = "rl:") =>
 	Effect.gen(function* () {
 		const rateLimit = yield* RateLimit;
 
@@ -41,15 +45,17 @@ export const passGuards = (visitor: Visitor) =>
 
 		if (!attempt.allowed) return yield* Effect.fail(new RateLimited());
 
-		const turnstile = yield* Turnstile;
+		const turnstile = yield* TurnstileCheck;
+		const outcome = yield* turnstile.check(visitor.turnstileToken, visitor.ip);
 
-		yield* turnstile
-			.verify(visitor.turnstileToken, visitor.ip)
-			.pipe(Effect.mapError(() => new CaptchaFailed()));
+		if (outcome === "unavailable")
+			return yield* Effect.fail(new CaptchaUnavailable());
+
+		if (outcome === "refused") return yield* Effect.fail(new CaptchaFailed());
 
 		// The same intended defect as the count above.
 		const counted = yield* Effect.promise(() =>
-			checkRateLimit(rateLimit, visitor.ip),
+			checkRateLimit(rateLimit, visitor.ip, prefix),
 		);
 
 		if (!counted.allowed) return yield* Effect.fail(new RateLimited());

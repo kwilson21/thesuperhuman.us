@@ -18,7 +18,11 @@ import {
 } from "../../lib/publication/oauth-login";
 import { sha256 } from "../digest";
 import { BodyUnreadable } from "../bounded-body";
-import { LoginRefused, resourceOf } from "../rules/publication-login";
+import {
+	LoginRefused,
+	allowedRedirectOrigin,
+	resourceOf,
+} from "../rules/publication-login";
 import { encode, seal, unseal, type LoginState } from "../publication-cookie";
 import { GithubSignIn, OAuthGrants } from "../publication-services";
 import { listedProjects, scopeFor } from "../rules/publication-access";
@@ -72,7 +76,9 @@ export const showConsent = (
 		};
 
 		const cookie = yield* seal(state, env.PUBLICATION_COOKIE_KEY);
-		const returnOrigin = new URL(auth.redirectUri).origin;
+		const returnOrigin = allowedRedirectOrigin(auth.redirectUri);
+
+		if (returnOrigin === null) return yield* Effect.fail(new LoginRefused());
 
 		const styleHash = base64(yield* sha256(consentStyle));
 

@@ -8,8 +8,7 @@ import {
 	OwnerAlert,
 	OwnerAlertFailed,
 	RateLimit,
-	Turnstile,
-	TurnstileFailed,
+	TurnstileCheck,
 } from "../../src/server/services";
 import type { OwnerIncident } from "../../src/lib/owner-alerts";
 import { fakeKv } from "../helpers/doubles";
@@ -62,11 +61,9 @@ const send = async (
 			Effect.provide(
 				Context.make(MusicDb, world.db).pipe(
 					Context.add(RateLimit, options.kv ?? world.kv),
-					Context.add(Turnstile, {
-						verify: () =>
-							options.captcha === "fail"
-								? Effect.fail(new TurnstileFailed())
-								: Effect.void,
+					Context.add(TurnstileCheck, {
+						check: () =>
+							Effect.succeed(options.captcha === "fail" ? "refused" : "passed"),
 					}),
 					Context.add(OwnerAlert, {
 						send: (incident: OwnerIncident) =>

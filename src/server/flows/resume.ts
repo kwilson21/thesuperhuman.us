@@ -14,7 +14,7 @@ import {
 } from "../../lib/resume-requests";
 import { RESUME_FILENAMES, loadResume } from "../../lib/resumes";
 import type { ResumeRequestInput } from "../contact-input";
-import { Mail, ResumeStore } from "../services";
+import { Mail, RateLimit, ResumeStore } from "../services";
 import { type Visitor, passGuards } from "./guards";
 
 /** Resend did not take the approval email, so the owner has no link to click. */
@@ -44,8 +44,9 @@ export const requestResume = (submission: ResumeRequestSubmission) =>
 	Effect.gen(function* () {
 		const { input, visitor, now, id, origin, from, to } = submission;
 
-		yield* passGuards(visitor);
+		yield* passGuards(visitor, "rl:resume:");
 
+		const rateLimit = yield* RateLimit;
 		const store = yield* ResumeStore;
 
 		const request = {
@@ -75,7 +76,17 @@ export const requestResume = (submission: ResumeRequestSubmission) =>
 					approvalUrl,
 				}),
 			)
-			.pipe(Effect.mapError(() => new ResumeRequestNotSent()));
+			.pipe(
+				Effect.tapError(() =>
+					Effect.promise(() =>
+						Promise.allSettled([
+							deleteResumeRequest(store, id),
+							Promise.resolve(rateLimit.delete?.(`rl:resume:${visitor.ip}`)),
+						]),
+					),
+				),
+				Effect.mapError(() => new ResumeRequestNotSent()),
+			);
 	});
 
 /** The approval link has no id. */
@@ -105,12 +116,14 @@ export type ResumeApproval = {
 	readonly id: string | null;
 	/** env.CONTACT_FROM_EMAIL */
 	readonly from: string;
+	/** env.CONTACT_TO_EMAIL: where replies to the delivered resume should go. */
+	readonly replyTo?: string;
 };
 
 /** Emails the resume to the person who asked, deletes the request, and answers who it went to and which resume. */
 export const approveResume = (approval: ResumeApproval) =>
 	Effect.gen(function* () {
-		const { id, from } = approval;
+		const { id, from, replyTo } = approval;
 
 		if (!id) return yield* Effect.fail(new MissingRequestId());
 
@@ -136,9 +149,11 @@ export const approveResume = (approval: ResumeApproval) =>
 				resumeDeliveryMessage({
 					from,
 					to: stored.email,
+					replyTo,
 					name: stored.name,
 					pdf,
 					filename: RESUME_FILENAMES[stored.audience],
+					idempotencyKey: `resume-delivery-${id}`,
 				}),
 			)
 			.pipe(

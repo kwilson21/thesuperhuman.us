@@ -136,7 +136,7 @@ describe("the 404 page's scene", () => {
 
 	it("is the test the 404 page runs, so the scenes below are the page's own", () => {
 		expect(read("src/pages/404.astro")).toContain(
-			"Math.random() < .5 ? 'horizon' : 'wave'",
+			'Math.random() < 0.5 ? "horizon" : "wave"',
 		);
 	});
 

@@ -666,24 +666,6 @@ const cases: Case[] = [
 		},
 	),
 	save(
-		"outage: the project read fails twice",
-		draft(input()),
-		{},
-		{
-			failures: [
-				{
-					on: /SELECT \* FROM software_projects WHERE request_id/,
-					message: "D1 unavailable",
-				},
-				{
-					on: /SELECT \* FROM software_projects WHERE request_id/,
-					nth: 2,
-					message: "D1 unavailable",
-				},
-			],
-		},
-	),
-	save(
 		"outage: the agreement lookup fails",
 		draft(input()),
 		{},
@@ -740,34 +722,11 @@ const cases: Case[] = [
 			failures: [
 				{
 					on: /INSERT INTO software_project_updates\(/,
-					message: "D1 unavailable",
+					message: "malformed JSON",
 				},
 				{
 					on: /SELECT \* FROM software_projects WHERE request_id/,
 					nth: 2,
-					message: "D1 unavailable",
-				},
-			],
-		},
-	),
-	save(
-		"outage: the batch fails and every project read after it",
-		draft(input()),
-		{},
-		{
-			failures: [
-				{
-					on: /INSERT INTO software_project_updates\(/,
-					message: "D1 unavailable",
-				},
-				{
-					on: /SELECT \* FROM software_projects WHERE request_id/,
-					nth: 2,
-					message: "D1 unavailable",
-				},
-				{
-					on: /SELECT \* FROM software_projects WHERE request_id/,
-					nth: 3,
 					message: "D1 unavailable",
 				},
 			],

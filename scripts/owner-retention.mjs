@@ -203,13 +203,27 @@ async function portalRetentionGuard(database, now) {
 		? " AND NOT EXISTS(SELECT 1 FROM software_agreements a WHERE a.request_id=owner_requests.id)"
 		: "";
 
+	const openInvoiceGuard = invoices.length
+		? " AND NOT EXISTS(SELECT 1 FROM software_invoices i WHERE i.request_id=owner_requests.id AND i.status IN ('creating','open','payment_failed','uncollectible'))"
+		: "";
+
+	const noOpenInvoiceFor = (col) =>
+		invoices.length
+			? ` AND NOT EXISTS(SELECT 1 FROM software_invoices i WHERE i.request_id=${col} AND i.status IN ('creating','open','payment_failed','uncollectible'))`
+			: "";
+
+	const noHeldAgreementFor = (col) =>
+		agreements.length
+			? ` AND NOT EXISTS(SELECT 1 FROM software_agreements a WHERE a.request_id=${col} AND (a.legal_hold=1 OR a.status IN ('review','client_signed')))`
+			: "";
+
 	const softwareCompleted = software.length
 		? ` OR EXISTS(SELECT 1 FROM software_projects p WHERE p.request_id=owner_requests.id AND p.content_deleted_at IS NOT NULL
-    AND MAX(COALESCE(p.completed_at,''),COALESCE(p.revoked_at,''))<>'' AND MAX(COALESCE(p.completed_at,''),COALESCE(p.revoked_at,''))<=${cutoff} ${openInvoice.replaceAll("owner_requests.id", "p.request_id")} ${heldAgreement.replaceAll("owner_requests.id", "p.request_id")})`
+    AND MAX(COALESCE(p.completed_at,''),COALESCE(p.revoked_at,''))<>'' AND MAX(COALESCE(p.completed_at,''),COALESCE(p.revoked_at,''))<=${cutoff}${noOpenInvoiceFor("p.request_id")}${noHeldAgreementFor("p.request_id")})`
 		: "";
 
 	return {
-		guard: `NOT EXISTS(SELECT 1 FROM audio_projects p WHERE p.request_id=owner_requests.id AND p.content_deleted_at IS NULL)${softwareNotReady}${agreementGuard}${recentInvoice}`,
+		guard: `NOT EXISTS(SELECT 1 FROM audio_projects p WHERE p.request_id=owner_requests.id AND p.content_deleted_at IS NULL)${softwareNotReady}${agreementGuard}${recentInvoice}${openInvoiceGuard}`,
 		completed: `EXISTS(SELECT 1 FROM audio_projects p WHERE p.request_id=owner_requests.id AND p.content_deleted_at IS NOT NULL)${softwareCompleted}`,
 	};
 }

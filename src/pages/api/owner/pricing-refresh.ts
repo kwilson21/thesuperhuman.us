@@ -12,13 +12,15 @@ import type { APIRoute } from "astro";
 import * as Effect from "effect/Effect";
 import { musicRequest } from "~/lib/music-request";
 import {
+	applyProposalCas,
 	deleteProposal,
+	readNewestProposal,
 	readProposal,
 	writeAsk,
 } from "~/server/market-refresh-store";
 import { readRefreshInput } from "~/server/pricing-refresh-input";
-import { readPricing, writePricing } from "~/server/pricing-store";
-import { useProposal } from "~/server/rules/market-refresh";
+import { readPricing } from "~/server/pricing-store";
+import { ProposalGone, useProposal } from "~/server/rules/market-refresh";
 import { savePricing } from "~/server/rules/pricing";
 import { runRoute } from "~/server/run";
 import { bindingsOrUnavailable } from "~/server/services";
@@ -53,11 +55,21 @@ export const POST: APIRoute = async ({ request, locals }) => {
 			{ ok: false, error: "That request is not one this page sends." },
 			{ status: 400, headers: noStore },
 		);
-	const bindings = bindingsOrUnavailable(locals.runtime.env, ["RESUME_STORE"]);
+	const bindings = bindingsOrUnavailable(locals.runtime.env, ["MUSIC_DB"]);
 
 	if (!bindings.ok)
 		return Response.json(
 			{ ok: false, error: "The pricing store is unavailable right now." },
+			{ status: 503, headers: noStore },
+		);
+
+	if (read.action === "ask" && !locals.runtime.env.TAVILY_API_KEY)
+		return Response.json(
+			{
+				ok: false,
+				error:
+					"Market search is not configured yet (TAVILY_API_KEY is not set).",
+			},
 			{ status: 503, headers: noStore },
 		);
 
@@ -74,6 +86,12 @@ export const POST: APIRoute = async ({ request, locals }) => {
 			yield* deleteProposal(read.proposalId);
 
 			return Response.json({ ok: true }, { headers: noStore });
+		}
+
+		const newest = yield* readNewestProposal;
+
+		if (!newest || newest.id !== read.proposalId) {
+			return yield* Effect.fail(new ProposalGone());
 		}
 
 		const pricing = yield* readPricing;
@@ -95,8 +113,11 @@ export const POST: APIRoute = async ({ request, locals }) => {
 			pricing,
 		);
 
-		yield* writePricing(next);
-		yield* deleteProposal(read.proposalId);
+		yield* applyProposalCas({
+			proposalId: read.proposalId,
+			expectedVersion: read.expectedVersion,
+			next,
+		});
 
 		return Response.json(
 			{ ok: true, version: next.version },

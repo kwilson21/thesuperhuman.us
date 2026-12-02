@@ -16,8 +16,7 @@ import {
 	liveTurnstile,
 	MusicDb,
 	RateLimit,
-	Turnstile,
-	TurnstileFailed,
+	TurnstileCheck,
 } from "~/server/services";
 import { fakeKv, partial } from "../helpers/doubles";
 import { answerOfRun, done, refuse } from "../helpers/rule-answers";
@@ -65,13 +64,13 @@ async function flow(options: {
 	const result = await answerOfRun(
 		passGuards({ ip: IP, turnstileToken: "token" }).pipe(
 			Effect.provideService(RateLimit, kv),
-			Effect.provideService(Turnstile, {
-				verify: () => {
+			Effect.provideService(TurnstileCheck, {
+				check: () => {
 					log.push("captcha");
 
-					return options.captcha === "fail"
-						? Effect.fail(new TurnstileFailed())
-						: Effect.void;
+					return Effect.succeed(
+						options.captcha === "fail" ? "refused" : "passed",
+					);
 				},
 			}),
 		),
