@@ -50,22 +50,36 @@ const targetUrl = process.env.TARGET_URL || "http://127.0.0.1:4321";
 			`Story chapter's visual proof does not fit a phone viewport: ${JSON.stringify(storyProofWidths)}`,
 		);
 
-		const response = await page.goto(
-			new URL("/building/personal-website", targetUrl).href,
-			{ waitUntil: "commit" },
+		// The three September 21 mobile repairs have moved past the five-entry Latest work window
+		// and now live in the archive; open each by fragment so the check stays stable as newer
+		// updates are added.
+		const archiveInitial = await page.goto(
+			new URL("/building/personal-website/archive", targetUrl).href,
+			{ waitUntil: "networkidle" },
 		);
 
 		assert.ok(
-			response && response.status() < 400,
-			"Personal Website journal did not load successfully",
+			archiveInitial && archiveInitial.status() < 400,
+			"Personal Website archive did not load successfully",
 		);
 
-		for (const name of [
-			/Let the A\/B player keep playing on iPhone/i,
-			/Make the A\/B controls fit the song/i,
-			/Keep owner-page explanations inside the screen/i,
+		for (const [id, name] of [
+			[
+				"website-mobile-ab-playback",
+				/Let the A\/B player keep playing on iPhone/i,
+			],
+			[
+				"website-mobile-comparison-layout",
+				/Make the A\/B controls fit the song/i,
+			],
+			[
+				"website-owner-mobile-tooltips",
+				/Keep owner-page explanations inside the screen/i,
+			],
 		]) {
-			await page.getByRole("button", { name }).click();
+			await page.evaluate((hash) => {
+				location.hash = hash;
+			}, `#${id}`);
 			await page.getByRole("heading", { name }).waitFor();
 
 			const activeProof = page.locator(
@@ -100,12 +114,12 @@ const targetUrl = process.env.TARGET_URL || "http://127.0.0.1:4321";
 		assert.equal(
 			metrics.scrollWidth,
 			metrics.clientWidth,
-			`Journal overflows a phone viewport: ${JSON.stringify(metrics)}`,
+			`Archive overflows a phone viewport: ${JSON.stringify(metrics)}`,
 		);
 		assert.equal(
 			metrics.proofCount,
 			3,
-			`Expected all three mobile repairs (Latest work) to have visual proof: ${JSON.stringify(metrics)}`,
+			`Expected all three mobile repairs in the archive to have visual proof: ${JSON.stringify(metrics)}`,
 		);
 		assert.equal(
 			metrics.proofLinkCount,
