@@ -82,17 +82,20 @@ const proposal = {
 
 export default {
 	title: "Market refresh",
-	async run({ capture, kvPut }) {
-		kvPut(
-			"RESUME_STORE",
-			`pricing:proposal:${proposal.id}`,
-			JSON.stringify(proposal),
+	async run({ capture, sql }) {
+		const escapedProposal = JSON.stringify(proposal).replaceAll("'", "''");
+
+		const escapedLast = JSON.stringify({ at, result: "proposal" }).replaceAll(
+			"'",
+			"''",
 		);
-		kvPut(
-			"RESUME_STORE",
-			"pricing:refresh-last",
-			JSON.stringify({ at, result: "proposal" }),
-		);
+
+		sql(`DELETE FROM owner_market_proposals;
+INSERT INTO owner_market_proposals(id, proposal_json, created_at)
+  VALUES ('${proposal.id}', '${escapedProposal}', '${at}');
+INSERT INTO owner_market_refresh_state(id, asked_at, last_run_json)
+  VALUES (1, NULL, '${escapedLast}')
+  ON CONFLICT(id) DO UPDATE SET asked_at=NULL, last_run_json=excluded.last_run_json;`);
 
 		const images = [];
 

@@ -324,6 +324,11 @@ export async function changeOwnerRequest(
 				: []),
 			...(closingService
 				? [
+						softwareGuard(
+							db,
+							"SELECT 1 FROM owner_requests WHERE id=? AND updated_at=? AND status='withdrawn'",
+							[command.id, now],
+						),
 						db
 							.prepare(`INSERT INTO audio_project_audit(request_id,action,actor,occurred_at)
         SELECT request_id,'revoked',?,? FROM audio_projects WHERE request_id=? AND revoked_at IS NULL`)
@@ -377,9 +382,6 @@ export async function changeOwnerRequest(
 		throw error;
 	}
 
-	if (closingSoftware || closingService)
-		await deleteRetiredCodes(db, command.id);
-
 	const update =
 		results[
 			resolvingSoftware ? 4 : closingSoftware ? 3 : reopeningSoftware ? 1 : 0
@@ -389,6 +391,9 @@ export async function changeOwnerRequest(
 	const row = update.results[0] as OwnerRequestRow | undefined;
 
 	if (!row) throw new Error("Request changed while it was being updated.");
+
+	if (closingSoftware || closingService)
+		await deleteRetiredCodes(db, command.id);
 
 	return ownerRequestFromRow(row);
 }

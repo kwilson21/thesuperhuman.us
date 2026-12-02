@@ -3,13 +3,14 @@
 // An optional legacy KV fallback supports zero-downtime migration from RESUME_STORE on first read.
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import {
 	type PricingReference,
 	readPricingReference,
 } from "../lib/pricing-reference";
 import { isUniqueViolation } from "./guarded-save";
 import { PricingChanged } from "./rules/pricing";
-import { MusicDb } from "./services";
+import { MusicDb, ResumeStore } from "./services";
 
 /** Legacy KV key used before migration 0029 moved pricing to D1. */
 export const PRICING_KEY = "owner:pricing";
@@ -19,7 +20,19 @@ export class PricingStoreFailed extends Data.TaggedError(
 	"PricingStoreFailed",
 ) {}
 
-/** The stored reference, for an owner page that renders it (not an Effect program). Unreadable reads as never saved. */
+function parsePricingJson(text: string): PricingReference {
+	try {
+		return readPricingReference(JSON.parse(text));
+	} catch {
+		return readPricingReference(null);
+	}
+}
+
+/**
+ * The stored reference, for an owner page or Effect flow. Unreadable reads as never saved.
+ * When D1 is empty and `legacyKv` holds a pre-migration record, backfills `owner_pricing`
+ * idempotently so subsequent CAS saves and proposal applies succeed without 409 lockouts.
+ */
 export async function loadPricing(
 	db: D1Database,
 	legacyKv?: KVNamespace,
@@ -28,24 +41,48 @@ export async function loadPricing(
 		.prepare("SELECT record_json FROM owner_pricing WHERE id=1")
 		.first<{ record_json: string }>();
 
-	const text =
-		row?.record_json ?? (legacyKv ? await legacyKv.get(PRICING_KEY) : null);
+	if (row?.record_json) return parsePricingJson(row.record_json);
 
-	if (text === null) return readPricingReference(null);
+	if (!legacyKv) return readPricingReference(null);
 
-	try {
-		return readPricingReference(JSON.parse(text));
-	} catch {
-		return readPricingReference(null);
-	}
+	const legacyText = await legacyKv.get(PRICING_KEY);
+
+	if (legacyText === null) return readPricingReference(null);
+
+	const parsed = parsePricingJson(legacyText);
+
+	if (parsed.version < 1) return parsed;
+
+	await db
+		.prepare(
+			"INSERT OR IGNORE INTO owner_pricing(id,version,record_json,updated_at) VALUES (1,?,?,?)",
+		)
+		.bind(
+			parsed.version,
+			JSON.stringify(parsed),
+			parsed.updatedAt ?? new Date().toISOString(),
+		)
+		.run();
+
+	const migrated = await db
+		.prepare("SELECT record_json FROM owner_pricing WHERE id=1")
+		.first<{ record_json: string }>();
+
+	return migrated?.record_json
+		? parsePricingJson(migrated.record_json)
+		: parsed;
 }
 
 /** The stored reference, read defensively: a missing or unreadable record reads as never saved. */
 export const readPricing = Effect.gen(function* () {
 	const db = yield* MusicDb;
 
+	const legacyKv = Option.getOrUndefined(
+		yield* Effect.serviceOption(ResumeStore),
+	);
+
 	return yield* Effect.tryPromise({
-		try: () => loadPricing(db),
+		try: () => loadPricing(db, legacyKv),
 		catch: () => new PricingStoreFailed(),
 	});
 });

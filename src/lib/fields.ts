@@ -192,8 +192,11 @@ const readValue = <A>(read: (raw: RawValue) => Reading<A>) =>
 export const fieldOf = <A>(read: (raw: RawValue) => Reading<A>) =>
 	refusing(read).pipe(
 		Schema.decodeTo(
-			// oxlint-disable-next-line no-unused-vars
-			Schema.declare((_: unknown): _ is A => true),
+			Schema.declare((value: unknown): value is A => {
+				void value;
+
+				return true;
+			}),
 			{
 				decode: readValue(read),
 				encode: SchemaGetter.transform((value: A) => value),

@@ -36,7 +36,11 @@ const serve: APIRoute = ({ params, request, locals }) => {
 					"content-disposition": `inline; filename="${slug}.mp3"`,
 				});
 
-				if (etag) headers.set("etag", etag);
+				if (etag)
+					headers.set(
+						"etag",
+						etag.startsWith('"') || etag.startsWith('W/"') ? etag : `"${etag}"`,
+					);
 
 				if (slice)
 					headers.set(

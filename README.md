@@ -104,7 +104,7 @@ key explicitly disables the forms and keeps their email alternatives visible.
 
 ### KV bindings
 
-All three bindings point at the same physical KV namespace; key prefixes keep the data isolated.
+`RATE_LIMIT`, `RESUME_STORE`, and `SESSION` share one physical KV namespace (key prefixes keep their data isolated); `OAUTH_KV` is a separate KV namespace.
 
 | Binding | Keys stored |
 | --- | --- |

@@ -109,9 +109,11 @@ describe("text order", () => {
 	it("is SQLite's (UTF-8 bytes), not JavaScript's (UTF-16 code units)", () => {
 		// U+FF5E encodes as EF BD 9E and U+1F600 as F0 9F 98 80, so SQLite sorts U+FF5E first; in UTF-16 the emoji's high
 		// surrogate (D83D) sorts before FF5E.
-		expect(textOrder("～", "\u{1f600}")).toBeLessThan(0);
-		// oxlint-disable-next-line no-constant-binary-expression
-		expect("～" < "\u{1f600}").toBe(false);
+		const fullwidthTilde = "～";
+		const emoji = "\u{1f600}";
+
+		expect(textOrder(fullwidthTilde, emoji)).toBeLessThan(0);
+		expect(fullwidthTilde < emoji).toBe(false);
 		expect(textOrder("a", "ab")).toBeLessThan(0);
 		expect(textOrder("B", "a")).toBeLessThan(0);
 		expect(textOrder(at(0), at(0))).toBe(0);

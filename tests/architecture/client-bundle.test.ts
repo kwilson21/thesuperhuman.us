@@ -280,6 +280,19 @@ describe("the bundler's module manifest", () => {
 					virtualModules: BROWSER_VIRTUAL_MODULES,
 				}),
 			).toEqual([]);
+
+			// Enforced CSP (`script-src 'self'`) blocks inline module scripts: verify Astro emitted every script externally.
+			const worker = join(bundle, "_worker.js");
+
+			const emittedInlined = existsSync(worker)
+				? readdirSync(worker)
+						.filter((name) => /^manifest_.*\.mjs$/.test(name))
+						.flatMap((name) =>
+							inlinedScripts(readFileSync(join(worker, name), "utf8")),
+						)
+				: [];
+
+			expect(emittedInlined).toEqual([]);
 		},
 	);
 });
