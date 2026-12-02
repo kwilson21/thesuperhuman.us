@@ -129,6 +129,8 @@ export const putUploadPart = (input: {
 			upload,
 		);
 
+		yield* pendingToPut.decide(null, upload);
+
 		// A read of the request's own body fails only when the client went away: a defect, which the route logs once and
 		// answers with its fixed sentence, as the catch around it always did. Reading stops once the body passes `length`.
 		const read = yield* Effect.promise(() =>
@@ -136,8 +138,6 @@ export const putUploadPart = (input: {
 		);
 
 		const body = yield* bodyOfPart.decide({ body: read }, { length });
-
-		yield* pendingToPut.decide(null, upload);
 
 		return yield* uploadPart(upload, input.part, body).pipe(
 			Effect.catchTag("MultipartGone", () =>

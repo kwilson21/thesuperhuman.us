@@ -341,7 +341,7 @@ function readStored(request: StoredRequest, offer: StoredText): StoredRead {
 				terms,
 			),
 			contractor = parseContractor(
-				(({ config_version, ...values }) => values)(
+				(({ config_version: _configVersion, ...values }) => values)(
 					JSON.parse(String(offer.contractor_snapshot_json)),
 				),
 			);

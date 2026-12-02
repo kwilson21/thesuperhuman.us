@@ -91,12 +91,25 @@ export const signedIn = (token: string, secure: boolean) => {
 
 // ---- POST /api/studio/sign-out ----
 
+/** Headers clearing the session cookie (and any legacy unprefixed cookie over HTTPS). */
+function clearSessionHeaders(secure: boolean) {
+	const headers = new Headers();
+
+	headers.append("set-cookie", clearStudioSessionCookie(secure));
+
+	if (secure) {
+		headers.append(
+			"set-cookie",
+			"studio_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0; Secure",
+		);
+	}
+
+	return headers;
+}
+
 /** Signed out, or nothing to sign out: the session cookie is cleared. */
 export const signedOut = (secure: boolean) =>
-	Response.json(
-		{ ok: true },
-		{ headers: { "set-cookie": clearStudioSessionCookie(secure) } },
-	);
+	Response.json({ ok: true }, { headers: clearSessionHeaders(secure) });
 
 /**
  * The session could not be revoked here: 503 with no database binding, 500 when the revoking statement or the hash failed
@@ -107,6 +120,6 @@ export const signOutLocally = (status: 500 | 503, secure: boolean) =>
 		{ ok: false, localSignedOut: true },
 		{
 			status,
-			headers: { "set-cookie": clearStudioSessionCookie(secure) },
+			headers: clearSessionHeaders(secure),
 		},
 	);

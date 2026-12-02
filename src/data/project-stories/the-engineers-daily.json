@@ -9,7 +9,7 @@
 	"status": "Local prototype",
 	"current": "I’ve chosen the coastal visual direction and built one lesson page locally for review.",
 	"next": "Try the lesson as a daily ritual, refine the stopping point and return path, and connect the wider website around it.",
-	"cover": "b2-coastal-practice.png",
+	"cover": "b2-coastal-practice.webp",
 	"stages": [
 		{
 			"id": "illustrated-world",
@@ -19,14 +19,14 @@
 			"decision": "Carry forward the characters, harbor setting and believable tools.",
 			"artifacts": [
 				{
-					"file": "workstation-clear-line-v1.png",
+					"file": "workstation-clear-line-v1.webp",
 					"title": "The harbor workstation",
 					"kind": "Illustration",
 					"caption": "An early clear-line study, preserved September 8. The terminal is drawn, not a captured application screen.",
 					"alt": "Two illustrated engineers using an Ubuntu workstation beside a harbor window.",
 					"width": 1672,
 					"height": 941,
-					"sha256": "90aa995eab37429716da7f509202448643f60a399de901cbb16a362a348efdd2"
+					"sha256": "d8dac8c804046525ab1635de084a9471d5ced573613bf3c30bb18c48387a4f71"
 				}
 			]
 		},
@@ -38,14 +38,14 @@
 			"decision": "Keep purposeful motion as an interaction reference. The study does not execute code.",
 			"artifacts": [
 				{
-					"file": "motion-room.png",
+					"file": "motion-room.webp",
 					"title": "The continuous room",
 					"kind": "Illustration used in a local prototype",
 					"caption": "The panorama behind the motion study. This image shows the artwork, not the interactive controls.",
 					"alt": "A wide harbor room with Mara, a central computer monitor, Eli and an open journal.",
 					"width": 2172,
 					"height": 724,
-					"sha256": "5fb3df9812898a909e7a8a24ba0cbe476cbbc5caa5c52ae416185f49e8fca84d"
+					"sha256": "2e5fe061796f5c23964a08e4251b7c650f58b836c28961d364ebfd58f7192963"
 				}
 			]
 		},
@@ -57,44 +57,44 @@
 			"decision": "The first layout communicated the activity most clearly. B had the strongest visual appeal, but needed to make the coding more obvious.",
 			"artifacts": [
 				{
-					"file": "first-concept.png",
+					"file": "first-concept.webp",
 					"title": "The first direction",
 					"kind": "Concept",
 					"caption": "A full-page visual study. Its structure established a clear invitation to practice.",
 					"alt": "Warm illustrated full-page website concept for The Engineer’s Daily.",
 					"width": 1024,
 					"height": 1536,
-					"sha256": "2c1f7959f68fe963c9850edb5da0a78eb3be10fb4b5c642eb6f94a7393d77078"
+					"sha256": "d61085eb3b915a5c64da2c18df21c047f56042cde17bb2378483687453ad1004"
 				},
 				{
-					"file": "a-night-watch.png",
+					"file": "a-night-watch.webp",
 					"title": "A · Night Watch",
 					"kind": "Concept",
 					"caption": "An alternative mood, retained for comparison.",
 					"alt": "Dark night-watch themed website concept.",
 					"width": 1024,
 					"height": 1536,
-					"sha256": "65296166d18559a8da323ec6366de1d9e8075df67e421dd7ebac2482b28f64f8"
+					"sha256": "aef4617a8fcb0e3c2a9b4ec6bcbdef9a92888b7eae834042533b283856d06565"
 				},
 				{
-					"file": "b-open-horizon.png",
+					"file": "b-open-horizon.webp",
 					"title": "B · Open Horizon",
 					"kind": "Concept",
 					"caption": "The coastal direction that led to the selected B2.",
 					"alt": "Bright coastal website concept with pale surfaces and an illustrated harbor.",
 					"width": 1024,
 					"height": 1536,
-					"sha256": "192417aa405181e7b9de43d7ebfadda4915cdb708a787da64da036d51d867747"
+					"sha256": "592dbc1ea09123beb1b23a6b457f746bc2fb2d638599c0b9182444df866ea090"
 				},
 				{
-					"file": "c-field-journal.png",
+					"file": "c-field-journal.webp",
 					"title": "C · Field Journal",
 					"kind": "Concept",
 					"caption": "A more journal-like alternative, retained for comparison.",
 					"alt": "Editorial field-journal website concept.",
 					"width": 1024,
 					"height": 1536,
-					"sha256": "e42118a9a3d213c08c20fa72b650409d36abd23b69c9c32e92e2c2647655443e"
+					"sha256": "6fc0f43947af3dc787f21bdada502bf1ce23e23c9b83cd4348f64a0621eb5b64"
 				}
 			]
 		},
@@ -106,34 +106,34 @@
 			"decision": "Selected: Coastal Practice. This settles the visual direction, not every generated word, code sample or feature shown in the image.",
 			"artifacts": [
 				{
-					"file": "b2-coastal-practice.png",
+					"file": "b2-coastal-practice.webp",
 					"title": "B2 · Coastal Practice",
 					"kind": "Selected concept",
 					"caption": "Selected September 9. The reference for the website’s visual direction.",
 					"alt": "Selected B2 website concept with a coastal illustration, visible code and a daily practice sequence.",
 					"width": 1024,
 					"height": 1536,
-					"sha256": "8af0d5b798a3f81fd9688c8bf05a18083428bd80912a9d56627b3de3a5830949"
+					"sha256": "d641a70480ba2877af75e25fe0382f2a4da020f279803e54055f173d2a05db9d"
 				},
 				{
-					"file": "d-open-workshop.png",
+					"file": "d-open-workshop.webp",
 					"title": "D · Open Workshop",
 					"kind": "Concept",
 					"caption": "Another option from the same exploration, not the selected template.",
 					"alt": "Open-workshop website concept with engineering practice sections.",
 					"width": 1024,
 					"height": 1536,
-					"sha256": "a514ad869d3f7b327e4740980e59622ff96d84f5e257eebb2ed317a97d596c69"
+					"sha256": "1eb716b1faff1fce42663c0581dc09391c6748cf11b547a5b835e0904e7f2869"
 				},
 				{
-					"file": "e-daily-lab.png",
+					"file": "e-daily-lab.webp",
 					"title": "E · Daily Lab",
 					"kind": "Concept",
 					"caption": "Another option from the same exploration, not the selected template.",
 					"alt": "Daily-lab website concept with a structured lesson layout.",
 					"width": 1024,
 					"height": 1536,
-					"sha256": "dd2446a00f36cf236b6c175b48b8b19b6dda136f3e4ace9cd9ed10a35b51af0b"
+					"sha256": "62bfe3c05837cede27800aa18b0ffce9764cd0215d849b38c56af984b6e82ff3"
 				}
 			]
 		},
@@ -145,14 +145,14 @@
 			"decision": "Next: review the lesson as a daily practice with its first user. Persistent progress and code execution remain unbuilt; daily return is a goal to test.",
 			"artifacts": [
 				{
-					"file": "lesson-prototype.png",
+					"file": "lesson-prototype.webp",
 					"title": "Beacon Day 12 · Arrival",
 					"kind": "Local prototype screenshot",
 					"caption": "Captured September 9, 2026 from the actual lesson page with motion off. The page is local; code execution and persistent progress are not implemented.",
 					"alt": "Actual lesson page showing An honest default, the harbor room, Arrive, Practice and Reflect steps, and Scripture alongside the story.",
 					"width": 1440,
 					"height": 1000,
-					"sha256": "8074f4357401f534e7d7584d83ce50a3f479b3776cff8f2a7f1b0ae26002b691"
+					"sha256": "b6add3ec3f7b33f8022a736f3f5994d2887fc5cd03d52d4bbbe9f96b98e60011"
 				}
 			]
 		}

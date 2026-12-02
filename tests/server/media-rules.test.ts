@@ -93,17 +93,21 @@ describe("which bytes a media read answers with", () => {
 		expect(await ask("HEAD", "bytes=500-")).toEqual(done(null));
 	});
 
-	it.each([
-		"bytes=100-",
-		"bytes=0-1,4-5",
-		"items=0-5",
-		"bytes=-0",
-		"bytes=9-3",
-	])("refuses %s", async (range) => {
-		expect(await ask("GET", range)).toEqual(
-			refuse("RangeUnsatisfiable", "Requested range not satisfiable"),
-		);
-	});
+	it.each(["bytes=100-", "bytes=-0", "bytes=9-3"])(
+		"refuses unsatisfiable byte range %s",
+		async (range) => {
+			expect(await ask("GET", range)).toEqual(
+				refuse("RangeUnsatisfiable", "Requested range not satisfiable"),
+			);
+		},
+	);
+
+	it.each(["bytes=0-1,4-5", "items=0-5"])(
+		"ignores malformed/multi/unknown-unit range %s per RFC 9110",
+		async (range) => {
+			expect(await ask("GET", range)).toEqual(done(null));
+		},
+	);
 
 	it("refuses any range of an empty file", async () => {
 		expect((await ask("GET", "bytes=0-", 0)).kind).toBe("refuse");

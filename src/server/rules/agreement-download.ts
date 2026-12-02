@@ -118,19 +118,18 @@ function downloadGiven(
 		(facts.signing.offer_id === agreement.offer_id ||
 			facts.signingReusedMsaId === id);
 
-	const project = facts.studioProjects.find(
-		(candidate) =>
-			candidate.request_id === agreement.request_id &&
-			candidate.request_status !== "withdrawn" &&
-			candidate.request_email !== "" &&
-			candidate.revoked_at === null &&
-			candidate.content_deleted_at === null,
-	);
-
 	const byStudio =
 		sameAddress(facts.studio?.email, agreement) &&
-		project !== undefined &&
-		(project.agreement_id === id || project.linked_msa_id === id);
+		facts.studioProjects.some(
+			(candidate) =>
+				candidate.request_status !== "withdrawn" &&
+				candidate.request_email !== "" &&
+				candidate.revoked_at === null &&
+				candidate.content_deleted_at === null &&
+				((candidate.request_id === agreement.request_id &&
+					candidate.agreement_id === id) ||
+					candidate.linked_msa_id === id),
+		);
 
 	return { id, open, theirs: byArchive || bySigning || byStudio };
 }

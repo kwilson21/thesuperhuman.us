@@ -20,9 +20,9 @@ export async function verifyOwnerAccess(
 	request: Request,
 	env: Env,
 ): Promise<OwnerIdentity | null> {
-	const issuer = env.OWNER_ACCESS_TEAM_DOMAIN;
-	const audience = env.OWNER_ACCESS_AUD;
-	const ownerEmail = env.OWNER_EMAIL;
+	const issuer = env.OWNER_ACCESS_TEAM_DOMAIN?.trim();
+	const audience = env.OWNER_ACCESS_AUD?.trim();
+	const ownerEmail = env.OWNER_EMAIL?.trim();
 	const token = request.headers.get("cf-access-jwt-assertion");
 
 	if (!issuer || !audience || !ownerEmail || !token) return null;
@@ -32,7 +32,10 @@ export async function verifyOwnerAccess(
 			issuer,
 			audience,
 			algorithms: ["RS256"],
+			requiredClaims: ["exp", "email"],
 		});
+
+		if (payload.type !== undefined && payload.type !== "app") return null;
 
 		const email = isText(payload.email) ? payload.email.toLowerCase() : "";
 

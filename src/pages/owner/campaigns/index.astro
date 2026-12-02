@@ -5,6 +5,9 @@ import OwnerLayout from "~/layouts/OwnerLayout.astro";
 import { listCampaigns } from "~/lib/owner-reporting";
 import { listOwnerRequests } from "~/lib/owner-requests";
 
+if (!Astro.locals.owner)
+	return new Response("Owner access required.", { status: 403 });
+
 const db = Astro.locals.runtime.env.MUSIC_DB;
 
 if (!db)

@@ -1575,8 +1575,6 @@ const signStatements = (
 				notice.notice_email,
 			),
 		...write.documents.flatMap((document) => {
-			const signature = document.signature;
-
 			return [
 				softwareGuard(
 					db,

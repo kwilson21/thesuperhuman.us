@@ -6,11 +6,10 @@
 //   load:  src/pages/owner/pricing.astro (the page reads the record) and src/scripts/owner-pricing.ts (a saved form takes
 //          the new version, so the next save from the same page is not refused)
 //   save:  src/pages/api/owner/pricing.ts with src/server/rules/pricing.ts `savePricing` and src/server/pricing-store.ts
-// The module that must keep every property (`pricing`) is the intended design: the version is checked and the record
-// written in one step against the latest record (a compare-and-set, which D1 gives and KV does not). The code today keeps
-// the record in KV, whose reads may be up to about a minute old and whose read and write are separate steps: that is the
-// `pricingTodayKv` mutant, and the properties it breaks are what today's code allows (docs/verification.md, "The
-// pricing-save model"). Moving the record to D1 is the owner's decision; until then this model describes the intended code.
+// The module that must keep every property (`pricing`) is the implemented design: the version is checked and the record
+// written in one step against the latest record in D1 (`owner_pricing`, migration 0029), using atomic compare-and-set
+// (`savePricingCas` in `src/server/pricing-store.ts`). The `pricingTodayKv` mutant models the earlier KV storage and
+// proves the properties that KV broke before the migration to D1.
 // A save's answer is its own step: it can be lost after the write (a timeout at the edge, a cut connection), and the page
 // cannot tell whether the save was written, so it asks for a reload before another save. A reload is a new page: an
 // answer to the page it replaced is never read.

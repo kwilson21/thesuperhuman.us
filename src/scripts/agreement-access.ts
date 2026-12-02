@@ -92,11 +92,8 @@ export function setupAgreementAccess() {
 	let revision = 0,
 		timer: ReturnType<typeof setTimeout>,
 		queue = Promise.resolve(),
-		reviewedRevision = Boolean(
-			documentInput.value && documentInput.value !== "[]",
-		)
-			? 0
-			: -1,
+		reviewedRevision =
+			documentInput.value && documentInput.value !== "[]" ? 0 : -1,
 		showErrors = false,
 		previousState = "";
 

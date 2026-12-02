@@ -9,6 +9,7 @@ import {
 	postSoftwareReviewDecision,
 } from "~/lib/software-project-messages";
 import { musicRequest } from "~/lib/music-request";
+import { classifyFailure, logUnexpected } from "~/server/failure";
 
 export const prerender = false;
 
@@ -59,7 +60,20 @@ export const POST: APIRoute = async ({ params, request, locals }) => {
 		);
 
 		return json(result, result.status);
-	} catch {
+	} catch (error) {
+		if (classifyFailure(error).kind !== "stale") {
+			logUnexpected("/api/studio/software/[id]/reviews/[updateId]", error);
+
+			return json(
+				{
+					ok: false,
+					error:
+						"Your decision could not be saved right now. Please try again.",
+				},
+				500,
+			);
+		}
+
 		return json(
 			{
 				ok: false,

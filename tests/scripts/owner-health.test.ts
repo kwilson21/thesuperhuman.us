@@ -7,7 +7,12 @@ const { ownerHealth } = ownerHealthModule;
 
 const requiredSchema = [
 	"brief_suggestion_budget",
+	"music_interest",
 	"owner_campaigns",
+	"owner_campaign_tags",
+	"owner_pricing",
+	"owner_market_refresh_state",
+	"owner_market_proposals",
 	"owner_requests",
 	"owner_request_audit",
 	"music_playback_events",
@@ -19,9 +24,13 @@ const requiredSchema = [
 	"stripe_invoice_attempts",
 	"stripe_unmatched_events",
 	"audio_projects",
+	"audio_client_allowances",
 	"audio_client_signin_codes",
+	"audio_client_signin_codes_email",
 	"audio_client_sessions",
 	"audio_client_access_audit",
+	"audio_project_audit",
+	"audio_project_file_access",
 	"audio_project_messages",
 	"audio_project_updates",
 	"audio_project_files",
@@ -376,6 +385,16 @@ it("detects incomplete schemas and passes only after 0028", async () => {
 				"../../migrations/music/0028_software_update_visual_size.sql",
 				import.meta.url,
 			),
+			"utf8",
+		),
+	);
+	// 0029 moves owner pricing and market refresh state to D1 for atomic CAS and compare-and-delete.
+	expect((await ownerHealth(fixture)).checks).toContainEqual(
+		expect.objectContaining({ id: "schema", status: "attention" }),
+	);
+	db.exec(
+		readFileSync(
+			new URL("../../migrations/music/0029_owner_pricing.sql", import.meta.url),
 			"utf8",
 		),
 	);

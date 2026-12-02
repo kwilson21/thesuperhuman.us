@@ -74,7 +74,9 @@ describe("GET /audio/file/[slug]", () => {
 		expect(res.status).toBe(200);
 		expect(res.headers.get("content-type")).toBe("audio/mpeg");
 		expect(res.headers.get("accept-ranges")).toBe("bytes");
-		expect(res.headers.get("cache-control")).toContain("immutable");
+		expect(res.headers.get("cache-control")).toBe(
+			"public, max-age=3600, s-maxage=3600",
+		);
 	});
 
 	it("returns 404 for an unknown slug", async () => {

@@ -2,7 +2,7 @@ import { defineConfig } from "oxlint";
 
 export default defineConfig({
 	plugins: ["oxc"],
-	categories: { correctness: "off" },
+	categories: { correctness: "error" },
 	ignorePatterns: [
 		".agents/**",
 		".astro/**",
@@ -22,6 +22,8 @@ export default defineConfig({
 		},
 	],
 	rules: {
+		// Control-character regexes intentionally strip or reject ASCII control bytes in input validators.
+		"no-control-regex": "off",
 		"oxc/no-accumulating-spread": "error",
 		"anti-slop/no-array-filter-map": "error",
 		"anti-slop/no-reduce-accumulator-copy": "error",

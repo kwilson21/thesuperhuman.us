@@ -9,7 +9,7 @@ import * as Effect from "effect/Effect";
 import { saveInterest } from "../music-store";
 import type { InterestInput } from "../music-input";
 import { recordInterest } from "../rules/music-interest";
-import { OwnerAlert, Turnstile } from "../services";
+import { OwnerAlert, TurnstileCheck } from "../services";
 import { countRequest, giveBack } from "./rate-limit";
 
 export class TooManyInterests extends Data.TaggedError("TooManyInterests") {
@@ -20,6 +20,12 @@ export class VerificationExpired extends Data.TaggedError(
 	"VerificationExpired",
 ) {
 	readonly say = "Verification expired. Please try again.";
+}
+
+export class VerificationUnavailable extends Data.TaggedError(
+	"VerificationUnavailable",
+) {
+	readonly say = "Verification is temporarily unavailable. Please try again.";
 }
 
 /** How many captcha attempts one address may make in a window. */
@@ -42,11 +48,14 @@ export const submitInterest = (submission: InterestSubmission) =>
 		if (!(yield* countRequest(ip, "rl:music-interest-attempt:", ATTEMPTS)))
 			return yield* Effect.fail(new TooManyInterests());
 
-		const turnstile = yield* Turnstile;
+		const turnstile = yield* TurnstileCheck;
+		const outcome = yield* turnstile.check(input.turnstileToken, ip);
 
-		yield* turnstile
-			.verify(input.turnstileToken, ip)
-			.pipe(Effect.mapError(() => new VerificationExpired()));
+		if (outcome === "unavailable")
+			return yield* Effect.fail(new VerificationUnavailable());
+
+		if (outcome === "refused")
+			return yield* Effect.fail(new VerificationExpired());
 
 		if (!(yield* countRequest(ip, "rl:music-interest:")))
 			return yield* Effect.fail(new TooManyInterests());

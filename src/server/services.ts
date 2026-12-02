@@ -613,7 +613,11 @@ export const liveOwnerNotice = (env: Env) =>
 						to: env.CONTACT_TO_EMAIL,
 					}),
 				catch: () => new OwnerNoticeFailed(),
-			}),
+			}).pipe(
+				Effect.flatMap((sent) =>
+					sent.ok ? Effect.void : Effect.fail(new OwnerNoticeFailed()),
+				),
+			),
 	});
 
 /** The studio invitation could not be delivered or its state is uncertain. */
@@ -786,7 +790,11 @@ export const liveSoftwareNotice = (env: Env) =>
 						to: env.CONTACT_TO_EMAIL,
 					}),
 				catch: () => new SoftwareNoticeFailed(),
-			}),
+			}).pipe(
+				Effect.flatMap((sent) =>
+					sent.ok ? Effect.void : Effect.fail(new SoftwareNoticeFailed()),
+				),
+			),
 	});
 
 // Media: the public routes that stream a file (src/pages/music/file, src/pages/audio/file and src/pages/og). The bucket and
@@ -819,6 +827,7 @@ export class MediaObjects extends Context.Service<
 		readonly get: (
 			key: string,
 			range?: MediaRange,
+			etag?: string,
 		) => Effect.Effect<
 			R2ObjectBody | null,
 			MediaBucketNotBound | MediaObjectFailed
@@ -849,7 +858,7 @@ export const liveMediaObjects = (bucketOf: () => R2Bucket | undefined) =>
 						: Effect.fail(new MediaBucketNotBound());
 				},
 			),
-		get: (key, range) =>
+		get: (key, range, etag) =>
 			Effect.suspend(
 				(): Effect.Effect<
 					R2ObjectBody | null,
@@ -857,12 +866,27 @@ export const liveMediaObjects = (bucketOf: () => R2Bucket | undefined) =>
 				> => {
 					const bucket = bucketOf();
 
-					return bucket
-						? Effect.tryPromise({
-								try: () => bucket.get(key, range ? { range } : undefined),
-								catch: (failure) => new MediaObjectFailed({ failure }),
-							})
-						: Effect.fail(new MediaBucketNotBound());
+					if (!bucket) return Effect.fail(new MediaBucketNotBound());
+
+					const options: R2GetOptions = {};
+
+					if (range) options.range = range;
+
+					if (etag) options.onlyIf = { etagMatches: etag };
+
+					const hasOptions = Boolean(range || etag);
+
+					return Effect.tryPromise({
+						try: async () => {
+							const object = await bucket.get(
+								key,
+								hasOptions ? options : undefined,
+							);
+
+							return object && "body" in object ? object : null;
+						},
+						catch: (failure) => new MediaObjectFailed({ failure }),
+					});
 				},
 			),
 	});
@@ -875,10 +899,11 @@ export class AssetsFailed extends Data.TaggedError("AssetsFailed")<{
 	readonly failure: unknown;
 }> {}
 
-/** What the static assets answered for a file: its status and, once read, its bytes. */
+/** What the static assets answered for a file: its status, optional content length, and bytes. */
 export type AssetAnswer = {
 	readonly status: number;
 	readonly ok: boolean;
+	readonly size?: number | null;
 	readonly bytes: () => Effect.Effect<ArrayBuffer, AssetsFailed>;
 };
 
@@ -888,6 +913,7 @@ export class OgAssets extends Context.Service<
 	{
 		readonly fetch: (
 			url: URL,
+			method?: "GET" | "HEAD",
 		) => Effect.Effect<AssetAnswer, AssetsNotBound | AssetsFailed>;
 	}
 >()("site/OgAssets") {}
@@ -895,23 +921,33 @@ export class OgAssets extends Context.Service<
 /** The assets' fetch of `source`, or a fetch that answers `AssetsNotBound` when there is none. */
 export const liveOgAssets = (source: Pick<Fetcher, "fetch"> | undefined) =>
 	Context.make(OgAssets, {
-		fetch: (url) =>
+		fetch: (url, method = "GET") =>
 			source
 				? Effect.tryPromise({
-						try: () => source.fetch(url),
+						try: () =>
+							method === "HEAD"
+								? source.fetch(new Request(url, { method: "HEAD" }))
+								: source.fetch(url),
 						catch: (failure) => new AssetsFailed({ failure }),
 					}).pipe(
-						Effect.map(
-							(response): AssetAnswer => ({
+						Effect.map((response): AssetAnswer => {
+							const rawLength = response.headers?.get("content-length");
+							const parsed = rawLength ? Number(rawLength) : Number.NaN;
+
+							const size =
+								Number.isSafeInteger(parsed) && parsed >= 0 ? parsed : null;
+
+							return {
 								status: response.status,
 								ok: response.ok,
+								size,
 								bytes: () =>
 									Effect.tryPromise({
 										try: () => response.arrayBuffer(),
 										catch: (failure) => new AssetsFailed({ failure }),
 									}),
-							}),
-						),
+							};
+						}),
 					)
 				: Effect.fail(new AssetsNotBound()),
 	});

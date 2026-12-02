@@ -69,7 +69,11 @@ const patterns = {
 	"frames of 7 and 25 ms in turn": () => {
 		let odd = false;
 
-		return () => ((odd = !odd) ? 0.007 : 0.025);
+		return () => {
+			odd = !odd;
+
+			return odd ? 0.007 : 0.025;
+		};
 	},
 	"60 Hz with a second callback 0.02 ms after some frames": () => {
 		let frame = 0;

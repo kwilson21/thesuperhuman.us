@@ -206,12 +206,19 @@ export type AgreementSession = {
 	csrf_nonce: string;
 };
 
+const agreementCookieName = (secure: boolean, purpose: string) => {
+	const base =
+		purpose === "archive" ? "agreement_archive" : "agreement_session";
+
+	return secure ? `__Host-${base}` : base;
+};
+
 export const sessionCookie = (
 	token: string,
 	secure: boolean,
 	purpose = "agreement",
 ) =>
-	`${purpose === "archive" ? "agreement_archive" : "agreement_session"}=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=7200${secure ? "; Secure" : ""}`;
+	`${agreementCookieName(secure, purpose)}=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=7200${secure ? "; Secure" : ""}`;
 
 export async function agreementSession(
 	db: D1Database,
@@ -219,12 +226,23 @@ export async function agreementSession(
 	purpose: "agreement" | "archive" = "agreement",
 	offerId?: string,
 ) {
-	const name =
+	const secure = new URL(request.url).protocol === "https:";
+	const primary = agreementCookieName(secure, purpose);
+
+	const base =
 		purpose === "archive" ? "agreement_archive" : "agreement_session";
 
-	const token = request.headers
-		.get("cookie")
-		?.match(new RegExp(`(?:^|;\\s*)${name}=([A-Za-z0-9_-]{43})(?:;|$)`))?.[1];
+	const cookieHeader = request.headers.get("cookie");
+
+	const token =
+		cookieHeader?.match(
+			new RegExp(`(?:^|;\\s*)${primary}=([A-Za-z0-9_-]{43})(?:;|$)`),
+		)?.[1] ??
+		(secure
+			? cookieHeader?.match(
+					new RegExp(`(?:^|;\\s*)${base}=([A-Za-z0-9_-]{43})(?:;|$)`),
+				)?.[1]
+			: undefined);
 
 	if (!token) return null;
 

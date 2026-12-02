@@ -14,7 +14,7 @@ export class AssetsAnswered extends Data.TaggedError("AssetsAnswered")<{
 }> {}
 
 export type OgVideoRead = {
-	readonly bytes: ArrayBuffer;
+	readonly bytes: ArrayBuffer | null;
 	readonly size: number;
 	/** The bytes to answer with, or the whole file when `null` (and always for HEAD). */
 	readonly slice: MediaRange | null;
@@ -36,9 +36,11 @@ export const readOgVideo = (input: {
 		);
 
 		const assets = yield* OgAssets;
+		const assetUrl = new URL(`/og/raw/${name}.mp4`, input.requestUrl);
 
 		const answer = yield* assets.fetch(
-			new URL(`/og/raw/${name}.mp4`, input.requestUrl),
+			assetUrl,
+			input.method === "HEAD" ? "HEAD" : "GET",
 		);
 
 		yield* judgeOgSource
@@ -49,7 +51,33 @@ export const readOgVideo = (input: {
 				),
 			);
 
-		const bytes = yield* answer.bytes();
+		if (
+			input.method === "HEAD" &&
+			answer.size !== undefined &&
+			answer.size !== null
+		) {
+			return {
+				bytes: null,
+				size: answer.size,
+				slice: null,
+			} satisfies OgVideoRead;
+		}
+
+		// If static assets omitted Content-Length on HEAD, fetch with GET to determine the real size.
+		const fullAnswer =
+			input.method === "HEAD" ? yield* assets.fetch(assetUrl, "GET") : answer;
+
+		if (input.method === "HEAD") {
+			yield* judgeOgSource
+				.decide(null, { status: fullAnswer.status, ok: fullAnswer.ok })
+				.pipe(
+					Effect.catchTag("AssetsNotOk", () =>
+						Effect.fail(new AssetsAnswered({ status: fullAnswer.status })),
+					),
+				);
+		}
+
+		const bytes = yield* fullAnswer.bytes();
 		const size = bytes.byteLength;
 
 		const slice = yield* sliceOf(
@@ -57,5 +85,9 @@ export const readOgVideo = (input: {
 			size,
 		);
 
-		return { bytes, size, slice } satisfies OgVideoRead;
+		return {
+			bytes: input.method === "HEAD" ? null : bytes,
+			size,
+			slice,
+		} satisfies OgVideoRead;
 	});

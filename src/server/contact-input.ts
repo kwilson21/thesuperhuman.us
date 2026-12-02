@@ -34,6 +34,7 @@ const companyField = textField(
 /** The captcha token is kept as it arrived: it is not trimmed. */
 const tokenField = rawTextField(
 	Schema.isMinLength(1, { message: "Captcha missing." }),
+	Schema.isMaxLength(2048, { message: "Captcha invalid." }),
 );
 
 const contactFields = {

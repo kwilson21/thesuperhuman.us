@@ -7,6 +7,7 @@ import * as Effect from "effect/Effect";
 import { logUnexpected } from "./failure";
 import { type RefreshOutcome, refreshMarket } from "./flows/market-refresh";
 import { liveMarketReader, liveMarketSearch } from "./market-refresh-services";
+import { readAsk } from "./market-refresh-store";
 import { bindingsOrUnavailable } from "./services";
 
 const ROUTE = "scheduled market refresh";
@@ -15,7 +16,7 @@ const ROUTE = "scheduled market refresh";
 type Ended = RefreshOutcome | "store failed" | "defect";
 
 export async function runScheduledRefresh(env: Env, now: string) {
-	const bindings = bindingsOrUnavailable(env, ["RESUME_STORE"]);
+	const bindings = bindingsOrUnavailable(env, ["MUSIC_DB"]);
 
 	if (!bindings.ok || !env.AI) {
 		console.error(`${ROUTE}: the store or the AI binding is not set.`);
@@ -24,6 +25,21 @@ export async function runScheduledRefresh(env: Env, now: string) {
 	}
 
 	const key = env.TAVILY_API_KEY ?? "";
+
+	if (key === "") {
+		const pendingAsk = await Effect.runPromise(
+			readAsk.pipe(
+				Effect.catchTag("MarketRefreshStoreFailed", () => Effect.succeed(null)),
+				Effect.provideContext(bindings.services),
+			),
+		);
+
+		if (pendingAsk) {
+			console.warn(
+				`${ROUTE}: a market refresh ask is waiting, but TAVILY_API_KEY is not set.`,
+			);
+		}
+	}
 
 	const services = Context.merge(
 		Context.merge(bindings.services, liveMarketSearch(key)),
@@ -58,11 +74,12 @@ export async function runScheduledRefresh(env: Env, now: string) {
 		console.info(`${ROUTE}: ${ended}.`);
 }
 
-/** The Worker's scheduled handler (src/worker.ts): the refresh at the cron's time, kept running past the handler's return. */
+/**
+ * The Worker's scheduled handler (src/worker.ts): uses actual execution time (not `controller.scheduledTime`) so an
+ * owner ask made during cron jitter before `readAsk` is properly marked served.
+ */
 export const onScheduled =
 	(refresh: typeof runScheduledRefresh = runScheduledRefresh) =>
-	(controller: ScheduledController, env: Env, context: ExecutionContext) => {
-		context.waitUntil(
-			refresh(env, new Date(controller.scheduledTime).toISOString()),
-		);
+	(_controller: ScheduledController, env: Env, context: ExecutionContext) => {
+		context.waitUntil(refresh(env, new Date().toISOString()));
 	};

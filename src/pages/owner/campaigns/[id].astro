@@ -10,6 +10,9 @@ import { loadCampaignDesk } from "~/lib/owner-reporting";
 import { listOwnerRequests } from "~/lib/owner-requests";
 import { loadTrafficSummary } from "~/lib/cloudflare-analytics";
 
+if (!Astro.locals.owner)
+	return new Response("Owner access required.", { status: 403 });
+
 const db = Astro.locals.runtime.env.MUSIC_DB;
 
 if (!db)

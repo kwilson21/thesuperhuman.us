@@ -4,6 +4,7 @@ import { clientPortalEnabled } from "~/lib/client-portal";
 import { readBodyWithin } from "~/lib/audio-project-uploads";
 import { openSoftwareGuard } from "~/lib/software-projects";
 import { softwareAudit, softwareGuard } from "~/lib/software-guard";
+import { classifyFailure, logUnexpected } from "~/server/failure";
 import {
 	softwareVisualLimit,
 	softwareVisualTypes,
@@ -156,8 +157,30 @@ export const PUT: APIRoute = async ({ params, request, locals }) => {
 					),
 				softwareAudit(db, id, "visual-replaced", locals.owner.email, at),
 			]);
-		} catch {
-			await bucket.delete(key);
+		} catch (error) {
+			try {
+				await bucket.delete(key);
+			} catch (cleanupError) {
+				logUnexpected(
+					"/api/owner/requests/[id]/updates/[updateId]/visual",
+					cleanupError,
+				);
+			}
+
+			if (classifyFailure(error).kind !== "stale") {
+				logUnexpected(
+					"/api/owner/requests/[id]/updates/[updateId]/visual",
+					error,
+				);
+
+				return json(
+					{
+						ok: false,
+						error: "The visual could not be saved right now. Please try again.",
+					},
+					500,
+				);
+			}
 
 			return json(
 				{ ok: false, error: "The draft changed. The visual was not replaced." },

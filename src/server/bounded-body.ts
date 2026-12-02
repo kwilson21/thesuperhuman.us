@@ -2,6 +2,7 @@
 // network), so a failure is named, and a body over the limit is a named refusal, not a truncated read.
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import type { JsonValue } from "../lib/json-value";
 
 /** The body is longer than the limit. */
 export class BodyTooLarge extends Data.TaggedError("BodyTooLarge") {}
@@ -53,3 +54,30 @@ export const readBounded = (body: ReadableStream<Uint8Array>, limit: number) =>
 			bytes === null ? Effect.fail(new BodyTooLarge()) : Effect.succeed(bytes),
 		),
 	);
+
+export type BoundedJsonResult =
+	| { readonly ok: true; readonly value: JsonValue }
+	| { readonly ok: false; readonly status: 400 | 413 };
+
+/** Reads and parses a UTF-8 JSON request body up to `limit` bytes without buffering past the cap. */
+export async function readJsonWithin(
+	request: Request,
+	limit: number,
+): Promise<BoundedJsonResult> {
+	if (!request.body) return { ok: false, status: 400 };
+
+	try {
+		const bytes = await gather(request.body, limit);
+
+		if (bytes === null) return { ok: false, status: 413 };
+
+		return {
+			ok: true,
+			value: JSON.parse(
+				new TextDecoder("utf-8", { fatal: true }).decode(bytes),
+			),
+		};
+	} catch {
+		return { ok: false, status: 400 };
+	}
+}

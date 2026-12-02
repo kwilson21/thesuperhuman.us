@@ -229,12 +229,17 @@ describe("a visitor reads a portfolio track's file", () => {
 		expect(calls).toEqual([`get ${TRACK}`]);
 	});
 
-	it("reads a whole file for a range it does not understand", async () => {
+	it("supports suffix ranges and falls back to whole file for ranges it does not understand", async () => {
 		withTracks();
-		const calls: Calls = [];
+		const suffixCalls: Calls = [];
 
-		await audio("bytes=-8", live(bucket([TRACK], calls)));
-		expect(calls).toEqual([`get ${TRACK}`]);
+		await audio("bytes=-8", live(bucket([TRACK], suffixCalls)));
+		expect(suffixCalls).toEqual([`head ${TRACK}`, `get ${TRACK} 56-8`]);
+
+		const unknownCalls: Calls = [];
+
+		await audio("items=0-5", live(bucket([TRACK], unknownCalls)));
+		expect(unknownCalls).toEqual([`head ${TRACK}`, `get ${TRACK}`]);
 	});
 
 	it("asks the size, then reads the bytes a range names, taking an end past the size as the end", async () => {
@@ -339,7 +344,7 @@ const og = (
 			{
 				onFailure: (failure) => ({ failed: failure._tag, ...facts(failure) }),
 				onSuccess: ({ size, slice, bytes }) => ({
-					read: { size, slice, length: bytes.byteLength },
+					read: { size, slice, length: bytes?.byteLength ?? 0 },
 				}),
 			},
 		),

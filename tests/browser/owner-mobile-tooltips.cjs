@@ -3,7 +3,9 @@ const { readFileSync } = require("node:fs");
 const path = require("node:path");
 
 const { chromium } = require(
-	path.join(process.env.PW_SKILL_DIR, "node_modules/playwright"),
+	process.env.PW_SKILL_DIR
+		? path.join(process.env.PW_SKILL_DIR, "node_modules/playwright")
+		: "playwright",
 );
 
 const css = readFileSync("src/styles/owner.css", "utf8");

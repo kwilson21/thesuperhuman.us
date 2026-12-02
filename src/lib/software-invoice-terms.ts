@@ -6,6 +6,26 @@ import { ReaderMessage } from "./reader-message";
 
 export type SoftwareInvoiceKind = "deposit" | "balance" | "milestone";
 
+/**
+ * Computes one milestone installment in cents (checked by LemmaScript/Dafny in `LemmaScript-files.txt`).
+ * On standard terms, deposit is floor(fee/2) and balance is the remainder so deposit + balance === feeCents.
+ */
+export function milestoneInstallmentCents(
+	feeCents: number,
+	standard: boolean,
+	kind: SoftwareInvoiceKind,
+): number {
+	//@ verify
+	//@ requires feeCents >= 100 && feeCents <= 100000000
+	//@ requires standard ? (kind === "deposit" || kind === "balance") : kind === "milestone"
+	//@ ensures \result >= 50 && \result <= feeCents
+	if (!standard) return feeCents;
+
+	const deposit = Math.floor(feeCents / 2);
+
+	return kind === "deposit" ? deposit : feeCents - deposit;
+}
+
 export function softwareInvoiceTerms(
 	terms: OfferTerms,
 	milestone: number,
@@ -27,17 +47,14 @@ export function softwareInvoiceTerms(
 		);
 	}
 
-	const deposit = Math.floor(item.feeCents / 2);
-
 	const daysUntilDue = kind === "deposit" ? 7 : kind === "balance" ? 15 : 30;
 
 	return {
-		amountCents:
-			kind === "deposit"
-				? deposit
-				: kind === "balance"
-					? item.feeCents - deposit
-					: item.feeCents,
+		amountCents: milestoneInstallmentCents(
+			item.feeCents,
+			terms.paymentMode === "standard",
+			kind,
+		),
 		daysUntilDue,
 	};
 }

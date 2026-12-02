@@ -51,11 +51,20 @@ export function studioRetentionProjectPredicate(now) {
       ))`;
 }
 
-export function softwareRetentionProjectPredicate(now) {
-	const days = `COALESCE((SELECT json_extract(a.values_json,'$.owner.project_retention_days') FROM software_agreements a WHERE a.id=software_projects.agreement_id AND a.status='executed'),(SELECT json_extract(o.agreement_details_json,'$.project_retention_days') FROM software_offers o WHERE o.id=software_projects.offer_id AND o.sent_at IS NOT NULL),365)`;
-	const handoffDays = `COALESCE((SELECT json_extract(a.values_json,'$.owner.handoff_access_days') FROM software_agreements a WHERE a.id=software_projects.agreement_id AND a.status='executed'),(SELECT json_extract(o.agreement_details_json,'$.handoff_access_days') FROM software_offers o WHERE o.id=software_projects.offer_id AND o.sent_at IS NOT NULL),30)`;
+export function softwareRetentionProjectPredicate(now, hasAgreements = true) {
+	const days = hasAgreements
+		? `COALESCE((SELECT json_extract(a.values_json,'$.owner.project_retention_days') FROM software_agreements a WHERE a.id=software_projects.agreement_id AND a.status='executed'),(SELECT json_extract(o.agreement_details_json,'$.project_retention_days') FROM software_offers o WHERE o.id=software_projects.offer_id AND o.sent_at IS NOT NULL),365)`
+		: `COALESCE((SELECT json_extract(o.agreement_details_json,'$.project_retention_days') FROM software_offers o WHERE o.id=software_projects.offer_id AND o.sent_at IS NOT NULL),365)`;
 
-	return `content_deleted_at IS NULL AND NOT EXISTS(SELECT 1 FROM software_project_updates h WHERE h.request_id=software_projects.request_id AND h.kind='handoff' AND h.status='shared' AND julianday(h.shared_at)+${handoffDays}>julianday(${quote(now.toISOString())})) AND NOT EXISTS(SELECT 1 FROM software_invoices i WHERE i.request_id=software_projects.request_id AND i.status IN ('creating','open','payment_failed','uncollectible')) AND ((completed_at IS NOT NULL AND julianday(completed_at)+${days}<=julianday(${quote(now.toISOString())}))
+	const handoffDays = hasAgreements
+		? `COALESCE((SELECT json_extract(a.values_json,'$.owner.handoff_access_days') FROM software_agreements a WHERE a.id=software_projects.agreement_id AND a.status='executed'),(SELECT json_extract(o.agreement_details_json,'$.handoff_access_days') FROM software_offers o WHERE o.id=software_projects.offer_id AND o.sent_at IS NOT NULL),30)`
+		: `COALESCE((SELECT json_extract(o.agreement_details_json,'$.handoff_access_days') FROM software_offers o WHERE o.id=software_projects.offer_id AND o.sent_at IS NOT NULL),30)`;
+
+	const legalHoldGuard = hasAgreements
+		? " AND NOT EXISTS(SELECT 1 FROM software_agreements a WHERE (a.request_id=software_projects.request_id OR a.id=software_projects.agreement_id) AND a.legal_hold=1)"
+		: "";
+
+	return `content_deleted_at IS NULL${legalHoldGuard} AND NOT EXISTS(SELECT 1 FROM software_project_updates h WHERE h.request_id=software_projects.request_id AND h.kind='handoff' AND h.status='shared' AND julianday(h.shared_at)+${handoffDays}>julianday(${quote(now.toISOString())})) AND NOT EXISTS(SELECT 1 FROM software_invoices i WHERE i.request_id=software_projects.request_id AND i.status IN ('creating','open','payment_failed','uncollectible')) AND ((completed_at IS NOT NULL AND julianday(completed_at)+${days}<=julianday(${quote(now.toISOString())}))
     OR (revoked_at IS NOT NULL AND julianday(revoked_at)+${days}<=julianday(${quote(now.toISOString())})))`;
 }
 
@@ -80,6 +89,17 @@ async function softwareSources(database, now) {
 		)
 	).length;
 
+	const agreements = (
+		await database.query(
+			"SELECT name FROM sqlite_master WHERE type='table' AND name='software_agreements'",
+		)
+	).length;
+
+	const noLegalHold = (col) =>
+		agreements
+			? ` AND NOT EXISTS(SELECT 1 FROM software_agreements a WHERE a.request_id=${col} AND a.legal_hold=1)`
+			: "";
+
 	const empty = "SELECT '[]' AS snapshot";
 
 	return {
@@ -88,7 +108,7 @@ async function softwareSources(database, now) {
 					columns:
 						"request_id,updated_at,invitation_status,invitation_attempted_at,invitation_sent_at,start_details_json,external_signature_details_json",
 					from: "software_projects",
-					where: softwareRetentionProjectPredicate(now),
+					where: softwareRetentionProjectPredicate(now, agreements > 0),
 					order: "request_id",
 					limit: 25,
 				})
@@ -97,7 +117,7 @@ async function softwareSources(database, now) {
 			? snapshot({
 					columns: "id,request_id,updated_at",
 					from: "software_invoices",
-					where: `external_refs_deleted_at IS NULL AND request_id IN (SELECT request_id FROM software_projects WHERE ${softwareRetentionProjectPredicate(now)} OR content_deleted_at IS NOT NULL)`,
+					where: `external_refs_deleted_at IS NULL${noLegalHold("software_invoices.request_id")} AND request_id IN (SELECT request_id FROM software_projects WHERE ${softwareRetentionProjectPredicate(now, agreements > 0)} OR content_deleted_at IS NOT NULL)`,
 					order: "id",
 					limit: 1000,
 				})
@@ -106,7 +126,7 @@ async function softwareSources(database, now) {
 			? snapshot({
 					columns: "id,request_id,updated_at",
 					from: "software_invoices",
-					where: `created_at<${quote(cutoff(now, 730))} AND EXISTS(SELECT 1 FROM software_projects p WHERE p.request_id=software_invoices.request_id AND p.content_deleted_at IS NOT NULL)`,
+					where: `created_at<${quote(cutoff(now, 730))}${noLegalHold("software_invoices.request_id")} AND EXISTS(SELECT 1 FROM software_projects p WHERE p.request_id=software_invoices.request_id AND p.content_deleted_at IS NOT NULL)`,
 					order: "id",
 					limit: 1000,
 				})
@@ -115,7 +135,7 @@ async function softwareSources(database, now) {
 			? snapshot({
 					columns: "id,occurred_at",
 					from: "software_project_audit",
-					where: `occurred_at<${quote(cutoff(now, 730))}`,
+					where: `occurred_at<${quote(cutoff(now, 730))}${noLegalHold("software_project_audit.request_id")}`,
 					order: "id",
 					limit: 1000,
 				})

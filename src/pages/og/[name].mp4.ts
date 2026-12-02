@@ -43,7 +43,8 @@ const serve: APIRoute = ({ params, request, locals }) =>
 						`bytes ${slice.offset}-${slice.offset + slice.length - 1}/${size}`,
 					);
 
-				if (request.method === "HEAD") return new Response(null, { headers });
+				if (request.method === "HEAD" || bytes === null)
+					return new Response(null, { headers });
 
 				return new Response(
 					slice

@@ -247,19 +247,19 @@ describe("listResumeRequestsToday", () => {
 		expect(result.truncated).toBe(true);
 	});
 
-	it("shows storage and malformed-record failures instead of treating them as no requests", async () => {
-		await expect(
-			listResumeRequestsToday(
-				{
-					list: async () => ({
-						keys: [{ name: "req:broken" }],
-						list_complete: true,
-					}),
-					get: async () => new Map([["req:broken", "not a request"]]),
-				},
-				now,
-			),
-		).rejects.toThrow();
+	it("skips malformed records instead of hiding valid pending requests", async () => {
+		const result = await listResumeRequestsToday(
+			{
+				list: async () => ({
+					keys: [{ name: "req:broken" }],
+					list_complete: true,
+				}),
+				get: async () => new Map([["req:broken", "not a request"]]),
+			},
+			now,
+		);
+
+		expect(result).toEqual({ requests: [], truncated: false });
 	});
 
 	it("rejects storage failures so the dashboard can show unavailable", async () => {

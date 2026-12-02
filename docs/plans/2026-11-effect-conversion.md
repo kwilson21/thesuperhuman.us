@@ -34,8 +34,8 @@ comes as early as the rules allow. Every area follows the Back-end rules in CLAU
   publication route, which re-exports the converted OAuth route), 2 `.astro` pages that write (both `verify.astro`), 28
   SQL reads in `.astro` pages and components (all reads), 16 files under `src/` that use Zod (15 import `zod` or
   `astro/zod`, and `src/content/config.ts` takes `z` from `astro:content`; more under `tests/`, and
-  `scripts/prepare-music.mjs` parses with the Zod schemas of `src/lib/music-catalog.ts`). There is no cron or queue
-  handler; retention and Stripe reconciliation are operator scripts.
+  `scripts/prepare-music.mjs` parses with the Zod schemas of `src/lib/music-catalog.ts`). There is one scheduled cron
+  handler (`src/worker.ts`, daily market refresh); retention and Stripe reconciliation remain operator scripts.
 - Every route has a golden corpus (recorded in PRs 246, 248 and 249, and for the three media routes at the bottom of their stack).
 
 ## Rules this order follows

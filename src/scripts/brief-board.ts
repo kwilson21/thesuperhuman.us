@@ -130,32 +130,44 @@ export type BriefBoardHandle = {
 };
 
 /** A signal that aborts with `signal` or after `ms`, without AbortSignal.any (Safari before 17.4 has none). */
-function withTimeout(signal: AbortSignal, ms: number): AbortSignal {
+function withTimeout(signal: AbortSignal, ms: number) {
 	const controller = new AbortController();
 	const abort = () => controller.abort();
 
 	if (signal.aborted) abort();
 	else signal.addEventListener("abort", abort, { once: true });
-	setTimeout(abort, ms);
+	const timer = setTimeout(abort, ms);
 
-	return controller.signal;
+	return {
+		signal: controller.signal,
+		clear: () => {
+			clearTimeout(timer);
+			signal.removeEventListener("abort", abort);
+		},
+	};
 }
 
 const fetchInterpretation = async (
 	body: string,
 	signal: AbortSignal,
 ): Promise<InterpretAnswer> => {
-	const response = await fetch("/api/software/brief/board", {
-		method: "POST",
-		headers: { "content-type": "application/json" },
-		body,
-		signal: withTimeout(signal, TIMEOUT),
-	});
+	const timed = withTimeout(signal, TIMEOUT);
 
-	return {
-		status: response.status,
-		json: await response.json().catch(() => null),
-	};
+	try {
+		const response = await fetch("/api/software/brief/board", {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body,
+			signal: timed.signal,
+		});
+
+		return {
+			status: response.status,
+			json: await response.json().catch(() => null),
+		};
+	} finally {
+		timed.clear();
+	}
 };
 
 export function setupBriefBoard(options: BriefBoardOptions): BriefBoardHandle {
@@ -882,8 +894,10 @@ export function setupBriefBoard(options: BriefBoardOptions): BriefBoardHandle {
 			if (!controller.signal.aborted) failures++;
 			else retry = IDLE;
 		} finally {
-			if (inFlight?.controller === controller) inFlight = null;
-			phase = "idle";
+			if (inFlight?.controller === controller) {
+				inFlight = null;
+				phase = "idle";
+			}
 
 			if (failures >= FAILURES && !stopped) stop(NOT_NOW);
 

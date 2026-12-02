@@ -876,7 +876,7 @@ const cases: Case[] = [
 		startable(),
 		{
 			failures: [
-				{ on: BATCH, message: "d1 down" },
+				{ on: BATCH, message: "malformed JSON" },
 				{
 					on: /FROM software_invoices WHERE request_id=\?/,
 					nth: 2,
@@ -891,7 +891,7 @@ const cases: Case[] = [
 		startable(),
 		{
 			failures: [
-				{ on: BATCH, message: "d1 down" },
+				{ on: BATCH, message: "malformed JSON" },
 				{ on: /^SELECT 1 FROM owner_requests WHERE id=\?/, message: "d1 down" },
 			],
 		},

@@ -1596,7 +1596,7 @@ it("renders one signing page, returning details, waiting and both-signed actions
 		expect(html).toContain("Review filled SOW");
 		expect(html).toContain("data-agreement-review-link");
 		expect(html).toContain("Countersign as Example Contractor");
-		expect(html).not.toContain('name=\"authority\"');
+		expect(html).not.toContain('name="authority"');
 		expect(html).toContain(
 			"Countersigning applies your name above as your electronic signature on the statement of work you reviewed.",
 		);
@@ -4079,7 +4079,7 @@ it.each([
 			const html = await render();
 			expect(html).toMatch(
 				new RegExp(
-					`<p class="hint[^\"]*">${expected.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}<\\/p>`,
+					`<p class="hint[^"]*">${expected.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}<\\/p>`,
 				),
 			);
 		} finally {

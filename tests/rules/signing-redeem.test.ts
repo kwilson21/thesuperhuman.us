@@ -131,7 +131,7 @@ describe("consuming a link with a POST", () => {
 	it("sets the cookie of the session's purpose for as long as the session lasts", () => {
 		expect(SESSION_LIFETIME_MS / 1000).toBe(7200);
 		expect(sessionCookie("t", true, "agreement")).toBe(
-			"agreement_session=t; Path=/; HttpOnly; SameSite=Lax; Max-Age=7200; Secure",
+			"__Host-agreement_session=t; Path=/; HttpOnly; SameSite=Lax; Max-Age=7200; Secure",
 		);
 		expect(sessionCookie("t", false, "archive")).toBe(
 			"agreement_archive=t; Path=/; HttpOnly; SameSite=Lax; Max-Age=7200",

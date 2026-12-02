@@ -1460,3 +1460,77 @@ it("keeps a batch of worst-case retired codes under the statement limit", async 
 	expect(Math.max(...measured.sizes)).toBeLessThan(STATEMENT_LIMIT);
 	sql.close();
 });
+
+it("preserves completed software project content, invoices, and audit rows under legal hold (H1)", async () => {
+	const { sql, database } = fixture();
+	sql.exec(`
+		INSERT INTO owner_requests(id,kind,name,email,summary,status,created_at,updated_at)
+			VALUES ('held-sw','software','Held Client','held@example.test','Disputed App','resolved','2024-01-01','2024-01-01');
+		INSERT INTO software_offers(id,request_id,version,status,terms_json,created_at,updated_at)
+			VALUES ('held-offer','held-sw',1,'sent','{}','2024-01-01','2024-01-01');
+		INSERT INTO software_agreement_templates(id,kind,version,text,sha256,published_at,published_by)
+			VALUES ('tmpl-h1','sow',1,'Template','${"a".repeat(64)}','2024-01-01','owner');
+		INSERT INTO software_agreement_clients(id,recipient_email,legal_name,legal_name_key,entity_type,jurisdiction,business_address,notice_email,created_at)
+			VALUES ('client-h1','held@example.test','Held LLC','held llc','LLC','DE','1 Main St','held@example.test','2024-01-01');
+		INSERT INTO software_agreements(id,kind,offer_id,request_id,client_id,template_id,status,legal_hold,canonical_text,text_sha256,values_json,created_at,effective_on,ended_at,retain_until,review_session_hash)
+			VALUES ('agr-h1','sow','held-offer','held-sw','client-h1','tmpl-h1','executed',1,'Signed','${"b".repeat(64)}','{}','2024-01-01','2024-01-01','2024-01-01','2034-01-01','sess');
+		INSERT INTO software_projects(request_id,offer_id,agreement_id,terms_json,payment_mode,signatures_recorded_at,first_payment_recorded_at,started_at,started_by,completed_at,created_at,updated_at)
+			VALUES ('held-sw','held-offer','agr-h1','{"scope":"held"}','standard','2024-01-01','2024-01-01','2024-01-01','owner','2024-06-01','2024-01-01','2024-06-01');
+		INSERT INTO software_project_messages(request_id,actor,actor_id,body,created_at)
+			VALUES ('held-sw','client','sess','Dispute evidence','2024-05-01');
+		INSERT INTO software_project_audit(request_id,action,actor,occurred_at,note)
+			VALUES ('held-sw','state-changed','owner','2024-05-01','Old audit');
+		INSERT INTO software_invoices(id,request_id,offer_id,milestone_index,kind,amount_cents,days_until_due,stripe_invoice_id,status,created_by,created_at,updated_at)
+			VALUES ('held-inv','held-sw','held-offer',0,'deposit',10000,7,'in_held','paid','owner','2024-01-01','2024-01-01');
+	`);
+
+	const review = await previewStudioRetention(
+		database,
+		"Local test data",
+		storage,
+		now,
+	);
+
+	await applyStudioRetention(
+		database,
+		review,
+		"Local test data",
+		storage,
+		async () => {},
+		now,
+	);
+
+	expect(
+		sql
+			.prepare(
+				"SELECT content_deleted_at FROM software_projects WHERE request_id='held-sw'",
+			)
+			.get(),
+	).toEqual({ content_deleted_at: null });
+
+	expect(
+		sql
+			.prepare(
+				"SELECT COUNT(*) AS n FROM software_project_messages WHERE request_id='held-sw'",
+			)
+			.get(),
+	).toEqual({ n: 1 });
+
+	expect(
+		sql
+			.prepare(
+				"SELECT COUNT(*) AS n FROM software_project_audit WHERE request_id='held-sw'",
+			)
+			.get(),
+	).toEqual({ n: 1 });
+
+	expect(
+		sql
+			.prepare(
+				"SELECT COUNT(*) AS n FROM software_invoices WHERE request_id='held-sw'",
+			)
+			.get(),
+	).toEqual({ n: 1 });
+
+	sql.close();
+});

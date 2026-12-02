@@ -1218,7 +1218,7 @@ it("rolls back the decision when the audit cannot be written", async () => {
 				token,
 			)
 		).status,
-	).toBe(409);
+	).toBe(500);
 	expect(
 		sql.prepare("SELECT count(*) AS n FROM software_project_messages").get(),
 	).toEqual({ n: 0 });
@@ -2370,7 +2370,7 @@ it("rolls back a visual object when the database batch fails after storage", asy
 	expect(
 		(await visualCall(uploadVisual, saved.id, { version: saved.updatedAt }))
 			.status,
-	).toBe(409);
+	).toBe(500);
 	expect(bucket.put).toHaveBeenCalledOnce();
 	expect(bucket.delete).toHaveBeenCalledWith(bucket.put.mock.calls[0][0]);
 	expect(
@@ -2508,7 +2508,7 @@ it("rolls back review sharing and decisions if their state audit fails", async (
 				token,
 			)
 		).status,
-	).toBe(409);
+	).toBe(500);
 	expect(
 		sql.prepare("SELECT count(*) AS n FROM software_project_messages").get(),
 	).toEqual({ n: 0 });
@@ -2521,7 +2521,7 @@ it("rolls back review sharing and decisions if their state audit fails", async (
 				update: { ...update, kind: "direction_review" },
 			})
 		).status,
-	).toBe(409);
+	).toBe(500);
 	expect(
 		sql.prepare("SELECT count(*) AS n FROM software_project_updates").get(),
 	).toEqual({ n: 1 });

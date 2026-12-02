@@ -6,10 +6,9 @@ import * as Context from "effect/Context";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import type { RawValue } from "../lib/fields";
-import { replyFrom } from "./brief-board-model";
+import { answerOf, replyFrom } from "./brief-board-model";
 import { OFFER_MODEL } from "./offer-board-model";
 import type {
 	Reading,
@@ -120,6 +119,10 @@ export const liveMarketSearch = (key: string, fetcher: typeof fetch = fetch) =>
 						signal,
 					});
 
+					if (response.status !== 200) {
+						return { status: response.status, body: null };
+					}
+
 					return { status: response.status, body: await response.json() };
 				},
 				catch: () => new MarketSearchFailed({ status: 0 }),
@@ -228,11 +231,7 @@ export const liveMarketReader = (ai: Ai) =>
 				catch: () => new MarketReaderFailed(),
 			}).pipe(
 				Effect.flatMap((result) => {
-					const reading = readReading(
-						Predicate.isObject(result) && "response" in result
-							? replyFrom(result.response)
-							: null,
-					);
+					const reading = readReading(replyFrom(answerOf(result)));
 
 					return reading === undefined
 						? Effect.fail(new MarketReaderFailed())

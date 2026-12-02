@@ -172,8 +172,6 @@ type FakeScript =
 	| typeof decodeImages
 	| typeof eagerLazyImages;
 
-type ImagePage = Parameters<typeof waitForImages>[0];
-
 function fakeClock() {
 	let now = 0;
 

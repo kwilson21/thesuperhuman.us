@@ -116,13 +116,21 @@ if (
 		const args = reconciliationArgs(process.argv.slice(2));
 
 		if (!args.length) {
+			const audio =
+				await database.query(`SELECT event_id,event_type,invoice_id,request_id,installment,status,reason,received_at
+        FROM stripe_unmatched_events WHERE resolved_at IS NULL ORDER BY received_at`);
+
+			const softwareTable = await database.query(
+				"SELECT name FROM sqlite_master WHERE type='table' AND name='software_stripe_unmatched_events'",
+			);
+
+			const software = softwareTable.length
+				? await database.query(`SELECT event_id,event_type,invoice_id,request_id,status,occurred_at,received_at
+        FROM software_stripe_unmatched_events WHERE resolved_at IS NULL ORDER BY received_at`)
+				: [];
+
 			console.log(
-				JSON.stringify(
-					await database.query(`SELECT event_id,event_type,invoice_id,request_id,installment,status,reason,received_at
-        FROM stripe_unmatched_events WHERE resolved_at IS NULL ORDER BY received_at`),
-					null,
-					2,
-				),
+				JSON.stringify(software.length ? { audio, software } : audio, null, 2),
 			);
 		} else {
 			const results = await database.batch(reconciliationStatements(args));

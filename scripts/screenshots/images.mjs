@@ -66,7 +66,7 @@ const isNavigation = (error) => {
 };
 
 // One pass of the wait: the images to complete within the cap, then the decode with the time left.
-async function attempt(page, { file, cap, now, pause, record }) {
+async function attempt(page, { cap, now, pause, record }) {
 	const started = now();
 
 	await page.evaluate(eagerLazyImages);

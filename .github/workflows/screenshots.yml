@@ -23,7 +23,6 @@ on:
       - 'src/data/**'
       - 'public/**'
       - 'astro.config.mjs'
-      - 'tailwind.config.mjs'
       - 'scripts/screenshots/**'
       - 'tests/browser/**'
       - '.github/workflows/screenshots.yml'
@@ -42,7 +41,6 @@ on:
       - 'src/data/**'
       - 'public/**'
       - 'astro.config.mjs'
-      - 'tailwind.config.mjs'
       - 'scripts/screenshots/**'
       - 'tests/browser/**'
       - '.github/workflows/screenshots.yml'
@@ -110,6 +108,14 @@ jobs:
         env:
           PW_ARTIFACT_DIR: screenshots
         run: node tests/browser/offer-board.cjs
+      - name: Check music interest form flow
+        env:
+          PW_ARTIFACT_DIR: screenshots
+        run: node tests/browser/music-interest.cjs
+      - name: Check owner mobile tooltips
+        run: node tests/browser/owner-mobile-tooltips.cjs
+      - name: Check personal website journal page
+        run: node tests/browser/personal-website-journal.cjs
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: screenshots

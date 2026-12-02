@@ -3251,7 +3251,7 @@ describe("the signing body against the frozen Zod 3 schema", () => {
 			[undefined],
 			new Array(1),
 			// A list with a hole after its first entry, which only code (never JSON) makes.
-			[document, ,],
+			Object.assign(new Array(2), { 0: document }),
 			{ 0: document, length: 1 },
 			"x",
 			...notStrings,

@@ -10,7 +10,10 @@ import {
 	type InvoiceStatus,
 } from "~/lib/audio-payments";
 import { applySoftwareInvoiceEvent } from "~/lib/software-invoices";
-import { verifyStripeWebhook } from "~/lib/stripe-invoicing";
+import {
+	stripeWebhookAvailable,
+	verifyStripeWebhook,
+} from "~/lib/stripe-invoicing";
 
 export const prerender = false;
 
@@ -64,13 +67,81 @@ function isCustomerId(
 	return typeof customer === "string";
 }
 
+type PostPaymentAttentionEvent =
+	| Stripe.ChargeRefundedEvent
+	| Stripe.ChargeDisputeCreatedEvent
+	| Stripe.ChargeDisputeClosedEvent
+	| Stripe.CreditNoteCreatedEvent;
+
+function isPostPaymentAttentionEvent(
+	event: Stripe.Event,
+): event is PostPaymentAttentionEvent {
+	return (
+		event.type === "charge.refunded" ||
+		event.type === "charge.dispute.created" ||
+		event.type === "charge.dispute.closed" ||
+		event.type === "credit_note.created"
+	);
+}
+
+function isStringId(
+	value: string | { id: string } | null | undefined,
+): value is string {
+	return typeof value === "string";
+}
+
+function attentionReference(event: PostPaymentAttentionEvent) {
+	if (event.type === "credit_note.created") {
+		const note = event.data.object;
+
+		const invoiceId = isStringId(note.invoice)
+			? note.invoice
+			: (note.invoice?.id ?? note.id);
+
+		return {
+			invoiceId,
+			requestId:
+				note.metadata?.software_request_id ??
+				note.metadata?.audio_request_id ??
+				"stripe-attention",
+		};
+	}
+
+	if (event.type === "charge.refunded") {
+		const charge = event.data.object;
+
+		return {
+			invoiceId: charge.id,
+			requestId:
+				charge.metadata?.software_request_id ??
+				charge.metadata?.audio_request_id ??
+				"stripe-attention",
+		};
+	}
+
+	const dispute = event.data.object;
+
+	const chargeId = isStringId(dispute.charge)
+		? dispute.charge
+		: (dispute.charge?.id ?? dispute.id);
+
+	return {
+		invoiceId: chargeId,
+		requestId:
+			dispute.metadata?.software_request_id ??
+			dispute.metadata?.audio_request_id ??
+			"stripe-attention",
+	};
+}
+
 export const POST: APIRoute = async ({ request, locals }) => {
 	const signature = request.headers.get("stripe-signature");
 
 	if (!signature) return Response.json({ received: false }, { status: 400 });
 	const db = locals.runtime.env.MUSIC_DB;
 
-	if (!db) return Response.json({ received: false }, { status: 503 });
+	if (!db || !stripeWebhookAvailable(locals.runtime.env))
+		return Response.json({ received: false }, { status: 503 });
 	const rawBody = await request.text();
 	let event: Awaited<ReturnType<typeof verifyStripeWebhook>>;
 
@@ -78,6 +149,33 @@ export const POST: APIRoute = async ({ request, locals }) => {
 		event = await verifyStripeWebhook(locals.runtime.env, rawBody, signature);
 	} catch {
 		return Response.json({ received: false }, { status: 400 });
+	}
+
+	if (isPostPaymentAttentionEvent(event)) {
+		try {
+			const ref = attentionReference(event);
+			const occurredAt = new Date(event.created * 1000).toISOString();
+			const receivedAt = new Date().toISOString();
+
+			await db
+				.prepare(`INSERT OR IGNORE INTO software_stripe_unmatched_events
+        (event_id,event_type,invoice_id,request_id,status,occurred_at,received_at)
+        VALUES (?,?,?,?,?,?,?)`)
+				.bind(
+					event.id,
+					event.type,
+					ref.invoiceId,
+					ref.requestId,
+					event.type,
+					occurredAt,
+					receivedAt,
+				)
+				.run();
+
+			return Response.json({ received: true });
+		} catch {
+			return Response.json({ received: false }, { status: 500 });
+		}
 	}
 
 	const status = eventStatuses[event.type];

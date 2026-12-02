@@ -1054,7 +1054,7 @@ const audioOutages: Case[] = [
 		{
 			failures: [
 				{
-					on: /INSERT INTO stripe_webhook_events \(id/,
+					on: /INSERT (?:OR IGNORE )?INTO stripe_webhook_events \(id/,
 					message: "D1 unavailable",
 				},
 			],
@@ -1073,7 +1073,7 @@ const audioOutages: Case[] = [
 		music: { seed: audioSeed({ ...bookingInvoice("open") }) },
 		failures: [
 			{
-				on: /INSERT INTO stripe_webhook_events \(id/,
+				on: /INSERT (?:OR IGNORE )?INTO stripe_webhook_events \(id/,
 				message: "D1 unavailable",
 			},
 		],
@@ -1177,7 +1177,7 @@ const audioOutages: Case[] = [
 		{
 			interleave: [
 				{
-					on: /INSERT INTO stripe_webhook_events \(id/,
+					on: /INSERT (?:OR IGNORE )?INTO stripe_webhook_events \(id/,
 					label: "another delivery records evt_1",
 					run: (sqlite) =>
 						sqlite.exec(
@@ -1194,7 +1194,7 @@ const audioOutages: Case[] = [
 		{
 			interleave: [
 				{
-					on: /INSERT INTO stripe_webhook_events \(id/,
+					on: /INSERT (?:OR IGNORE )?INTO stripe_webhook_events \(id/,
 					label: "the owner records the booking as paid",
 					run: (sqlite) =>
 						sqlite.exec(
@@ -1211,7 +1211,7 @@ const audioOutages: Case[] = [
 		{
 			interleave: [
 				{
-					on: /INSERT INTO stripe_webhook_events \(id/,
+					on: /INSERT (?:OR IGNORE )?INTO stripe_webhook_events \(id/,
 					label: "a newer event sets the status",
 					run: (sqlite) =>
 						sqlite.exec(

@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach, type Mock } from "vitest";
 import * as Effect from "effect/Effect";
 import { submitContact } from "~/server/flows/contact";
-import { RateLimit, Turnstile, liveMail } from "~/server/services";
+import { RateLimit, TurnstileCheck, liveMail } from "~/server/services";
 import type { ContactInput } from "~/server/contact-input";
 import { double, fakeKv } from "../helpers/doubles";
 
@@ -32,7 +32,9 @@ const sendContactEmails = (args: {
 				RateLimit,
 				fakeKv({ get: async () => null, put: async () => {} }),
 			),
-			Effect.provideService(Turnstile, { verify: () => Effect.void }),
+			Effect.provideService(TurnstileCheck, {
+				check: () => Effect.succeed("passed"),
+			}),
 			Effect.provideContext(liveMail(args.apiKey)),
 			Effect.match({
 				onFailure: () => ({ ok: false }),

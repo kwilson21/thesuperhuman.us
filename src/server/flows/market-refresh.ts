@@ -1,14 +1,13 @@
 // The daily market refresh (docs/plans/2026-11-market-refresh.md, sections 2 and 3). It reads the facts first, asks the
 // rule whether a search is due, and marks the start; then, cell by cell, searches, reads the results with the model and
 // keeps only the figures the rule's check lets stand; then saves the proposal those make (replacing older ones), the
-// last run, and clears the owner's ask only if it was made before the run started (verification/market-refresh.qnt).
-// A failed search ends the run with nothing saved but the last run's failure, and clears the ask it answered, so it
-// waits a week like any other search (the owner can ask again). A cell the model could not read keeps its figures.
-// Calls only services and the pure rules; builds no text for anyone.
+// last run, and atomically clears the owner's ask only if it was made before the run started (verification/market-refresh.qnt).
+// Key/plan failures (401, 432, 433) end the run immediately; isolated transient search failures skip that cell unless
+// every cell fails, and a cell the model could not read keeps its existing figures.
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import {
-	clearAsk,
+	clearAskIfServed,
 	deleteProposalsBefore,
 	type MarketRefreshStoreFailed,
 	proposalId,
@@ -21,7 +20,6 @@ import {
 import { MarketReader, MarketSearch } from "../market-refresh-services";
 import { type PricingStoreFailed, readPricing } from "../pricing-store";
 import {
-	askServed,
 	type Checked,
 	cellName,
 	checkReading,
@@ -29,23 +27,20 @@ import {
 	queryOf,
 	REFRESH_CELLS,
 	type RefreshStart,
+	type SearchResult,
 	startRefresh,
 	workOf,
 } from "../rules/market-refresh";
-import type { ResumeStore } from "../services";
+import type { MusicDb } from "../services";
 
 /** How a run ended: nothing due, a proposal saved, no new figure found, or the search failed. */
 export type RefreshOutcome = "idle" | "proposal" | "nothing-new" | "failed";
 
-/**
- * Clears the owner's ask when this run answered it, by finishing or failing: only an ask made before the run started
- * (verification/market-refresh.qnt, askNeverLost). A failed search is answered too, so it waits a week like any other
- * instead of spending a search every day; the owner can ask again.
- */
-const clearAnswered = (now: string) =>
-	Effect.gen(function* () {
-		if (askServed(yield* readAsk, now)) yield* clearAsk;
-	});
+const FATAL_SEARCH_STATUSES = new Set([401, 432, 433]);
+
+type CellSearchOutcome =
+	| { readonly ok: true; readonly results: readonly SearchResult[] }
+	| { readonly ok: false; readonly status: number };
 
 /** A run's outcome, typed as one: a bare literal returned from the generator would widen to a string. */
 const ended = (outcome: RefreshOutcome) => outcome;
@@ -55,7 +50,7 @@ export const refreshMarket = (
 ): Effect.Effect<
 	RefreshOutcome,
 	MarketRefreshStoreFailed | PricingStoreFailed,
-	ResumeStore | MarketSearch | MarketReader
+	MusicDb | MarketSearch | MarketReader
 > =>
 	Effect.gen(function* () {
 		const askedAt = yield* readAsk;
@@ -76,11 +71,38 @@ export const refreshMarket = (
 		const search = yield* MarketSearch;
 		const reader = yield* MarketReader;
 		const found = new Map<string, Checked | null>();
+		let searched = 0;
 		let unread = 0;
+		let lastSearchStatus: number | undefined;
 
 		for (const cell of REFRESH_CELLS) {
 			const work = workOf(cell);
-			const results = yield* search.search(queryOf(cell, work));
+
+			const searchOutcome = yield* search.search(queryOf(cell, work)).pipe(
+				Effect.map(
+					(results): CellSearchOutcome => ({
+						ok: true,
+						results,
+					}),
+				),
+				Effect.catchTag("MarketSearchFailed", (failure) =>
+					FATAL_SEARCH_STATUSES.has(failure.status)
+						? Effect.fail(failure)
+						: Effect.succeed<CellSearchOutcome>({
+								ok: false,
+								status: failure.status,
+							}),
+				),
+			);
+
+			if (!searchOutcome.ok) {
+				lastSearchStatus = searchOutcome.status;
+				found.set(cellName(cell), null);
+				continue;
+			}
+
+			searched += 1;
+			const results = searchOutcome.results;
 
 			const reading = yield* reader.read(cell, work, results).pipe(
 				Effect.catchTag("MarketReaderFailed", () => {
@@ -96,10 +118,23 @@ export const refreshMarket = (
 			);
 		}
 
-		// The model read nothing at all: that is a failure to try again, not a search that found nothing new.
-		if (unread === REFRESH_CELLS.length) {
-			yield* writeLast({ at: start.now, result: "failed" });
-			yield* clearAnswered(start.now);
+		// Every cell failed search: report the search failure so the owner sees Tavily's status.
+		if (searched === 0) {
+			yield* writeLast({
+				at: start.now,
+				result: "failed",
+				reason: "search",
+				status: lastSearchStatus ?? 0,
+			});
+			yield* clearAskIfServed(start.now);
+
+			return ended("failed");
+		}
+
+		// The model read nothing at all across every searched cell: distinguish reader failure from Tavily status.
+		if (unread === searched) {
+			yield* writeLast({ at: start.now, result: "failed", reason: "reader" });
+			yield* clearAskIfServed(start.now);
 
 			return ended("failed");
 		}
@@ -121,7 +156,7 @@ export const refreshMarket = (
 			result: proposal ? "proposal" : "nothing-new",
 		});
 
-		yield* clearAnswered(start.now);
+		yield* clearAskIfServed(start.now);
 
 		return ended(proposal ? "proposal" : "nothing-new");
 	}).pipe(
@@ -129,9 +164,10 @@ export const refreshMarket = (
 			writeLast({
 				at: start.now,
 				result: "failed",
+				reason: "search",
 				status: failure.status,
 			}).pipe(
-				Effect.andThen(clearAnswered(start.now)),
+				Effect.andThen(clearAskIfServed(start.now)),
 				Effect.as(ended("failed")),
 			),
 		),

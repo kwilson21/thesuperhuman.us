@@ -13,7 +13,7 @@ import { runRoute } from "~/server/run";
 import {
 	legacyBindingsOrDefect,
 	liveMail,
-	liveTurnstile,
+	liveTurnstileCheck,
 } from "~/server/services";
 
 export const prerender = false;
@@ -26,7 +26,7 @@ export const POST: APIRoute = async (context) => {
 
 	const parsed = await readJsonBody(request);
 
-	if (!parsed.ok) return invalidJson();
+	if (!parsed.ok) return invalidJson(parsed.status);
 
 	const input = readContactInput(parsed.body);
 
@@ -38,7 +38,7 @@ export const POST: APIRoute = async (context) => {
 	const services = Context.merge(
 		Context.merge(
 			legacyBindingsOrDefect(env),
-			liveTurnstile(env.TURNSTILE_SECRET_KEY),
+			liveTurnstileCheck(env.TURNSTILE_SECRET_KEY),
 		),
 		liveMail(env.RESEND_API_KEY),
 	);
@@ -63,6 +63,10 @@ export const POST: APIRoute = async (context) => {
 				CaptchaFailed: (refusal) =>
 					Effect.succeed(
 						Response.json({ ok: false, error: refusal.say }, { status: 403 }),
+					),
+				CaptchaUnavailable: (refusal) =>
+					Effect.succeed(
+						Response.json({ ok: false, error: refusal.say }, { status: 503 }),
 					),
 				ContactNotDelivered: (refusal) =>
 					Effect.succeed(

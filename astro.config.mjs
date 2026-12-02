@@ -46,6 +46,11 @@ export default defineConfig({
 	],
 	vite: {
 		plugins: [tailwindcss(), clientBundleManifest()],
+		build: {
+			// Emit every script chunk as an external /_astro/*.js file so enforced CSP (`script-src 'self'`) never blocks Astro-inlined module scripts.
+			assetsInlineLimit: (filePath) =>
+				filePath.endsWith(".js") ? false : undefined,
+		},
 		server: {
 			allowedHosts: [
 				"thesuperhuman.us",

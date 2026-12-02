@@ -10,8 +10,7 @@ import {
 	propertiesWithoutMutant,
 } from "./lib/quint-run.mjs";
 
-// Runs the Quint models listed in scripts/lib/quint-mutants.mjs (docs/verification.md): verification/invoice-events.qnt
-// and verification/discount-offers.qnt.
+// Runs all Quint models registered in scripts/lib/quint-mutants.mjs (docs/verification.md).
 //   node scripts/verify-quint.mjs              the current rule keeps every property, in every model
 //   node scripts/verify-quint.mjs mutants      each mutant breaks the property named for it, every equivalent mutant keeps
 //                                              them all, and every property of every model has a mutant

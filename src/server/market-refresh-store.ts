@@ -1,31 +1,34 @@
-// Where the market refresh keeps its state (docs/plans/2026-11-market-refresh.md): the owner's ask, the last run and the
-// proposals, as KV keys in RESUME_STORE beside the pricing record (src/server/pricing-store.ts), not in MUSIC_DB (a new
-// table would change the digest every golden case records). A proposal is written once under its own key and never
-// changed; using or discarding one removes that key only (verification/market-refresh.qnt). One function per operation;
-// none decides anything. Any KV failure is a MarketRefreshStoreFailed, with no fields.
+// Where the market refresh keeps its state (docs/plans/2026-11-market-refresh.md): the owner's ask, the last run and
+// the proposals, in MUSIC_DB (`owner_market_refresh_state`, `owner_market_proposals`) alongside `owner_pricing`.
+// Compare-and-delete on the ask and atomic batch acceptance of a proposal match `verification/market-refresh.qnt`.
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
-import { readMarketReference } from "../lib/pricing-reference";
-import type { LastRun, MarketProposal } from "./rules/market-refresh";
-import { ResumeStore } from "./services";
+import {
+	type PricingReference,
+	readMarketReference,
+} from "../lib/pricing-reference";
+import { isUniqueViolation, raisedByJsonGuard } from "./guarded-save";
+import {
+	type LastRun,
+	type MarketProposal,
+	ProposalGone,
+} from "./rules/market-refresh";
+import { PricingChanged } from "./rules/pricing";
+import { MusicDb } from "./services";
 
-/** When the owner asked for a search (ISO 8601). */
+/** Legacy KV key names preserved as constants for reference. */
 export const ASK_KEY = "pricing:refresh-asked";
-
-/** The last run: when it started and how it ended. */
 export const LAST_KEY = "pricing:refresh-last";
-
-/** Each proposal's key is this prefix and its id, which is the time it was made in milliseconds (so newer sorts later). */
 export const PROPOSAL_PREFIX = "pricing:proposal:";
 
 /** A proposal's id: the time it was made, in milliseconds, padded so ids sort in time order. */
 export const proposalId = (now: string) =>
 	String(Date.parse(now)).padStart(15, "0");
 
-/** KV failed. The error carries no text. */
+/** D1 failed. The error carries no text. */
 export class MarketRefreshStoreFailed extends Data.TaggedError(
 	"MarketRefreshStoreFailed",
 ) {}
@@ -34,6 +37,7 @@ const LastRunSchema = Schema.Struct({
 	at: Schema.String,
 	result: Schema.Literals(["started", "proposal", "nothing-new", "failed"]),
 	status: Schema.optional(Schema.Number),
+	reason: Schema.optional(Schema.Literals(["search", "reader"])),
 });
 
 const FiguresSchema = Schema.NullOr(
@@ -85,93 +89,241 @@ export const readAskText = (text: string | null) =>
 		? text
 		: null;
 
-/** The newest proposal's key, or null. */
-async function newestKey(kv: KVNamespace): Promise<string | null> {
-	const listed = await kv.list({ prefix: PROPOSAL_PREFIX });
-
-	return (
-		listed.keys
-			.map((key) => key.name)
-			.sort()
-			.at(-1) ?? null
-	);
-}
-
 /** What the owner's page shows (not an Effect program): the waiting proposal, the last run and the ask. */
-export async function loadRefreshView(kv: KVNamespace) {
-	const [key, last, asked] = await Promise.all([
-		newestKey(kv),
-		kv.get(LAST_KEY),
-		kv.get(ASK_KEY),
+export async function loadRefreshView(db: D1Database) {
+	const [state, newest] = await Promise.all([
+		db
+			.prepare(
+				"SELECT asked_at,last_run_json FROM owner_market_refresh_state WHERE id=1",
+			)
+			.first<{ asked_at: string | null; last_run_json: string | null }>(),
+		db
+			.prepare(
+				"SELECT proposal_json FROM owner_market_proposals ORDER BY id DESC LIMIT 1",
+			)
+			.first<{ proposal_json: string }>(),
 	]);
 
 	return {
-		proposal: key ? readProposalText(await kv.get(key)) : null,
-		last: readLastText(last),
-		askedAt: readAskText(asked),
+		proposal: newest ? readProposalText(newest.proposal_json) : null,
+		last: readLastText(state?.last_run_json ?? null),
+		askedAt: readAskText(state?.asked_at ?? null),
 	};
 }
 
-const tried = <A>(work: (kv: KVNamespace) => Promise<A>) =>
+const tried = <A>(work: (db: D1Database) => Promise<A>) =>
 	Effect.gen(function* () {
-		const kv = yield* ResumeStore;
+		const db = yield* MusicDb;
 
 		return yield* Effect.tryPromise({
-			try: () => work(kv),
+			try: () => work(db),
 			catch: () => new MarketRefreshStoreFailed(),
 		});
 	});
 
 /** The ask, or null. */
-export const readAsk = tried(async (kv) => readAskText(await kv.get(ASK_KEY)));
+export const readAsk = tried(async (db) => {
+	const row = await db
+		.prepare("SELECT asked_at FROM owner_market_refresh_state WHERE id=1")
+		.first<{ asked_at: string | null }>();
+
+	return readAskText(row?.asked_at ?? null);
+});
 
 /** Stores the time of the owner's ask. */
-export const writeAsk = (at: string) => tried((kv) => kv.put(ASK_KEY, at));
+export const writeAsk = (at: string) =>
+	tried(async (db) => {
+		await db
+			.prepare(
+				"INSERT INTO owner_market_refresh_state(id,asked_at) VALUES (1,?) ON CONFLICT(id) DO UPDATE SET asked_at=excluded.asked_at",
+			)
+			.bind(at)
+			.run();
+	});
 
-/** Removes the ask. */
-export const clearAsk = tried((kv) => kv.delete(ASK_KEY));
+/** Removes the ask unconditionally. */
+export const clearAsk = tried(async (db) => {
+	await db
+		.prepare("UPDATE owner_market_refresh_state SET asked_at=NULL WHERE id=1")
+		.run();
+});
+
+/**
+ * Atomically clears the owner's ask only if it was made at or before `startedAt`
+ * (compare-and-delete matching `verification/market-refresh.qnt`, `askNeverLost`).
+ */
+export const clearAskIfServed = (startedAt: string) =>
+	tried(async (db) => {
+		await db
+			.prepare(
+				"UPDATE owner_market_refresh_state SET asked_at=NULL WHERE id=1 AND asked_at IS NOT NULL AND asked_at<=?",
+			)
+			.bind(startedAt)
+			.run();
+	});
 
 /** The last run, or null. */
-export const readLast = tried(async (kv) =>
-	readLastText(await kv.get(LAST_KEY)),
-);
+export const readLast = tried(async (db) => {
+	const row = await db
+		.prepare("SELECT last_run_json FROM owner_market_refresh_state WHERE id=1")
+		.first<{ last_run_json: string | null }>();
+
+	return readLastText(row?.last_run_json ?? null);
+});
 
 /** Stores the last run. */
 export const writeLast = (last: LastRun) =>
-	tried((kv) => kv.put(LAST_KEY, JSON.stringify(last)));
+	tried(async (db) => {
+		await db
+			.prepare(
+				"INSERT INTO owner_market_refresh_state(id,last_run_json) VALUES (1,?) ON CONFLICT(id) DO UPDATE SET last_run_json=excluded.last_run_json",
+			)
+			.bind(JSON.stringify(last))
+			.run();
+	});
 
 /** The newest stored proposal, or null. */
-export const readNewestProposal = tried(async (kv) => {
-	const key = await newestKey(kv);
+export const readNewestProposal = tried(async (db) => {
+	const row = await db
+		.prepare(
+			"SELECT proposal_json FROM owner_market_proposals ORDER BY id DESC LIMIT 1",
+		)
+		.first<{ proposal_json: string }>();
 
-	return key ? readProposalText(await kv.get(key)) : null;
+	return row ? readProposalText(row.proposal_json) : null;
 });
 
 /** The proposal with this id, or null. */
 export const readProposal = (id: string) =>
-	tried(async (kv) =>
-		readProposalText(await kv.get(`${PROPOSAL_PREFIX}${id}`)),
-	);
+	tried(async (db) => {
+		const row = await db
+			.prepare("SELECT proposal_json FROM owner_market_proposals WHERE id=?")
+			.bind(id)
+			.first<{ proposal_json: string }>();
 
-/** Stores a new proposal under its own key. */
+		return row ? readProposalText(row.proposal_json) : null;
+	});
+
+/** Stores a new proposal under its own id. */
 export const writeProposal = (proposal: MarketProposal) =>
-	tried((kv) =>
-		kv.put(`${PROPOSAL_PREFIX}${proposal.id}`, JSON.stringify(proposal)),
-	);
+	tried(async (db) => {
+		await db
+			.prepare(
+				"INSERT OR REPLACE INTO owner_market_proposals(id,proposal_json,created_at) VALUES (?,?,?)",
+			)
+			.bind(proposal.id, JSON.stringify(proposal), proposal.createdAt)
+			.run();
+	});
 
 /** Removes the proposal with this id, and only it. */
 export const deleteProposal = (id: string) =>
-	tried((kv) => kv.delete(`${PROPOSAL_PREFIX}${id}`));
+	tried(async (db) => {
+		await db
+			.prepare("DELETE FROM owner_market_proposals WHERE id=?")
+			.bind(id)
+			.run();
+	});
 
 /** Removes every proposal older than this id (a new proposal replaces them). */
 export const deleteProposalsBefore = (id: string) =>
-	tried(async (kv) => {
-		const listed = await kv.list({ prefix: PROPOSAL_PREFIX });
+	tried(async (db) => {
+		await db
+			.prepare("DELETE FROM owner_market_proposals WHERE id<?")
+			.bind(id)
+			.run();
+	});
 
-		await Promise.all(
-			listed.keys
-				.map((key) => key.name)
-				.filter((name) => name < `${PROPOSAL_PREFIX}${id}`)
-				.map((name) => kv.delete(name)),
+/**
+ * Atomically verifies that `id` is still the newest stored proposal and that `owner_pricing` is still at
+ * `expectedVersion`, writes the updated pricing record, and removes that proposal in one D1 batch.
+ */
+export const applyProposalCas = (args: {
+	readonly proposalId: string;
+	readonly expectedVersion: number;
+	readonly next: PricingReference;
+}): Effect.Effect<
+	void,
+	ProposalGone | PricingChanged | MarketRefreshStoreFailed,
+	MusicDb
+> =>
+	Effect.gen(function* () {
+		const db = yield* MusicDb;
+		const payload = JSON.stringify(args.next);
+		const updatedAt = args.next.updatedAt ?? new Date().toISOString();
+
+		const proposalGuard = db
+			.prepare(
+				"SELECT CASE WHEN EXISTS(SELECT 1 FROM owner_market_proposals WHERE id=? AND NOT EXISTS(SELECT 1 FROM owner_market_proposals newer WHERE newer.id>?)) THEN 1 ELSE json_extract('Proposal changed','$') END",
+			)
+			.bind(args.proposalId, args.proposalId);
+
+		const pricingGuard =
+			args.expectedVersion === 0
+				? db.prepare(
+						"SELECT CASE WHEN NOT EXISTS(SELECT 1 FROM owner_pricing WHERE id=1) THEN 1 ELSE json_extract('Pricing changed','$') END",
+					)
+				: db
+						.prepare(
+							"SELECT CASE WHEN EXISTS(SELECT 1 FROM owner_pricing WHERE id=1 AND version=?) THEN 1 ELSE json_extract('Pricing changed','$') END",
+						)
+						.bind(args.expectedVersion);
+
+		const writeStatement =
+			args.expectedVersion === 0
+				? db
+						.prepare(
+							"INSERT INTO owner_pricing(id,version,record_json,updated_at) VALUES (1,?,?,?)",
+						)
+						.bind(args.next.version, payload, updatedAt)
+				: db
+						.prepare(
+							"UPDATE owner_pricing SET version=?,record_json=?,updated_at=? WHERE id=1 AND version=?",
+						)
+						.bind(args.next.version, payload, updatedAt, args.expectedVersion);
+
+		const removeStatement = db
+			.prepare("DELETE FROM owner_market_proposals WHERE id=?")
+			.bind(args.proposalId);
+
+		yield* Effect.tryPromise({
+			try: () =>
+				db.batch([
+					proposalGuard,
+					pricingGuard,
+					writeStatement,
+					removeStatement,
+				]),
+			catch: (cause) => cause,
+		}).pipe(
+			Effect.catch((cause) => {
+				if (
+					!(
+						cause instanceof Error &&
+						(raisedByJsonGuard(cause) || isUniqueViolation(cause))
+					)
+				) {
+					return Effect.fail(new MarketRefreshStoreFailed());
+				}
+
+				return Effect.tryPromise({
+					try: async () => {
+						const stillNewest = await db
+							.prepare(
+								"SELECT 1 FROM owner_market_proposals WHERE id=? AND NOT EXISTS(SELECT 1 FROM owner_market_proposals newer WHERE newer.id>?)",
+							)
+							.bind(args.proposalId, args.proposalId)
+							.first();
+
+						return stillNewest ? "pricing" : "proposal";
+					},
+					catch: () => new MarketRefreshStoreFailed(),
+				}).pipe(
+					Effect.flatMap((which) =>
+						Effect.fail(
+							which === "proposal" ? new ProposalGone() : new PricingChanged(),
+						),
+					),
+				);
+			}),
 		);
 	});

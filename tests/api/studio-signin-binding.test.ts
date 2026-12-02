@@ -264,7 +264,7 @@ describe("the pending sign-in cookie", () => {
 		// for the second sign-in, and it is useless without an emailed code.
 		const cookies = response.headers.getSetCookie();
 		expect(cookies).toHaveLength(1);
-		expect(cookies[0]).toMatch(/^studio_session=[0-9a-f-]{72};/);
+		expect(cookies[0]).toMatch(/^__Host-studio_session=[0-9a-f-]{72};/);
 		expect(you.jar.get(pendingName)).toMatch(/^[0-9a-f]{64}$/);
 	});
 

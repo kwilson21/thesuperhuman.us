@@ -8,7 +8,7 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import { contactOwnerMessage, contactReplyMessage } from "../../lib/resend";
 import type { ContactInput } from "../contact-input";
-import { Mail } from "../services";
+import { Mail, RateLimit } from "../services";
 import { type Visitor, passGuards } from "./guards";
 
 /** Resend did not take the email to the owner, so nothing reached the owner. */
@@ -32,13 +32,21 @@ export const submitContact = (submission: ContactSubmission) =>
 	Effect.gen(function* () {
 		const { input, visitor, from, to } = submission;
 
-		yield* passGuards(visitor);
+		yield* passGuards(visitor, "rl:contact:");
 
+		const rateLimit = yield* RateLimit;
 		const mail = yield* Mail;
 
-		yield* mail
-			.send(contactOwnerMessage({ input, from, to }))
-			.pipe(Effect.mapError(() => new ContactNotDelivered()));
+		yield* mail.send(contactOwnerMessage({ input, from, to })).pipe(
+			Effect.tapError(() =>
+				Effect.promise(() =>
+					Promise.resolve(rateLimit.delete?.(`rl:contact:${visitor.ip}`)).catch(
+						() => undefined,
+					),
+				),
+			),
+			Effect.mapError(() => new ContactNotDelivered()),
+		);
 
 		// Best effort: the owner has the message, so a failed thank-you does not fail the request.
 		yield* mail.send(contactReplyMessage({ input, from })).pipe(Effect.ignore);

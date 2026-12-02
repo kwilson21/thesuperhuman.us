@@ -1,28 +1,32 @@
 // The owner's pricing route (docs/plans/2026-11-offer-board.md, section 4). Every figure is made up for the test.
+import { readFileSync } from "node:fs";
 import type { APIContext } from "astro";
 import { beforeEach, describe, expect, it } from "vitest";
 import { POST } from "~/pages/api/owner/pricing";
-import { PRICING_KEY } from "~/server/pricing-store";
-import { fakeKv, partial } from "../helpers/doubles";
+import { partial } from "../helpers/doubles";
 import { readJson } from "../helpers/json";
 import type { TestRuntime } from "../helpers/runtime";
 import type { JsonObject } from "../helpers/json";
+import {
+	DatabaseSync,
+	sqliteD1,
+	type SqliteDatabase,
+} from "../helpers/sqlite-d1";
 
-let store: Map<string, string>;
+let sql: SqliteDatabase;
 let failing: boolean;
 
-const kv = () =>
-	fakeKv({
-		get: async (key: string) => {
-			if (failing) throw new Error("KV is down");
+const db = (): D1Database => {
+	const real = sqliteD1(sql);
 
-			return store.get(key) ?? null;
-		},
-		put: async (key: string, value: string) => {
-			if (failing) throw new Error("KV is down");
-			store.set(key, value);
+	if (!failing) return real;
+
+	return partial<D1Database>({
+		prepare: () => {
+			throw new Error("D1 is down");
 		},
 	});
+};
 
 function post(
 	body: JsonObject,
@@ -41,14 +45,26 @@ function post(
 			locals: {
 				owner: owner ? { email: "owner@example.com" } : undefined,
 				runtime: partial<TestRuntime>({
-					env: partial<TestRuntime["env"]>(bound ? { RESUME_STORE: kv() } : {}),
+					env: partial<TestRuntime["env"]>(bound ? { MUSIC_DB: db() } : {}),
 				}),
 			},
 		}),
 	);
 }
 
-const stored = () => JSON.parse(store.get(PRICING_KEY) ?? "null");
+const stored = () => {
+	const row = sql
+		.prepare("SELECT record_json FROM owner_pricing WHERE id=1")
+		.get();
+
+	return row ? JSON.parse(String(row.record_json)) : null;
+};
+
+const rowCount = () => {
+	const row = sql.prepare("SELECT COUNT(*) AS n FROM owner_pricing").get();
+
+	return Number(row?.n ?? 0);
+};
 
 const research = {
 	researchedOn: "2026-11-15",
@@ -66,7 +82,8 @@ const research = {
 };
 
 beforeEach(() => {
-	store = new Map();
+	sql = new DatabaseSync(":memory:");
+	sql.exec(readFileSync("db/music.sql", "utf8"));
 	failing = false;
 });
 
@@ -83,7 +100,7 @@ describe("the owner's pricing route", () => {
 		);
 
 		expect(response.status).toBe(403);
-		expect(store.size).toBe(0);
+		expect(rowCount()).toBe(0);
 	});
 
 	it("saves the day value and contingency, then the research, each as the next version", async () => {
@@ -185,7 +202,7 @@ describe("the owner's pricing route", () => {
 			ok: false,
 			error: expect.any(String),
 		});
-		expect(store.size).toBe(0);
+		expect(rowCount()).toBe(0);
 	});
 
 	it("answers 503 without the store, and 500 with its fixed sentence when the store fails", async () => {

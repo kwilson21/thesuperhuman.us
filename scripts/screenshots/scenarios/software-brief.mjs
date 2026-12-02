@@ -153,7 +153,9 @@ export default {
 						})
 						.catch((error) => ({ lastError: String(error) }));
 
-					const endpoints = requests.map(({ request, ...item }) => item);
+					const endpoints = requests.map(
+						({ request: _request, ...item }) => item,
+					);
 
 					const pass = endpoints
 						.filter((item) => item.path.endsWith("/pass"))

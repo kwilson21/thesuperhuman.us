@@ -386,7 +386,7 @@ async function checkLargeText(browser, width) {
 					// A dash is a line-break opportunity. Each piece runs up to and including its dash,
 					// so a break right after a dash is not a split, but a break inside a piece is.
 					for (const piece of word[0].matchAll(
-						/[^\-\u2010-\u2015]*[\-\u2010-\u2015]+|[^\-\u2010-\u2015]+/g,
+						/[^-\u2010-\u2015]*[-\u2010-\u2015]+|[^-\u2010-\u2015]+/g,
 					)) {
 						const start = word.index + piece.index;
 						const range = document.createRange();

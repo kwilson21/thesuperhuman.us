@@ -40,7 +40,7 @@ function currentSiteHref(value: RawValue): string | null {
 
 // bareHost: dots split the host labels, so it runs in linear time; '@' is excluded, so an email address is not a host.
 const bareHost =
-	/^(\/\/)?([^\s\/:?#.@]+(\.[^\s\/:?#.@]+)+\.?|localhost)(:\d+)?([\/?#]\S*)?$/i;
+	/^(\/\/)?([^\s/:?#.@]+(\.[^\s/:?#.@]+)+\.?|localhost)(:\d+)?([/?#]\S*)?$/i;
 
 // Four cases, in order. A link that starts with http:// or https:// but isn't accepted as a link
 // (it doesn't parse, or has a space, username or password) is told to check the link or leave it

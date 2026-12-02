@@ -17,6 +17,8 @@ import {
 	isStripeProviderFailure,
 	stripeAvailable,
 } from "~/lib/stripe-invoicing";
+import { readJsonWithin } from "~/server/bounded-body";
+import { classifyFailure, logUnexpected } from "~/server/failure";
 
 export const prerender = false;
 
@@ -57,15 +59,11 @@ export const POST: APIRoute = async ({ params, request, locals }) => {
 	const db = locals.runtime.env.MUSIC_DB;
 
 	if (!db || !params.id) return Response.json({ ok: false }, { status: 503 });
-	let body: unknown;
+	const read = await readJsonWithin(request, 8192);
 
-	try {
-		body = await request.json();
-	} catch {
-		return Response.json({ ok: false }, { status: 400 });
-	}
+	if (!read.ok) return Response.json({ ok: false }, { status: read.status });
 
-	const parsed = commandSchema.safeParse(body);
+	const parsed = commandSchema.safeParse(read.value);
 
 	if (!parsed.success) return Response.json({ ok: false }, { status: 400 });
 	const requestRecord = await getOwnerRequest(db, params.id);
@@ -200,13 +198,23 @@ export const POST: APIRoute = async ({ params, request, locals }) => {
 			{ headers },
 		);
 	} catch (error) {
-		return Response.json(
-			{ ok: false },
-			{
-				status:
-					error instanceof Error && isStripeProviderFailure(error) ? 502 : 409,
-				headers,
-			},
-		);
+		if (error instanceof Error && isStripeProviderFailure(error)) {
+			return Response.json({ ok: false }, { status: 502, headers });
+		}
+
+		const isDomainConflict =
+			classifyFailure(error).kind === "stale" ||
+			(error instanceof Error &&
+				/^(?:Invalid |Request not found\.|Payment |Invoice |Only a void |This payment |The booking )/.test(
+					error.message,
+				));
+
+		if (isDomainConflict) {
+			return Response.json({ ok: false }, { status: 409, headers });
+		}
+
+		logUnexpected("/api/owner/requests/[id]/payment", error);
+
+		return Response.json({ ok: false }, { status: 500, headers });
 	}
 };

@@ -1,6 +1,7 @@
 // The market refresh (docs/plans/2026-11-market-refresh.md): when a search is due, which figures stand, the proposal they
 // make, the live search and reader as the code calls them, and the daily run end to end over a memory KV. Every figure
 // here is made up; the owner's research is never in the repository.
+import { readFileSync } from "node:fs";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -47,8 +48,9 @@ import {
 	useProposal,
 	workOf,
 } from "~/server/rules/market-refresh";
-import { ResumeStore } from "~/server/services";
-import { fakeKv, partial } from "../helpers/doubles";
+import { MusicDb } from "~/server/services";
+import { partial } from "../helpers/doubles";
+import { DatabaseSync, sqliteD1 } from "../helpers/sqlite-d1";
 
 const NOW = "2026-11-23T07:23:00.000Z";
 
@@ -748,27 +750,82 @@ describe("the live reader", () => {
 
 // ---- The daily run -----------------------------------------------------------------------------------------------
 
-/** A KV namespace in memory, with the members the refresh calls. */
-function memoryKv(initial: Record<string, string> = {}) {
-	const store = new Map(Object.entries(initial));
+/** An in-memory SQLite D1 store seeded from the test's key-value fixture shape, with a Map-like reader for assertions. */
+function memoryDb(initial: Record<string, string> = {}) {
+	const sql = new DatabaseSync(":memory:");
+	sql.exec(readFileSync("db/music.sql", "utf8"));
 
-	const kv = fakeKv({
-		get: async (key: string) => store.get(key) ?? null,
-		put: async (key: string, value: string) => {
-			store.set(key, value);
-		},
-		delete: async (key: string) => {
-			store.delete(key);
-		},
-		list: async ({ prefix }: { prefix: string }) => ({
-			keys: [...store.keys()].flatMap((name) =>
-				name.startsWith(prefix) ? [{ name }] : [],
-			),
-			list_complete: true,
-		}),
-	});
+	const applyEntry = (key: string, value: string) => {
+		if (key === PRICING_KEY) {
+			const parsed = JSON.parse(value);
+			const version = Number(parsed?.version ?? 1);
+			const updatedAt = String(parsed?.updatedAt ?? NOW);
 
-	return { kv, store };
+			sql
+				.prepare(
+					"INSERT OR REPLACE INTO owner_pricing(id,version,record_json,updated_at) VALUES (1,?,?,?)",
+				)
+				.run(version, value, updatedAt);
+		} else if (key === ASK_KEY) {
+			sql
+				.prepare(
+					"INSERT INTO owner_market_refresh_state(id,asked_at) VALUES (1,?) ON CONFLICT(id) DO UPDATE SET asked_at=excluded.asked_at",
+				)
+				.run(value);
+		} else if (key === LAST_KEY) {
+			sql
+				.prepare(
+					"INSERT INTO owner_market_refresh_state(id,last_run_json) VALUES (1,?) ON CONFLICT(id) DO UPDATE SET last_run_json=excluded.last_run_json",
+				)
+				.run(value);
+		} else if (key.startsWith(PROPOSAL_PREFIX)) {
+			const id = key.slice(PROPOSAL_PREFIX.length);
+
+			sql
+				.prepare(
+					"INSERT OR REPLACE INTO owner_market_proposals(id,proposal_json,created_at) VALUES (?,?,?)",
+				)
+				.run(id, value, NOW);
+		}
+	};
+
+	for (const [key, value] of Object.entries(initial)) applyEntry(key, value);
+
+	const snapshot = () => {
+		const map = new Map<string, string>();
+
+		const pricingRow = sql
+			.prepare("SELECT record_json FROM owner_pricing WHERE id=1")
+			.get();
+
+		if (pricingRow) map.set(PRICING_KEY, String(pricingRow.record_json));
+
+		const stateRow = sql
+			.prepare(
+				"SELECT asked_at,last_run_json FROM owner_market_refresh_state WHERE id=1",
+			)
+			.get();
+
+		if (stateRow?.asked_at) map.set(ASK_KEY, String(stateRow.asked_at));
+
+		if (stateRow?.last_run_json)
+			map.set(LAST_KEY, String(stateRow.last_run_json));
+
+		const proposals = sql
+			.prepare("SELECT id,proposal_json FROM owner_market_proposals")
+			.all();
+
+		for (const row of proposals)
+			map.set(`${PROPOSAL_PREFIX}${String(row.id)}`, String(row.proposal_json));
+
+		return map;
+	};
+
+	const mutator = {
+		set: (key: string, value: string) => applyEntry(key, value),
+	};
+
+	return { db: sqliteD1(sql), snapshot, mutator };
 }
 
 const pricingWith = (market: MarketReference | null) =>
@@ -790,16 +847,16 @@ function run(
 		work: string,
 		results: readonly SearchResult[],
 	) => Effect.Effect<Reading | null, MarketReaderFailed>,
-	during?: (store: Map<string, string>) => void,
+	during?: (store: { set: (key: string, value: string) => void }) => void,
 ) {
-	const { kv, store } = memoryKv(initial);
+	const { db, snapshot, mutator } = memoryDb(initial);
 	let pending = during;
 
-	const services = Context.make(ResumeStore, kv).pipe(
+	const services = Context.make(MusicDb, db).pipe(
 		Context.add(MarketSearch, {
 			search: (query: string) => {
 				// Something the owner does while the run is going (an ask), once.
-				pending?.(store);
+				pending?.(mutator);
 				pending = undefined;
 
 				return search(query);
@@ -812,7 +869,7 @@ function run(
 		refreshMarket({ now: NOW, hasKey: true }).pipe(
 			Effect.provideContext(services),
 		),
-	).then((outcome) => ({ outcome, store }));
+	).then((outcome) => ({ outcome, store: snapshot() }));
 }
 
 const pages = [
@@ -934,6 +991,7 @@ describe("the daily run", () => {
 		expect(JSON.parse(store.get(LAST_KEY) ?? "{}")).toEqual({
 			at: NOW,
 			result: "failed",
+			reason: "search",
 			status: 401,
 		});
 		expect(store.has(ASK_KEY)).toBe(false);
@@ -983,6 +1041,11 @@ describe("the daily run", () => {
 		);
 
 		expect(failed.outcome).toBe("failed");
+		expect(JSON.parse(failed.store.get(LAST_KEY) ?? "{}")).toEqual({
+			at: NOW,
+			result: "failed",
+			reason: "reader",
+		});
 		expect(failed.store.has(ASK_KEY)).toBe(false);
 
 		const quiet = await run(

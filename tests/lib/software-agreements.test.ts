@@ -3521,7 +3521,7 @@ it.each([
 		);
 
 		const { jurisdiction, ...rest } = client;
-		const { portfolio: unused, naming: unusedNaming, ...fields } = rest;
+		const { portfolio: _unused, naming: _unusedNaming, ...fields } = rest;
 
 		const result = resolveClientDetails(
 			{ ...fields, state: jurisdiction, portfolio_choice: choice },
@@ -3611,7 +3611,12 @@ it("retains both verbatim statements and verification method in signatures and c
 it("rejects signing stale reviewed documents after autosaved details change", async () => {
 	const { resolveClientDetails } = await import("~/lib/agreement-draft-fields");
 
-	const { jurisdiction, portfolio, naming, ...rest } = client;
+	const {
+		jurisdiction,
+		portfolio: _portfolio,
+		naming: _naming,
+		...rest
+	} = client;
 
 	const input = {
 		...rest,
@@ -3678,7 +3683,12 @@ it("returns field-linked validation messages without raw schema output", async (
 it("retires the redundant draft after saving immutable signatures", async () => {
 	const { resolveClientDetails } = await import("~/lib/agreement-draft-fields");
 
-	const { jurisdiction, portfolio, naming, ...rest } = client;
+	const {
+		jurisdiction,
+		portfolio: _portfolio,
+		naming: _naming,
+		...rest
+	} = client;
 
 	const input = {
 			...rest,
@@ -3804,7 +3814,12 @@ it.each([
 			"~/lib/agreement-draft-fields"
 		);
 
-		const { jurisdiction, portfolio, naming, ...rest } = client;
+		const {
+			jurisdiction,
+			portfolio: _portfolio,
+			naming: _naming,
+			...rest
+		} = client;
 
 		const values = {
 			...rest,

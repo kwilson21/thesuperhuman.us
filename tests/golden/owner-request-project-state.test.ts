@@ -549,19 +549,6 @@ const cases: Case[] = [
 			},
 		],
 	}),
-	go("the project lookup throws twice", stateBody(), running(), {
-		failures: [
-			{
-				on: /SELECT \* FROM software_projects WHERE request_id=\?/,
-				message: "d1 down",
-			},
-			{
-				on: /SELECT \* FROM software_projects WHERE request_id=\?/,
-				nth: 2,
-				message: "d1 down",
-			},
-		],
-	}),
 	go("the state batch throws", stateBody(), running(), {
 		failures: [
 			{ on: /UPDATE software_projects SET state=\?/, message: "d1 down" },

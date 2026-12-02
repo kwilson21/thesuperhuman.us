@@ -1,17 +1,43 @@
 import type { APIRoute } from "astro";
 import { z } from "astro/zod";
 import { offerSendingMessage } from "~/lib/software-offers";
+import { raisedByJsonGuard } from "~/server/guarded-save";
 import {
 	changeOwnerRequest,
 	projectStartedMessage,
 	projectIncompleteMessage,
 	signedAgreementPendingMessage,
 } from "~/lib/owner-requests";
+import { logUnexpected } from "~/server/failure";
+import { readJsonWithin } from "~/server/bounded-body";
 
 export const prerender = false;
 
 /** A failed owner request action; message is set only for the known conflict messages. */
 type RequestFailure = { ok: false; message?: string };
+
+const openDepositMessage =
+	"Void the open deposit invoice in Stripe first, then send the new offer.";
+
+const knownConflictMessages = new Set([
+	"Request changed while it was being updated.",
+	"Invalid request transition.",
+	"Invalid request actor.",
+	"Private note is too long.",
+	offerSendingMessage,
+	projectStartedMessage,
+	projectIncompleteMessage,
+	signedAgreementPendingMessage,
+	openDepositMessage,
+]);
+
+const surfacedConflictMessages = new Set([
+	offerSendingMessage,
+	projectStartedMessage,
+	projectIncompleteMessage,
+	signedAgreementPendingMessage,
+	openDepositMessage,
+]);
 
 const commandSchema = z.discriminatedUnion("action", [
 	z.object({
@@ -30,15 +56,12 @@ export const POST: APIRoute = async ({ params, request, locals }) => {
 
 	if (!locals.runtime.env.MUSIC_DB || !params.id)
 		return Response.json({ ok: false }, { status: 503 });
-	let body: unknown;
 
-	try {
-		body = await request.json();
-	} catch {
-		return Response.json({ ok: false }, { status: 400 });
-	}
+	const read = await readJsonWithin(request, 8192);
 
-	const parsed = commandSchema.safeParse(body);
+	if (!read.ok) return Response.json({ ok: false }, { status: read.status });
+
+	const parsed = commandSchema.safeParse(read.value);
 
 	if (!parsed.success) return Response.json({ ok: false }, { status: 400 });
 
@@ -54,20 +77,33 @@ export const POST: APIRoute = async ({ params, request, locals }) => {
 		);
 	} catch (error) {
 		const message = error instanceof Error ? error.message : "";
-		const status = message === "Request not found." ? 404 : 409;
-		const failure: RequestFailure = { ok: false };
+
+		if (message === "Request not found.") {
+			return Response.json(
+				{ ok: false },
+				{ status: 404, headers: { "cache-control": "private, no-store" } },
+			);
+		}
 
 		if (
-			message === offerSendingMessage ||
-			message === projectStartedMessage ||
-			message === projectIncompleteMessage ||
-			message === signedAgreementPendingMessage
-		)
-			failure.message = message;
+			knownConflictMessages.has(message) ||
+			(error instanceof Error && raisedByJsonGuard(error))
+		) {
+			const failure: RequestFailure = { ok: false };
 
-		return Response.json(failure, {
-			status,
-			headers: { "cache-control": "private, no-store" },
-		});
+			if (surfacedConflictMessages.has(message)) failure.message = message;
+
+			return Response.json(failure, {
+				status: 409,
+				headers: { "cache-control": "private, no-store" },
+			});
+		}
+
+		logUnexpected("POST /api/owner/requests/[id]", error);
+
+		return Response.json(
+			{ ok: false },
+			{ status: 500, headers: { "cache-control": "private, no-store" } },
+		);
 	}
 };

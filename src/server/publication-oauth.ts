@@ -11,6 +11,7 @@ import {
 	type LoginEnv,
 } from "../lib/publication/oauth-login";
 import { publicationMcp } from "../lib/publication/mcp";
+import { checkRateLimit } from "../lib/rate-limit";
 import { readBounded } from "./bounded-body";
 import { keyBoundedKv } from "./publication-kv";
 import { publicationTools } from "./publication-mcp";
@@ -22,6 +23,8 @@ import {
 	scopeFor,
 	signedInOwner,
 } from "./rules/publication-access";
+import { isText } from "~/lib/type-guards";
+import { allowedRedirectOrigin } from "./rules/publication-login";
 import { runRoute } from "./run";
 
 const paths = new Set([
@@ -128,6 +131,26 @@ const provide = (
 				authorizeEndpoint: publicationBase + "/authorize",
 				tokenEndpoint: publicationBase + "/token",
 				clientRegistrationEndpoint: publicationBase + "/register",
+				clientRegistrationTTL: 2592000,
+				clientRegistrationCallback: ({ clientMetadata }) => {
+					const raw = clientMetadata.redirect_uris;
+
+					if (
+						!Array.isArray(raw) ||
+						raw.length === 0 ||
+						raw.length > 10 ||
+						raw.some(
+							(uri) => !isText(uri) || allowedRedirectOrigin(uri) === null,
+						)
+					) {
+						return {
+							code: "invalid_redirect_uri",
+							description:
+								"Redirect URIs must use https or loopback http without credentials or fragments.",
+							status: 400,
+						};
+					}
+				},
 				scopesSupported: scopes,
 				accessTokenTTL: 3600,
 				refreshTokenTTL: 2592000,
@@ -185,6 +208,32 @@ export const publicationOAuthRoute: APIRoute = async ({ request, locals }) => {
 			status: 503,
 			headers,
 		});
+	}
+
+	if (
+		url.pathname === publicationBase + "/register" &&
+		request.method === "POST" &&
+		env.RATE_LIMIT
+	) {
+		const ip = request.headers.get("cf-connecting-ip") ?? "unknown";
+
+		const ipLimit = await checkRateLimit(
+			env.RATE_LIMIT,
+			ip,
+			"rl:oauth-reg:",
+			10,
+		);
+
+		const siteLimit = ipLimit.allowed
+			? await checkRateLimit(env.RATE_LIMIT, "site", "rl:oauth-reg-site:", 50)
+			: ipLimit;
+
+		if (!siteLimit.allowed) {
+			return new Response("Too many registration attempts.", {
+				status: 429,
+				headers,
+			});
+		}
 	}
 
 	return runRoute(
