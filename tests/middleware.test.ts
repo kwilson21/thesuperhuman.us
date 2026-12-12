@@ -730,3 +730,45 @@ describe("middleware.onRequest with the real owner check", () => {
 		expect(next).toHaveBeenCalledOnce();
 	});
 });
+
+describe("main-to-audio 301 isolation redirects", () => {
+	it("permanently redirects thesuperhuman.us/audio* and /music* to audio.thesuperhuman.us", async () => {
+		const next = vi.fn(async () => new Response("ok"));
+
+		for (const [url, expected] of [
+			["https://thesuperhuman.us/audio", "https://audio.thesuperhuman.us/"],
+			["https://thesuperhuman.us/audio/", "https://audio.thesuperhuman.us/"],
+			[
+				"https://thesuperhuman.us/audio/releases?utm_source=x",
+				"https://audio.thesuperhuman.us/releases?utm_source=x",
+			],
+			[
+				"https://www.thesuperhuman.us/music/old-news",
+				"https://audio.thesuperhuman.us/music/old-news",
+			],
+		] as const) {
+			const ctx = makeContext(url);
+			const res = await run(ctx, next);
+			expect(res.status, url).toBe(301);
+			expect(res.headers.get("location"), url).toBe(expected);
+			expectSecurityHeaders(res);
+		}
+
+		expect(next).not.toHaveBeenCalled();
+	});
+
+	it("leaves media file endpoints, local QA hosts, workers.dev, and /api/* untouched", async () => {
+		for (const url of [
+			"https://thesuperhuman.us/audio/file/hero.mp3",
+			"https://thesuperhuman.us/music/file/id/master",
+			"http://localhost:4321/audio/releases",
+			"https://preview.example.workers.dev/audio",
+			"https://thesuperhuman.us/api/audio-intake",
+		]) {
+			const next = vi.fn(async () => new Response("ok"));
+			const ctx = makeContext(url);
+			const res = await run(ctx, next);
+			expect(res.status, url).toBe(200);
+		}
+	});
+});

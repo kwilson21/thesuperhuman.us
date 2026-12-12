@@ -1,0 +1,128 @@
+---
+export const prerender = false;
+
+import BaseLayout from "~/layouts/BaseLayout.astro";
+import Footer from "~/components/Footer.astro";
+import tallyTransactions from "~/assets/projects/tally/transactions-demo-2026-09-26.webp";
+import { tallyStory } from "~/data/projects";
+
+const pillars = [
+	{
+		number: "01",
+		title: "Product clarity & real-component design review",
+		body: "Every screen centers on one plain question: how much can a household still spend this month? Instead of reviewing static mockups, I instituted a component catalog that renders Tally’s real UI components against sample data, paired with automated design-token checks and reversible side-by-side proposals.",
+	},
+	{
+		number: "02",
+		title: "Human-in-the-loop AI boundaries",
+		body: "Tally draws a strict boundary: AI suggests, deterministic code handles the budget math, and people keep the final say. Automated classification runs only above a confidence threshold, never overrides a person or merchant rule, and can be switched off at any time without disrupting manual rules.",
+	},
+	{
+		number: "03",
+		title: "Isolated public demo safeguard",
+		body: "Visitors can test Tally immediately without local setup because the public demo runs the same application code against its own isolated database and fictional household data. At my direction, its nightly reset script explicitly checks for bank credentials and refuses to execute if any are found.",
+	},
+];
+---
+<BaseLayout
+  title="Tally · Projects · Kazon Wilson"
+  description="Case study for Tally: personal budgeting with monthly safe-to-spend tracking, real-component design review, human-in-the-loop AI boundaries, and an isolated public demo."
+>
+  <article class="site-shell primary-page case-study">
+    <header class="case-header">
+      <p class="case-back"><a class="site-link" href="/projects"><span aria-hidden="true">←</span> Projects</a></p>
+      <h1 class="page-title">Tally</h1>
+      <p class="page-lede">{tallyStory.subtitle}</p>
+      <p class="project-status">{tallyStory.status}</p>
+      <div class="site-links case-actions">
+        <a class="site-button" href="https://tally-demo.thesuperhuman.us">Try live demo <span aria-hidden="true">↗</span></a>
+        <a class="site-button site-button-outline" href="https://github.com/kwilson21/tally">View on GitHub <span aria-hidden="true">↗</span></a>
+      </div>
+    </header>
+
+    <figure class="case-media">
+      <img
+        src={tallyTransactions.src}
+        width={tallyTransactions.width}
+        height={tallyTransactions.height}
+        alt="Tally Transactions screen running on fictional demo household data."
+        loading="eager"
+        fetchpriority="high"
+      />
+      <figcaption>Tally Transactions screen on fictional demo household data.</figcaption>
+    </figure>
+
+    <section class="site-section" aria-labelledby="pillars-title">
+      <div class="site-section-heading">
+        <h2 id="pillars-title">Product & engineering leadership</h2>
+      </div>
+      <ol class="pillars-list" role="list">
+        {pillars.map((pillar) => (
+          <li>
+            <span class="pillar-num" aria-hidden="true">{pillar.number}</span>
+            <h3>{pillar.title}</h3>
+            <p>{pillar.body}</p>
+          </li>
+        ))}
+      </ol>
+    </section>
+  </article>
+  <Footer slot="footer" />
+</BaseLayout>
+<style>
+  .case-study { padding-bottom: 1rem; }
+  .case-header { max-width: 48rem; }
+  .case-back { margin-bottom: 1.5rem; }
+  .case-header .project-status { margin-block: 1.25rem 1.5rem; }
+  .case-actions { gap: .85rem 1.25rem; }
+  .case-media { margin-top: clamp(2rem, 4vw, 3rem); }
+  .case-media img {
+    display: block;
+    width: 100%;
+    height: auto;
+    border: 1px solid var(--rule);
+    border-radius: 3px;
+  }
+  .case-media figcaption {
+    margin-top: .75rem;
+    font-size: .85rem;
+    color: var(--muted);
+  }
+  .pillars-list {
+    list-style: none;
+    padding: 0;
+    margin: 0;
+    border-bottom: 1px solid var(--rule);
+  }
+  .pillars-list li {
+    display: grid;
+    grid-template-columns: 3rem minmax(0, 1fr);
+    column-gap: 1.25rem;
+    padding-block: 1.75rem;
+    border-top: 1px solid var(--rule);
+  }
+  .pillar-num {
+    grid-row: 1 / span 2;
+    font-size: 1rem;
+    letter-spacing: var(--tracking-eyebrow);
+    color: var(--accent);
+    padding-top: .25rem;
+  }
+  .pillars-list h3 {
+    grid-column: 2;
+    font-size: clamp(1.35rem, 2.2vw, 1.75rem);
+    line-height: 1.2;
+    margin: 0 0 .5rem;
+  }
+  .pillars-list p {
+    grid-column: 2;
+    max-width: var(--measure-prose);
+    color: var(--muted);
+    font-size: 1.05rem;
+    line-height: 1.6;
+    margin: 0;
+  }
+  @media (max-width: 600px) {
+    .pillars-list li { grid-template-columns: 2.25rem minmax(0, 1fr); column-gap: .85rem; padding-block: 1.35rem; }
+  }
+</style>

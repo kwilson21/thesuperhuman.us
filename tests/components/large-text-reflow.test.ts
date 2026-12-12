@@ -49,7 +49,7 @@ it("breaks long words only as a last resort in the diagram and timeline text", (
 	expect(diagram).not.toContain("overflow-wrap: anywhere");
 });
 
-it("caps the large button's side padding by the viewport, not by a query", () => {
+it("keeps generous side padding on the mobile closing panel without fixed sticky overlays", () => {
 	expect(global).toMatch(
 		/\.site-button-large \{[^}]*padding-inline: min\(1\.75rem, 8\.75vw\);/,
 	);
@@ -60,11 +60,11 @@ it("caps the large button's side padding by the viewport, not by a query", () =>
 	expect(footer).not.toContain("@container");
 });
 
-it("lets the closing panel's Get in touch button wrap its label, scoped to the footer", () => {
+it("lets the closing panel's Get in touch button wrap its label", () => {
 	expect(footer).toMatch(
 		/\.closing-panel \.site-button-large \{[^}]*white-space: normal;[^}]*text-align: center;/,
 	);
-	expect(footer).not.toContain(".pinned-contact .site-button-large {");
+	expect(footer).not.toContain("pinned-contact");
 });
 
 it("keeps the global button rule and its 380px query unchanged, so other buttons do not wrap", () => {

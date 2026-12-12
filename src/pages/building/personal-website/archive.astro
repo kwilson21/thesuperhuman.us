@@ -1,30 +1,5 @@
 ---
 export const prerender = false;
 
-import ProjectLayout from "~/layouts/ProjectLayout.astro";
-import ProjectUpdates from "~/components/ProjectUpdates.astro";
-import { websiteFeed } from "~/server/publication-feed";
-import {
-	websiteStory,
-	websiteMilestones,
-} from "~/data/project-stories/personal-website";
-
-const feed = await websiteFeed(Astro.locals.runtime.env, "personal-website");
-
-Astro.response.headers.set("Cache-Control", "no-store");
+return Astro.redirect("/projects", 301);
 ---
-<ProjectLayout
-  title={websiteStory.title}
-  subtitle="Earlier updates to the site, newest first."
-  description="Browse earlier changes to layout, listening and release pages."
-  status={websiteStory.status}
-  journalHref="/building/personal-website#personal-website-updates-title"
-  pageTitle={`${websiteStory.title} · Archive · Kazon Wilson`}
-  crumbHref="/building/personal-website"
->
-  <ProjectUpdates feed={feed} projectId="personal-website" title="Archive" milestones={websiteMilestones} view="archive" />
-  <p class="journal-crosslink"><a class="site-link" href="/building/personal-website/story">View project story <span aria-hidden="true">→</span></a></p>
-</ProjectLayout>
-<style>
-  .journal-crosslink { margin-top: 1rem; }
-</style>

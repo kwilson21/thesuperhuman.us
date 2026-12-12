@@ -14,7 +14,6 @@ const NAME = "legacyBindingsOrDefect";
 
 export const ALLOWED = [
 	"src/pages/api/contact.ts",
-	"src/pages/api/resume-request.ts",
 	"src/pages/owner/resume-approve.ts",
 ];
 

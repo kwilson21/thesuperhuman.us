@@ -261,19 +261,12 @@ describe("entries needing notes", () => {
 			"site-backdated",
 		]);
 	});
-	it("lists only website entries that exist, and dates the start plainly", () => {
+	it("lists active tracked projects in publicist/config.json", () => {
 		const config = JSON.parse(readFileSync("publicist/config.json", "utf8"));
-		const website = config.projects["personal-website"];
-		expect(website).toMatchObject({
-			repo: "kwilson21/thesuperhuman.us",
-			notesSince: "2026-09-27",
+		expect(config.projects).not.toHaveProperty("personal-website");
+		expect(config.projects.tally).toMatchObject({
+			repo: "kwilson21/tally",
 		});
-		expect(website.notesSince).toMatch(/^\d{4}-\d{2}-\d{2}$/);
-		const ids = entryIds(readFileSync(website.data, "utf8"));
-		expect(website.preexisting).toHaveLength(17);
-		expect(
-			website.preexisting.filter((id: string) => !ids.includes(id)),
-		).toEqual([]);
 	});
 });
 
@@ -366,7 +359,7 @@ describe("gate runner", () => {
 		expect(result.status).toBe(0);
 		expect(result.stdout).toContain("0 entries checked");
 	});
-	it("asks for a note on a new website entry, even one dated before the website joined", () => {
+	it("passes when personal-website story file is absent from active config", () => {
 		const result = run(
 			fixture(
 				null,
@@ -375,8 +368,7 @@ describe("gate runner", () => {
 			{ CI: "true" },
 		);
 
-		expect(result.status).toBe(1);
-		expect(result.stderr).toContain("PUBLICIST_PRIVATE_TOKEN is not set");
+		expect(result.status).toBe(0);
 	});
 	it("warns instead of failing on a local build without the token", () => {
 		const result = run(

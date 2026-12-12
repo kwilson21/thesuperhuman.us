@@ -4,33 +4,19 @@ import { readFileSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { pathToFileURL } from "node:url";
 import { build } from "esbuild";
-import { parse, serialize } from "parse5";
 import { transform } from "@astrojs/compiler";
 import { experimental_AstroContainer as AstroContainer } from "astro/container";
 import { beforeAll, afterAll, expect, it, vi } from "vitest";
 import { hashOfferToken, type OfferTerms } from "~/lib/software-offers";
 import { agreementValues, parseAgreementDetails } from "~/lib/agreement-fields";
 import { projectToday } from "~/lib/project-dates";
-import { double, fakeD1 } from "../helpers/doubles";
 import { fakeLocals } from "../helpers/runtime";
 import { sqliteD1 } from "../helpers/sqlite-d1";
-import {
-	attrOf,
-	elementWithAttr,
-	findElement,
-	findElements,
-	isElement,
-	childrenOf,
-	hasAttr,
-	textOf,
-} from "../helpers/html";
 
 const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite");
 
 /** A compiled Astro page or component, as the container renders it. */
 type Component = Parameters<AstroContainer["renderToResponse"]>[0];
-
-let start: Component, privacy: Component;
 
 let linkLanding: Component,
 	archiveLanding: Component,
@@ -72,8 +58,6 @@ beforeAll(async () => {
 	directory = await mkdtemp(resolve(".software-render-"));
 	await build({
 		entryPoints: {
-			privacy: "src/pages/privacy.astro",
-			start: "src/pages/software/start.astro",
 			linkLanding: "src/pages/offer/[token]/verify.astro",
 			archiveLanding: "src/pages/agreements/verify.astro",
 			agreements: "src/pages/owner/agreements.astro",
@@ -153,9 +137,7 @@ beforeAll(async () => {
 			)
 		).default;
 
-		if (file.startsWith("privacy")) privacy = compiled;
-		else if (file.startsWith("start")) start = compiled;
-		else if (file.startsWith("linkLanding")) linkLanding = compiled;
+		if (file.startsWith("linkLanding")) linkLanding = compiled;
 		else if (file.startsWith("archiveLanding")) archiveLanding = compiled;
 		else if (file.startsWith("agreements")) agreements = compiled;
 		else if (file.startsWith("signPage")) signPage = compiled;
@@ -3339,145 +3321,6 @@ it("renders scanner-safe agreement and archive landings with exact copy", async 
 	}
 });
 
-it("renders the approved receipt and keeps booking reassurance only on the send step", async () => {
-	const container = await AstroContainer.create();
-
-	const html = await container.renderToString(start, {
-		request: new Request("https://thesuperhuman.us/software/start"),
-		locals: fakeLocals({
-			PUBLIC_TURNSTILE_SITE_KEY: "test",
-			MUSIC_DB: fakeD1({}),
-			TURNSTILE_SECRET_KEY: "test",
-			RATE_LIMIT: double<KVNamespace>({}),
-		}),
-	});
-
-	for (const copy of [
-		"Project brief · sent",
-		"Your brief is in.",
-		"I reply with a fixed-price first milestone, or a question or two.",
-		"If it looks right, you sign the agreement online. It takes about two minutes.",
-		"Work starts, and you follow it on your own private project page.",
-	])
-		expect(html).toContain(copy);
-	expect(html).not.toContain("Software brief · sent");
-	expect(html).not.toMatch(/data-print|Print or save|Not provided/);
-	expect(html.match(/No booking or payment at this stage\./g)).toHaveLength(1);
-	const receipt = parse(html);
-
-	const steps = findElement(receipt, (element) =>
-		(attrOf(element, "class") ?? "").split(" ").includes("intake-next-steps"),
-	);
-
-	expect(steps?.tagName).toBe("ol");
-
-	const items = (steps ? childrenOf(steps) : []).filter(
-		(node) => node.nodeName === "li",
-	);
-
-	expect(items).toHaveLength(3);
-	expect(
-		items.filter((node) => hasAttr(node, "data-receipt-first-step")),
-	).toHaveLength(1);
-	expect(await readFile("src/styles/audio-intake.css", "utf8")).toMatch(
-		/\.intake-next-steps\s*\{[^}]*list-style:\s*decimal\s*[;}]/,
-	);
-});
-
-it("renders the project brief start page with named paths, website screens and the old idea link", async () => {
-	const container = await AstroContainer.create();
-
-	const render = (query: string) =>
-		container.renderToString(start, {
-			request: new Request(`https://thesuperhuman.us/software/start${query}`),
-			locals: fakeLocals({}),
-		});
-
-	const pathRadios = (html: string) =>
-		findElements(
-			parse(html),
-			(element) =>
-				element.tagName === "input" && attrOf(element, "name") === "path",
-		).map((element) => ({
-			value: attrOf(element, "value"),
-			checked: hasAttr(element, "checked"),
-		}));
-
-	const progress = (html: string): { hidden: boolean; label: string }[] =>
-		childrenOf(elementWithAttr(parse(html), "data-intake-progress"))
-			.filter((node) => node.nodeName === "li")
-			.map((item) => ({
-				hidden: hasAttr(item, "hidden"),
-				label: textOf(item),
-			}));
-
-	const steps = (html: string) =>
-		findElements(
-			parse(html),
-			(element) =>
-				element.tagName === "section" && hasAttr(element, "data-step"),
-		).map((element) => attrOf(element, "data-step"));
-
-	const first = await render("");
-	expect(first).toContain("Start a project · Kazon Wilson");
-	expect(first).toContain(
-		"Share a short project brief for Kazon Wilson to review.",
-	);
-	expect(first).toContain("Back to Work with me");
-	expect(first).not.toContain("Back to Software");
-	expect(first).toContain("data-brief-kicker>Project brief</p>");
-
-	for (const copy of [
-		"A site people can read on a phone and act on.",
-		"An app people open in a browser, on a phone or a computer.",
-		"A tool that takes manual steps out of a task your team repeats.",
-		"Not sure which? Pick the closest. I’ll suggest the right fit when I reply.",
-	])
-		expect(first).toContain(copy);
-	expect(pathRadios(first)).toEqual([
-		{ value: "website", checked: false },
-		{ value: "webapp", checked: false },
-		{ value: "workflow", checked: false },
-	]);
-	expect(progress(first).filter((item) => !item.hidden)).toHaveLength(7);
-	expect(progress(first)[0].label).toBe("Question 1 of 7");
-	expect(steps(first)).toEqual(["0", "1", "2", "3", "4", "5", "6", "7", "8"]);
-	expect(first).toContain("What do you have today?");
-	expect(first).toContain("Who will keep it up to date?");
-	expect(
-		hasAttr(elementWithAttr(parse(first), "data-timing-hint"), "hidden"),
-	).toBe(true);
-
-	const website = await render("?path=website");
-	expect(website).toContain("data-brief-kicker>Website brief</p>");
-	expect(pathRadios(website)).toEqual([
-		{ value: "website", checked: true },
-		{ value: "webapp", checked: false },
-		{ value: "workflow", checked: false },
-	]);
-	expect(progress(website).filter((item) => !item.hidden)).toHaveLength(8);
-	expect(progress(website)[0].label).toBe("Question 1 of 8");
-	expect(progress(website)[7].hidden).toBe(false);
-
-	const legacy = await render("?path=idea");
-	expect(legacy).toContain("data-brief-kicker>Web app brief</p>");
-	expect(legacy).not.toContain('value="idea"');
-	expect(pathRadios(legacy)).toEqual([
-		{ value: "website", checked: false },
-		{ value: "webapp", checked: true },
-		{ value: "workflow", checked: false },
-	]);
-	expect(progress(legacy).filter((item) => !item.hidden)).toHaveLength(7);
-
-	// Paths that are not on the list (or are object keys) open the first screen with nothing chosen.
-	for (const value of ["bogus", "toString", "__proto__"]) {
-		const html = await render(`?path=${value}`);
-		expect(pathRadios(html).filter((radio) => radio.checked)).toEqual([]);
-		expect(html).toContain("data-brief-kicker>Project brief</p>");
-		expect(progress(html).filter((item) => !item.hidden)).toHaveLength(7);
-	}
-});
-
 it("renders each owner brief outcome and gates uncertain retry at one minute", async () => {
 	const { sql, db } = await fixture();
 	const container = await AstroContainer.create();
@@ -4282,157 +4125,6 @@ it("keeps later accepted milestones visible after moving the active milestone ba
 	} finally {
 		sql.close();
 	}
-});
-
-it("renders all four personalized receipt outcomes into the rendered page", async () => {
-	const container = await AstroContainer.create();
-
-	const html = await container.renderToString(start, {
-		request: new Request("https://thesuperhuman.us/software/start"),
-		locals: fakeLocals({}),
-	});
-
-	const dom = parse(html);
-
-	expect(hasAttr(elementWithAttr(dom, "data-intake-progress"), "hidden")).toBe(
-		false,
-	);
-
-	const document = {
-		querySelector: (selector: string) => {
-			if (selector === "#software-inquiry") return null;
-			const node = elementWithAttr(dom, selector.slice(1, -1));
-
-			return {
-				set textContent(value: string) {
-					node.childNodes = [{ nodeName: "#text", value, parentNode: node }];
-				},
-				set hidden(value: boolean) {
-					node.attrs = node.attrs.filter((attr) => attr.name !== "hidden");
-
-					if (value) node.attrs.push({ name: "hidden", value: "" });
-				},
-			};
-		},
-	};
-
-	vi.stubGlobal("document", document);
-
-	try {
-		const { renderSoftwareReceipt } = await import(
-			"~/scripts/software-inquiry"
-		);
-
-		for (const [status, line, note] of [
-			[
-				"sent",
-				"A copy is on its way to alex@example.com.",
-				"It has everything you wrote, so you don’t need to save this page.",
-			],
-			[
-				"uncertain",
-				"Your copy should arrive shortly.",
-				"If it doesn’t, your brief is still saved and I’ll still reply.",
-			],
-			[
-				undefined,
-				"I couldn’t send your copy just now, but your brief is saved and I’ll still reply.",
-				null,
-			],
-			[
-				"failed",
-				"I couldn’t send your copy just now, but your brief is saved and I’ll still reply.",
-				null,
-			],
-		] as const) {
-			renderSoftwareReceipt({
-				brief: { name: "Alex Example", email: "alex@example.com" },
-				clientCopyStatus: status,
-			});
-			expect(serialize(elementWithAttr(dom, "data-receipt-thanks"))).toBe(
-				"Thanks, Alex. I’ll read it myself and reply within two business days.",
-			);
-			expect(serialize(elementWithAttr(dom, "data-copy-status"))).toBe(line);
-			const card = elementWithAttr(dom, "data-copy-card");
-			expect(serialize(card).split(line)).toHaveLength(2);
-			expect(attrOf(card, "class")).toContain("intake-link-panel");
-			const receipt = card.parentNode;
-
-			if (!receipt) throw new Error("The copy card has no parent.");
-			expect(receipt.childNodes.indexOf(card)).toBeLessThan(
-				receipt.childNodes.findIndex(
-					(node) => isElement(node) && node.tagName === "ol",
-				),
-			);
-			expect(serialize(receipt).match(/data-copy-card/g)).toHaveLength(1);
-			expect(serialize(dom).match(/data-copy-status/g)).toHaveLength(1);
-			expect(
-				hasAttr(elementWithAttr(dom, "data-intake-progress"), "hidden"),
-			).toBe(true);
-			expect(hasAttr(elementWithAttr(dom, "data-copy-icon"), "hidden")).toBe(
-				status !== "sent" && status !== "uncertain",
-			);
-			const renderedNote = elementWithAttr(dom, "data-copy-note");
-			expect(hasAttr(renderedNote, "hidden")).toBe(note === null);
-
-			if (note) expect(serialize(renderedNote)).toBe(note);
-		}
-	} finally {
-		vi.unstubAllGlobals();
-	}
-});
-
-it("renders the AI disclosure beside both answer boxes and the dated retention notice", async () => {
-	const container = await AstroContainer.create();
-
-	const html = await container.renderToString(start, {
-		request: new Request("https://thesuperhuman.us/software/start"),
-		locals: fakeLocals({}),
-	});
-
-	const document = parse(html);
-
-	const sections = findElements(
-		document,
-		(element) =>
-			element.tagName === "section" &&
-			["1", "2"].includes(attrOf(element, "data-step") ?? ""),
-	);
-
-	expect(sections).toHaveLength(2);
-
-	for (const section of sections) {
-		const output = serialize(section);
-		expect(output).toContain(
-			"Suggestions come from Cloudflare’s AI, which sees only what you type in the answer boxes.",
-		);
-		expect(output).toContain(
-			"Please leave out passwords, access details and real customer data.",
-		);
-		expect(output).not.toContain("Leave out passwords and customer data.");
-		expect(output).toContain('href="/privacy#software-briefs"');
-		expect(output).toContain("Suggestions are off.");
-		expect(output).toContain("Turn off");
-	}
-
-	const notice = await container.renderToString(privacy, {
-		request: new Request("https://thesuperhuman.us/privacy"),
-	});
-
-	expect(notice).toContain("Updated November 22, 2026");
-	expect(notice).toContain('id="software-briefs"');
-	expect(notice).toContain(
-		"Suggestion limits, and the outline’s own limits, use counters derived from your IP address, kept for up to two days",
-	);
-	expect(notice).toContain(
-		"Neither are a website brief’s link and notes on what you already have; those boxes show no suggestions.",
-	);
-	expect(notice).toContain(
-		"Anything you type in a box that shows suggestions is sent, even if you don’t accept one.",
-	);
-	expect(notice).not.toContain(
-		"Anything you type in an answer box is sent for suggestions.",
-	);
 });
 
 it("shows the countersign requirement beside both disabled closing actions", async () => {

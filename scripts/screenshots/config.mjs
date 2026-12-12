@@ -6,6 +6,9 @@ import { WAVE_SCENE_SEED } from "./random.mjs";
 export const PAGES = [
 	{ name: "home", path: "/" },
 	{ name: "work", path: "/work" },
+	{ name: "projects", path: "/projects" },
+	{ name: "projects-tally", path: "/projects/tally" },
+	{ name: "projects-kaillera-next", path: "/projects/kaillera-next" },
 	{ name: "building", path: "/building" },
 	{ name: "building-personal-website", path: "/building/personal-website" },
 	{

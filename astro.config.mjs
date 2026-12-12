@@ -4,10 +4,7 @@ import cloudflare from "@astrojs/cloudflare";
 import tailwindcss from "@tailwindcss/vite";
 import sitemap from "@astrojs/sitemap";
 import { clientBundleManifest } from "./scripts/client-bundle-manifest.mjs";
-import {
-	publicReleasePages,
-	shouldIncludeSitemapPage,
-} from "./scripts/sitemap-pages.mjs";
+import { shouldIncludeSitemapPage } from "./scripts/sitemap-pages.mjs";
 
 /** @type {{ enabled: boolean; configPath?: string }} */
 const platformProxy = { enabled: true };
@@ -29,10 +26,6 @@ export default defineConfig({
 	}),
 	integrations: [
 		sitemap({
-			customPages: publicReleasePages(
-				new URL("./src/content/releases/", import.meta.url),
-				"https://thesuperhuman.us",
-			),
 			filter: shouldIncludeSitemapPage,
 			serialize: (item) => {
 				const url = new URL(item.url);

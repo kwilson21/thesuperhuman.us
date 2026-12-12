@@ -16,52 +16,58 @@ describe("publicCanonicalFor", () => {
 		);
 	});
 
-	it("uses the main Audio canonical for the alternate host", () => {
-		const url = new URL("https://audio.thesuperhuman.us/audio/about");
+	it("uses the standalone Audio canonical for the alternate host", () => {
+		const url = new URL("https://audio.thesuperhuman.us/audio/services");
 		expect(publicCanonicalFor(url, "audio.thesuperhuman.us")).toBe(
-			"https://thesuperhuman.us/audio/about",
+			"https://audio.thesuperhuman.us/services",
 		);
 	});
 
-	it("keeps the main Audio path for the alternate host root", () => {
+	it("keeps the standalone Audio root for the alternate host root", () => {
 		const url = new URL("https://audio.thesuperhuman.us/audio/");
 		expect(publicCanonicalFor(url, "audio.thesuperhuman.us")).toBe(
-			"https://thesuperhuman.us/audio",
+			"https://audio.thesuperhuman.us/",
 		);
 	});
 
 	it("handles a hostHeader with port", () => {
-		const url = new URL("https://audio.thesuperhuman.us/audio/about");
+		const url = new URL("https://audio.thesuperhuman.us/audio/services");
 		expect(publicCanonicalFor(url, "audio.thesuperhuman.us:443")).toBe(
-			"https://thesuperhuman.us/audio/about",
+			"https://audio.thesuperhuman.us/services",
 		);
 	});
 
 	it("falls back to url.host when hostHeader is null", () => {
-		const url = new URL("https://audio.thesuperhuman.us/audio/about");
+		const url = new URL("https://audio.thesuperhuman.us/audio/services");
 		expect(publicCanonicalFor(url, null)).toBe(
-			"https://thesuperhuman.us/audio/about",
+			"https://audio.thesuperhuman.us/services",
 		);
 	});
 
 	it("omits tracking query strings from canonical URLs", () => {
-		const url = new URL("https://audio.thesuperhuman.us/audio/about?x=1");
+		const url = new URL("https://audio.thesuperhuman.us/audio/services?x=1");
 		expect(publicCanonicalFor(url, "audio.thesuperhuman.us")).toBe(
-			"https://thesuperhuman.us/audio/about",
+			"https://audio.thesuperhuman.us/services",
 		);
 	});
 });
 
-it("canonicalizes unrewritten subdomain entry points without losing their suffix", () => {
+it("canonicalizes unrewritten subdomain entry points cleanly", () => {
 	expect(
 		publicCanonicalFor(new URL("https://audio.thesuperhuman.us/"), null),
-	).toBe("https://thesuperhuman.us/audio");
+	).toBe("https://audio.thesuperhuman.us/");
 	expect(
 		publicCanonicalFor(
 			new URL("https://audio.thesuperhuman.us/services?ref=card"),
 			null,
 		),
-	).toBe("https://thesuperhuman.us/audio/services");
+	).toBe("https://audio.thesuperhuman.us/services");
+	expect(
+		publicCanonicalFor(
+			new URL("https://thesuperhuman.us/music/old-news?ref=share"),
+			null,
+		),
+	).toBe("https://audio.thesuperhuman.us/music/old-news");
 });
 
 it("uses the same canonical for trailing-slash page aliases", () => {

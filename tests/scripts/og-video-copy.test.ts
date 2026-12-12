@@ -67,12 +67,6 @@ const labels = {
 	"music-old-news": {
 		"0:00 / 2:40": "the player’s time readout for the recording’s duration",
 	},
-	"personal-website": {
-		"Building / Personal website":
-			"breadcrumb, src/layouts/ProjectLayout.astro",
-		"· September 10": "capture date after its label",
-		"· September 9": "capture date after its label",
-	},
 	privacy: {
 		"Expires after": "column heading for the retention rows",
 		"Form rate-limit records":
@@ -86,11 +80,6 @@ const labels = {
 		"Guess a late input, keep playing,":
 			"src/data/project-stories/kaillera-next.ts:110, first letter capitalized to open the caption",
 		"Rollback · Diagram": "label marking the strip as a diagram",
-	},
-	"personal-website-story": {
-		"Building / Personal website":
-			"breadcrumb, src/layouts/ProjectLayout.astro",
-		"Sep 9, 2026 · Alternatives": "the story entry’s date and label",
 	},
 	"project-tally": {
 		"The headline: how much is left to spend this month.":

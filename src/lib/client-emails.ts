@@ -52,9 +52,9 @@ export const contactReplyEmail = () =>
 		heading: "Thanks, I’ve got your message.",
 		paragraphs: [
 			"Thanks for taking the time to write. I’ll reply by email.",
-			"For a deeper look at my background, you can request my resume. Each request is reviewed before a copy is sent.",
+			"For a deeper look at my background, you can download my resume directly.",
 		],
-		link: { label: "Request my resume", href: `${site}/about#resumes` },
+		link: { label: "Download resume (PDF)", href: `${site}/resume.pdf` },
 		reason: "You received this because you sent a message through my website.",
 	});
 

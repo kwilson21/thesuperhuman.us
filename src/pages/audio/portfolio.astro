@@ -3,7 +3,6 @@ export const prerender = false;
 
 import BaseLayout from "~/layouts/BaseLayout.astro";
 import AudioFooter from "~/components/audio/AudioFooter.astro";
-import MusicNav from "~/components/audio/MusicNav.astro";
 import ComparisonPlayer from "~/components/audio/ComparisonPlayer.astro";
 import ServiceIcon from "~/components/audio/ServiceIcon.astro";
 import PersonalNameText from "~/components/PersonalNameText.astro";
@@ -17,7 +16,7 @@ const catalog = await loadMusicCatalog();
 const host = Astro.request.headers.get("host") ?? Astro.url.host;
 ---
 <BaseLayout title="Audio portfolio · Kazon" description="Two-track vocal mixing, full mixing and mastering. Hear what changed.">
-<div class="site-shell music-page portfolio-page"><MusicNav />
+<div class="site-shell music-page portfolio-page">
 <header class="portfolio-heading"><h1>Hear the difference.</h1><p>Different approaches. Hear what changed.</p></header>
 <div class="methodology-tabs" role="group" aria-label="Comparison methodology"><button data-method="all" aria-pressed="true">All work</button>{Object.entries(methodologies).map(([key,method]) => <button data-method={key} aria-pressed="false">{method.label}</button>)}</div>
 {catalog.examples.map(example => {

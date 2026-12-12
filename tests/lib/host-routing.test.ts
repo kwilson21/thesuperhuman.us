@@ -54,14 +54,35 @@ describe("rewritePathForHost", () => {
 });
 
 it("resolves shared navigation and local Audio paths without crossing site identities", async () => {
-	const { mainSitePath, audioPath } = await import("~/lib/host-routing");
+	const { mainSitePath, audioPath, isAudioHost, mainAudioRedirect } =
+		await import("~/lib/host-routing");
+
+	expect(isAudioHost("audio.thesuperhuman.us")).toBe(true);
+	expect(isAudioHost("thesuperhuman.us")).toBe(false);
 	expect(mainSitePath("audio.thesuperhuman.us", "/about")).toBe(
 		"https://thesuperhuman.us/about",
 	);
 	expect(mainSitePath("127.0.0.1:4362", "/about")).toBe("/about");
 	expect(audioPath("audio.thesuperhuman.us", "/about")).toBe("/about");
 	expect(audioPath("127.0.0.1:4362", "/about")).toBe("/audio/about");
+	expect(audioPath("127.0.0.1:4362", "/")).toBe("/audio/");
+	expect(audioPath("127.0.0.1:4362", "/music/old-news")).toBe(
+		"/music/old-news",
+	);
 	expect(audioPath("audio.thesuperhuman.us", "/file/example")).toBe(
 		"/file/example",
 	);
+	expect(mainAudioRedirect("thesuperhuman.us", "/audio/")).toBe(
+		"https://audio.thesuperhuman.us/",
+	);
+	expect(mainAudioRedirect("www.thesuperhuman.us", "/audio/services")).toBe(
+		"https://audio.thesuperhuman.us/services",
+	);
+	expect(mainAudioRedirect("thesuperhuman.us", "/music/old-news")).toBe(
+		"https://audio.thesuperhuman.us/music/old-news",
+	);
+	expect(
+		mainAudioRedirect("thesuperhuman.us", "/audio/file/example"),
+	).toBeNull();
+	expect(mainAudioRedirect("localhost:4321", "/audio/services")).toBeNull();
 });

@@ -27,20 +27,17 @@ describe("labels (D4.1, D4.2-C)", () => {
 		}
 	});
 
-	it("keeps one project status style in global.css and uses it on Home and /building", () => {
+	it("keeps one project status style in global.css and uses it on Home and /projects", () => {
 		expect(rule(global, ".project-status")).toContain("var(--font-sans)");
-		expect(read("src/styles/project-journal.css")).not.toContain(
-			".project-status",
-		);
 		const home = read("src/pages/index.astro");
-		const building = read("src/pages/building.astro");
+		const projects = read("src/pages/projects.astro");
 		expect(
 			home.match(/<p class="project-status">\{\w+Story\.status\}<\/p>/g),
 		).toHaveLength(2);
-		expect(building).toContain(
+		expect(projects).toContain(
 			'<p class="project-status">{project.status}</p>',
 		);
-		expect(`${home}\n${building}`).not.toMatch(
+		expect(`${home}\n${projects}`).not.toMatch(
 			/class="page-kicker[^"]*">\{[\w.]*status\}/,
 		);
 	});
@@ -50,27 +47,22 @@ describe("labels (D4.1, D4.2-C)", () => {
 			'<p class="page-kicker">Let’s talk</p>',
 		);
 		expect(read("src/pages/about.astro")).not.toContain("Let’s connect");
-		expect(read("src/layouts/ServiceSheet.astro")).not.toContain(
-			'<p class="page-kicker">Work with me</p>',
-		);
-		const tally = read("src/pages/building/tally.astro");
+		const tally = read("src/pages/projects/tally.astro");
 		expect(tally).not.toContain("Three highlights from the journal");
 		expect(tally).not.toContain("<span>Decision</span>");
-		expect(tally).toContain("<span>Why it matters</span>");
 	});
 });
 
 describe("public interface text in Libron (D4.4-B)", () => {
 	it("leaves no Inter on the public captions, players, menu and fields", () => {
 		for (const path of [
-			"src/components/WorkWithMe.astro",
-			"src/layouts/ServiceSheet.astro",
+			"src/pages/projects.astro",
+			"src/pages/projects/tally.astro",
+			"src/pages/projects/kaillera-next.astro",
 			"src/pages/writing/ai-gives-you-speed.astro",
-			"src/pages/building/personal-website.astro",
 			"src/components/audio/ComparisonPlayer.astro",
 			"src/components/audio/AudioPlayer.astro",
 			"src/components/audio/LyricVideo.astro",
-			"src/components/audio/MusicNav.astro",
 			"src/styles/music.css",
 			"src/styles/audio-intake.css",
 		])
@@ -79,26 +71,6 @@ describe("public interface text in Libron (D4.4-B)", () => {
 			);
 		expect(global).toMatch(
 			/\.site-form textarea, \.site-form select \{[^}]*font: 1rem\/1\.5 var\(--font-serif\)/,
-		);
-	});
-
-	it("sets the door captions at 14px with the name mark", () => {
-		const doors = read("src/components/WorkWithMe.astro");
-		expect(doors).toMatch(
-			/\.door-caption \{[^}]*font-family: var\(--font-serif\); font-size: \.875rem;/,
-		);
-		expect(doors).toContain("<PersonalName variant={part.variant} />");
-		expect(doors).not.toContain('style="inherit"');
-	});
-
-	it("keeps the services captions at 14px and the Lyft sentence at 15px", () => {
-		const sheet = read("src/layouts/ServiceSheet.astro");
-		expect(sheet).toContain(
-			".software-figure small, .software-story p, figcaption { font: .875rem/1.5 var(--font-serif);",
-		);
-		expect(sheet).toContain(".software-story p { font-size: .9375rem; }");
-		expect(sheet).toMatch(
-			/\.sheet-footnote \{[^}]*font: \.875rem\/1\.5 var\(--font-serif\)/,
 		);
 	});
 });

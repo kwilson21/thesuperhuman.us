@@ -1,9 +1,9 @@
 // Curated from the owner's career account. Update professional facts here.
 export const workingPreference =
-	"I work independently, through contracts and projects, and I’m selective about full-time roles.";
+	"Open to senior software engineering roles (remote or Southwest Virginia) and fixed-price software contracts.";
 
 export const workingPreferenceDetail =
-	"I work independently, through contracts and projects. I’ll consider full-time roles where I’d own a system end to end, either fully remotely or in person in Southwest Virginia. If that isn’t your role, a contract is probably the better fit, and I’m glad to talk about that too.";
+	"Open to senior software engineering roles where I can own production systems end to end, remotely or in Southwest Virginia, as well as fixed-price software contracts.";
 
 export const lyftBonus = {
 	before: "5,000",
@@ -145,18 +145,6 @@ export const experience = [
 		],
 	},
 	{
-		id: "faith-church",
-		company: "Faith Church",
-		companyHref: "https://lifeatfaith.tv/",
-		role: "Live Sound Engineer",
-		dates: "2022–2025",
-		location: "Houston, Texas",
-		outcome: "Live sound at Faith Church for three years.",
-		context: [
-			"Worked on Allen & Heath SQ-6 and SQ-5 consoles, mixing three to four vocalists, electric guitar, drums, bass, keys, and a synth/backing track.",
-		],
-	},
-	{
 		id: "lyft",
 		company: "Lyft",
 		role: "Software Engineer",
@@ -186,12 +174,11 @@ export const personJsonLd = {
 	"@context": "https://schema.org",
 	"@type": "Person",
 	name: "Kazon Wilson",
-	jobTitle: "Software Engineer",
+	jobTitle: "Senior Software Engineer",
 	url: "https://thesuperhuman.us",
 	sameAs: [
 		"https://github.com/kwilson21",
 		"https://www.linkedin.com/in/kazonwilson/",
-		"https://ko-fi.com/kazonwilson",
 	],
 	worksFor: { "@type": "Organization", name: "The Superhuman Group LLC" },
 };

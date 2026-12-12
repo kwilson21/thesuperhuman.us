@@ -4,49 +4,23 @@ title: "AI Gives You Speed. Engineering Gives It Direction."
 description: "Why I give AI smaller tasks, check what it builds, and adjust the next step."
 ---
 
-I've been thinking a lot about the difference between **speed and velocity** when using AI to build software.
-
-Speed is how fast you're moving.
-
-Velocity is how fast you're moving **in a specific direction**.
-
-AI gives us an incredible amount of speed. We can generate implementations, tests, documentation, and entire features faster than ever before.
-
-But I've noticed a common mistake: assuming that because implementation has become faster, our engineering steps should become larger.
-
-I think the opposite is true.
+There is an important difference between **speed and velocity** when using AI to build software. Speed is how fast you move; velocity is how fast you move **in a specific direction**. AI gives us remarkable implementation speed, generating code, tests, documentation, and entire features faster than ever before. Yet a common mistake follows closely behind: assuming that because implementation has become faster, our engineering steps should become larger. In practice, the opposite is true.
 
 ## Prompt Drift Is Often a Direction Problem
 
-The term _prompt drift_ gets used in a few related ways. In production LLM systems, it can refer to changes in behavior as prompts, context, models, tools, or surrounding data evolve. Here I'm using it for the engineering failure mode I encounter most in agentic development: accumulated AI decisions gradually carrying an implementation away from the outcome I intended.
+The term _prompt drift_ gets used in a few related ways. In production LLM systems, it can refer to changes in behavior as prompts, context, models, tools, or surrounding data evolve. Here I use it for the engineering failure mode I encounter most in agentic development: accumulated AI decisions gradually carrying an implementation away from the outcome I intended.
 
-Most of that drift comes from one of two situations.
+Most of that drift comes from one of two situations. Either there is **no clear direction** and raw speed is prioritized above everything else, or there is a direction without **small, reliable milestones and feedback loops** along the way. In the first case, you move quickly without knowing where you are going. In the second, you know the destination, yet allow AI to make too many unverified decisions between where you are and where you want to land. Both can produce an enormous amount of code; neither reliably produces good software.
 
-Either there is **no clear direction**, and speed is being prioritized above everything else.
-
-Or there is a direction, but no series of **small, reliable milestones and feedback loops** for getting there.
-
-In the first case, you're moving quickly without knowing where you're going.
-
-In the second, you know where you want to go, but you're allowing AI to make too many unverified decisions between where you are and your destination.
-
-Both can produce an enormous amount of code.
-
-Neither necessarily produces good software.
-
-My approach has become:
+My working loop has become:
 
 **AI + Direction + Small Validated Steps + Feedback = Velocity**
 
-The goal isn't to give an agent a massive specification and come back later to see whether it built what I intended.
-
-It's to establish the destination, take one meaningful step at a time, and let AI accelerate each step while I validate the result.
+The goal is not to hand an agent a massive specification and return later to see whether it built what I meant. It is to set a clear destination, take one meaningful step at a time, and let AI accelerate execution while I validate each result:
 
 **Direction → Small Step → AI Execution → Validation → Feedback → Correction → Next Step**
 
-AI shouldn't eliminate the engineering process.
-
-**It should compress the execution time between engineering checkpoints.**
+AI should not eliminate the engineering process. **It should compress the execution time between engineering checkpoints.**
 
 <figure class="direction-comparison" aria-label="Two conceptual paths toward an intended outcome">
   <div class="direction-path">
@@ -73,114 +47,34 @@ AI shouldn't eliminate the engineering process.
 
 ## We Have Seen This Problem Before
 
-Software engineering has moved through a familiar progression.
+Software engineering has moved through a familiar progression. Waterfall emphasized upfront planning and predictability: requirements were defined, systems were designed, software was built, and validation happened late. When assumptions held, outcomes were consistent; when they did not, discovering the mismatch late was expensive.
 
-Waterfall emphasized planning and predictability. Requirements were defined, systems were designed, software was built, and validation happened relatively late in the process.
-
-When the assumptions were right, this could produce consistent outcomes. When they weren't, discovering that late was incredibly expensive.
-
-Agile shortened that feedback loop.
-
-Instead of trying to eliminate uncertainty before building, we started working in smaller increments:
+Agile shortened that feedback loop by limiting how much unvalidated scope we were willing to build before checking reality:
 
 **Plan → Build → Validate → Adjust → Repeat**
 
-MVPs pushed this idea further by limiting the amount of **unvalidated scope** we were willing to build before getting feedback.
-
-The breakthrough wasn't that Agile made developers faster.
-
-It allowed us to **correct direction more frequently**.
-
-AI relaxes a different constraint entirely: implementation speed.
-
-What used to take days can sometimes take hours. What took hours can sometimes take minutes.
-
-That creates a temptation.
-
-Because AI can do more work between checkpoints, we naturally want to **give it more work between checkpoints**.
-
-I think that's backwards.
+The breakthrough was not that Agile made developers type faster. It allowed teams to **correct direction more frequently**. AI relaxes a different constraint entirely: implementation speed. What used to take days can take hours; what took hours can take minutes. That speed creates a temptation to give AI more work between checkpoints, which pushes validation back out again.
 
 ## Don't Recreate Waterfall at AI Speed
 
-Imagine writing an enormous specification, handing it to an AI agent, and saying:
+Imagine writing an enormous specification, handing it to an AI agent, and asking it to build the entire system in one pass. Along the way, the agent makes hundreds of reasonable local decisions about architecture, dependencies, abstractions, APIs, naming, error handling, data models, and edge cases. Each choice can look sensible in isolation, yet small deviations compound across layers until the agent returns a large amount of working software that misses the system you actually intended to build.
 
-> Build this.
-
-The agent may make hundreds of reasonable intermediate decisions about architecture, dependencies, abstractions, APIs, naming, error handling, data models, and implementation details.
-
-Each decision might make sense locally.
-
-But if some of those decisions move slightly away from your intended direction, the deviations begin to compound.
-
-Eventually the agent returns an enormous amount of working software that isn't quite the system you intended to build.
-
-We've essentially recreated one of Waterfall's biggest weaknesses.
-
-We discover the problem three hours later instead of three months later.
-
-That's more speed.
-
-It isn't necessarily more velocity.
-
-The lesson I've taken from this is:
-
-**Don't let AI's speed make your iterations larger. Let it make them faster.**
+When that happens, we have recreated one of Waterfall's biggest weaknesses: discovering a structural mismatch three hours later instead of three months later. That is more speed, not necessarily more velocity. **Don't let AI's speed make your iterations larger. Let it make them faster.**
 
 ## What This Looks Like in My Own Work
 
-I don't want this to be a philosophy I only write about. I've been applying it in two projects that have helped refine how I work with AI.
+I rely on concrete checkpoints rather than trusting a large diff after the fact. Two active projects show how that works in practice.
 
-**[The Engineer’s Daily](/building/the-engineers-daily)** explores a daily practice of engineering alongside Scripture, prayer and reflection. The intended experience grows a real application through small changes that matter to a fantasy harbor.
+**[Tally](/projects/tally)** is a personal budgeting application where I set the product and architecture direction, define safety boundaries, and review every change while AI tools handle implementation. Instead of judging UI changes from text descriptions or letting components drift, Tally renders its real components with sample data in a design-system catalog so proposals can be compared side by side. Every pull request also captures desktop and phone screenshots as visual checkpoints, and the public demo's nightly reset enforces an explicit guard that refuses to run if it detects real bank credentials.
 
-One lesson is built locally for review. Code execution and saved progress are still to come.
+**[Kaillera Next](/projects/kaillera-next)** brings classic N64 netplay to browsers across desktop and mobile without any install. Rather than letting unverified changes pile up across UI, multiplayer rooms, and core emulation, progress is gated by desktop and iPhone playtesting, automated two-browser visual regression checks under simulated latency, and persistent match diagnostics that record session timelines and feedback whenever a game ends unexpectedly.
 
-**Servant** takes the idea much further: a longer-term experiment in designing and building a programming language with AI-assisted development.
-
-Working on a language keeps bringing me back to the difference between an idea being implemented and an idea being ready to rely on.
-
-One principle from Servant has become important to how I think about AI-assisted development:
-
-**Implementation does not mean acceptance.**
-
-AI can turn an idea into an implementation incredibly quickly.
-
-That doesn't mean the idea was good.
-
-It doesn't mean the architecture is correct.
-
-It doesn't mean we've learned enough to commit to the decision.
-
-And it doesn't mean we're moving in the right direction.
-
-These projects have become practical environments for refining how I use AI as an engineer rather than only as a code generator.
+Working this way keeps reinforcing a rule I apply to every AI-assisted task: **implementation does not mean acceptance.** AI can turn an idea into running code quickly, yet speed alone never proves that an architecture is sound, that safety guards hold, or that the change is ready to ship.
 
 ## The Engineer Becomes a Steward
 
-As AI becomes better at implementation, I think one part of the engineer's responsibility becomes even more important: **stewardship**.
+As AI becomes more capable at generating implementations, the engineer's core responsibility shifts toward **stewardship**. We still have to understand the system, choose the destination, set constraints, break work into verifiable steps, evaluate evidence, notice when an implementation drifts, and decide when the work is ready to merge.
 
-Engineers still need to understand the system.
+AI can accelerate execution, but it cannot take responsibility for the outcome. The practical path forward is preserving the engineering habits that make software reliable while compressing the time between checkpoints: **clear direction, small steps, validation, feedback, and correction.**
 
-We still need to decide where we're going, establish constraints, break problems into reliable steps, evaluate results, recognize when something is drifting, and know when the evidence is strong enough to move forward.
-
-AI can accelerate execution.
-
-It cannot absolve us of responsibility for the outcome.
-
-That's why I don't think the future of AI-assisted development is giving agents larger and larger tasks.
-
-I think it's preserving the things that make good engineering reliable while reducing the time it takes to move between them:
-
-**Clear direction. Small steps. Validation. Feedback. Correction.**
-
-Then repeat.
-
-Fast.
-
-The goal isn't maximum code generation.
-
-It's **maximum sustainable velocity without sacrificing consistency of outcome**.
-
-AI gives us speed for free.
-
-**Stewardship is what turns that speed into velocity.**
+AI gives us speed for free. **Stewardship is what turns that speed into velocity.**

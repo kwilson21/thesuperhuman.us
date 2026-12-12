@@ -13,18 +13,12 @@ import {
 import type { Milestone } from "../../src/lib/project-story";
 import type { ProjectFeed, PublicEntry } from "../../src/lib/publication/read";
 import {
-	websiteMilestones,
-	websiteStory,
-} from "../../src/data/project-stories/personal-website";
-import {
 	tallyStory,
 	tallyMilestones,
 	tallyDecisionHighlights,
 } from "../../src/data/project-stories/tally";
 import { kailleraStory } from "../../src/data/project-stories/kaillera-next";
-import { threadlineStory } from "../../src/data/project-stories/threadline";
-import dailyStory from "../../src/data/project-stories/the-engineers-daily.json";
-import { readFileSync, readdirSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 const entry = (id: string, day = "2026-09-09"): PublicEntry => ({
@@ -241,33 +235,6 @@ describe("one journal for curated and published milestones", () => {
 			after,
 		});
 	});
-	it("includes the verified mobile bug fixes in the public curated history", () => {
-		const ids = websiteMilestones.map((milestone) => milestone.id);
-		expect(ids).toEqual(
-			expect.arrayContaining([
-				"website-mobile-ab-playback",
-				"website-mobile-comparison-layout",
-				"website-owner-mobile-tooltips",
-			]),
-		);
-	});
-
-	it("pairs every documented mobile repair with an accessible before-and-after capture", () => {
-		const repairs = websiteMilestones.filter(({ id }) =>
-			[
-				"website-mobile-ab-playback",
-				"website-mobile-comparison-layout",
-				"website-owner-mobile-tooltips",
-			].includes(id),
-		);
-
-		expect(repairs).toHaveLength(3);
-
-		for (const repair of repairs) {
-			expect(repair.visualProof?.before.kind).toBe("Browser capture");
-			expect(repair.visualProof?.after.kind).toBe("Browser capture");
-		}
-	});
 });
 
 const chapter = (id: string, day: string): Milestone => ({
@@ -349,27 +316,6 @@ describe("journal presentation: Latest work, Project story and Archive", () => {
 		]);
 	});
 
-	it("classifies every curated Personal Website milestone deliberately, with no overlap and nothing lost", () => {
-		const story = storyMilestones(websiteMilestones);
-		const latest = latestJournalMilestones(websiteMilestones);
-		const archive = archiveMilestones(websiteMilestones);
-		expect(story.length).toBeGreaterThan(0);
-		expect(latest.length).toBeLessThanOrEqual(5);
-		const ids = [...story, ...latest, ...archive].map((e) => e.id);
-		expect(new Set(ids).size).toBe(ids.length);
-		expect(ids.length).toBe(websiteMilestones.length);
-	});
-
-	it("keeps the Personal Website project story at its full eleven authored chapters, in order", () => {
-		// The spec originally capped a project story at five chapters; the owner amended it (Sept 26,
-		// 2026) to an authored sequence with no fixed count once the redesign's own story reached eleven.
-		const chapters = storyMilestones(websiteMilestones);
-		expect(chapters).toHaveLength(11);
-		expect(chapters.map((c) => c.day)).toEqual(
-			[...chapters.map((c) => c.day)].sort(),
-		);
-	});
-
 	it("lets published entries push older curated entries out of Latest work and into the Archive", () => {
 		const curated = [
 			update("curated-a", "2026-09-01"),
@@ -402,19 +348,11 @@ describe("journal presentation: Latest work, Project story and Archive", () => {
 });
 
 describe("project status lives once, on the story data", () => {
-	const astroFilesUnder = (dir: string): string[] =>
-		readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
-			const full = join(dir, entry.name);
-
-			if (entry.isDirectory()) return astroFilesUnder(full);
-
-			return entry.name.endsWith(".astro") ? [full] : [];
-		});
-
 	const pageFiles = [
 		join("src", "pages", "index.astro"),
-		join("src", "pages", "building.astro"),
-		...astroFilesUnder(join("src", "pages", "building")),
+		join("src", "pages", "projects.astro"),
+		join("src", "pages", "projects", "tally.astro"),
+		join("src", "pages", "projects", "kaillera-next.astro"),
 	];
 
 	const pageSources = pageFiles.map((file) => ({
@@ -422,20 +360,10 @@ describe("project status lives once, on the story data", () => {
 		source: readFileSync(file, "utf8"),
 	}));
 
-	const statuses = [
-		tallyStory.status,
-		kailleraStory.status,
-		websiteStory.status,
-		dailyStory.status,
-		threadlineStory.status,
-	];
+	const statuses = [tallyStory.status, kailleraStory.status];
 
 	it("gives every project a single non-empty status", () => {
 		for (const status of statuses) expect(status).toBeTruthy();
-	});
-
-	it("never calls the redesigned website an ongoing project", () => {
-		expect(websiteStory.status.toLowerCase()).not.toContain("ongoing");
 	});
 
 	it("never hardcodes a status prop on a page", () => {
@@ -525,7 +453,7 @@ describe("Tally decision highlight sources", () => {
 			}
 		}
 	});
-	it("pairs the merchant-name entry with its demo capture and supported copy", () => {
+	it("keeps the merchant-name entry with supported copy", () => {
 		const merchant = tallyMilestones.find(
 			(milestone) => milestone.id === "tally-store-names",
 		);
@@ -534,8 +462,6 @@ describe("Tally decision highlight sources", () => {
 		expect(merchant?.summary).toBe(
 			"Some bank text comes without a clean store name. Plaid’s merchant name comes first. When Plaid sends none, Workers AI suggests up to three names. A suggestion can appear provisionally in the list, dashed, but it becomes the saved name only when a person accepts it. A suggestion a person turns down isn’t offered again for that merchant record. Merchant-name suggestions are optional, with their own switch in Settings. Implemented and tested locally.",
 		);
-		expect(merchant?.artifacts).toHaveLength(1);
-		expect(merchant?.artifacts?.[0].kind).toBe("Screen capture, demo data");
 		expect(tallyDecisionHighlights[0].relevance).toBe(
 			"You can change the category or reject the suggested name.",
 		);

@@ -148,25 +148,25 @@ describe("link-preview tags", () => {
 		).toBe(false);
 	});
 
-	it("prefer the longest matching family", async () => {
-		const tags = await head("/building/personal-website/archive");
+	it("serve the exact route scene when a matching route exists", async () => {
+		const tags = await head("/writing/ai-gives-you-speed");
 		expect(value(tags, "og:video")).toBe(
-			`https://thesuperhuman.us${ogMedia("personal-website").video}`,
+			`https://thesuperhuman.us${ogMedia("writing-ai-gives-you-speed").video}`,
 		);
 	});
 
-	it("keep a page’s own image under a family route, but not under its own exact route", async () => {
-		const family = await head("/writing/a-future-essay", {
+	it("keep a page’s own image when no scene matches, but not under an exact route", async () => {
+		const custom = await head("/no-such-section/future-page", {
 			ogImage: "/cover.webp",
 		});
 
-		expect(value(family, "og:image")).toBe(
+		expect(value(custom, "og:image")).toBe(
 			"https://thesuperhuman.us/cover.webp",
 		);
-		expect(value(family, "og:video")).toBeUndefined();
+		expect(value(custom, "og:video")).toBeUndefined();
 		const exact = await head("/music/old-news", { ogImage: "/artwork.webp" });
 		expect(value(exact, "og:video")).toBe(
-			`https://thesuperhuman.us${ogMedia("music-old-news").video}`,
+			`https://audio.thesuperhuman.us${ogMedia("music-old-news").video}`,
 		);
 	});
 

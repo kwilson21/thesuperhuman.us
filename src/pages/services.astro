@@ -1,7 +1,5 @@
 ---
 export const prerender = false;
 
-import ServiceSheet from "~/layouts/ServiceSheet.astro";
-import { softwareSheet } from "~/data/services";
+return Astro.redirect("/work#contracts", 301);
 ---
-<ServiceSheet sheet={softwareSheet} />

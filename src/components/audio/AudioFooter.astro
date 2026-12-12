@@ -1,11 +1,58 @@
 ---
-import Footer from "~/components/Footer.astro";
+import { audioPath, mainSitePath } from "~/lib/host-routing";
+import PersonalName from "~/components/PersonalName.astro";
 
 interface Props {
-	/** Audio pages end on the Get in touch button; the song intake, itself a form, is quiet. */
+	/** Audio pages end on the Start your song button; the song intake, itself a form, is quiet. */
 	variant?: "invitation" | "quiet";
 }
 
 const { variant = "invitation" } = Astro.props;
+
+const host = Astro.isPrerendered
+	? Astro.url.host
+	: (Astro.request.headers.get("host") ?? Astro.url.host);
+
+const mainHref = (path: string) =>
+	Astro.isPrerendered
+		? new URL(path, Astro.site).href
+		: mainSitePath(host, path);
+
+const audioHref = (path: string) =>
+	Astro.isPrerendered
+		? new URL(
+				path === "/"
+					? "/audio/"
+					: path.startsWith("/music")
+						? path
+						: `/audio${path}`,
+				Astro.site,
+			).href
+		: audioPath(host, path);
+
+const year = new Date().getFullYear();
 ---
-<Footer variant={variant} />
+<footer class="compact-footer site-shell">
+  <div class:list={['closing-panel', { 'closing-panel--quiet': variant === 'quiet' }]}>
+    {variant === 'quiet' && <a class="footer-name" href={audioHref('/')}><PersonalName variant="full" /> <span class="footer-name-sub">&middot; Audio</span></a>}
+    {variant === 'invitation' && <a class="site-button site-button-large site-button-trailing" href={audioHref('/start')} data-closing-button>Start your song <span class="site-button-icon" aria-hidden="true">→</span></a>}
+    <nav aria-label="Audio navigation"><a href={audioHref('/releases')}>Listen</a><a href={audioHref('/portfolio')}>Portfolio</a><a href={audioHref('/services')}>Services</a><a href="https://thesuperhuman.us/">thesuperhuman.us <span aria-hidden="true">↗</span></a><a href={mainHref('/privacy')}>Privacy</a></nav>
+    <p class="closing-legal">The Superhuman Group LLC · {year}</p>
+  </div>
+</footer>
+<style>
+  .compact-footer { --contact-gutter: min(var(--site-gutter), max(24px, 7.5vw)); --contact-panel-inset: min(1.25rem, 6.25vw); --contact-action-max: 15rem; margin-top: var(--site-section-space); padding-inline: min(var(--site-gutter), max(24px, 7.5vw)); padding-bottom: var(--space-8); }
+  .closing-panel { display: grid; justify-items: center; text-align: center; padding: 3rem 2rem 2.25rem; background: var(--panel); border-radius: var(--radius-panel); }
+  .compact-footer nav a, .compact-footer .footer-name { position: relative; border: 0; }
+  .compact-footer nav a::after, .compact-footer .footer-name::after { content: ''; position: absolute; inset-inline: calc(var(--space-3) * -1); top: 50%; height: 44px; transform: translateY(-50%); }
+  .footer-name { font-size: 1.5rem; letter-spacing: -.03em; color: var(--ink); margin-bottom: 1.6rem; }
+  .footer-name-sub { color: var(--muted); font-size: 1.05rem; letter-spacing: -.01em; }
+  .closing-panel--quiet .footer-name { margin-bottom: 1.25rem; }
+  nav { display: flex; flex-wrap: wrap; justify-content: center; gap: calc(44px - 1lh) var(--space-6); margin-top: 3.25rem; color: var(--muted); font-size: .875rem; }
+  .closing-panel--quiet nav { margin-top: 0; }
+  .compact-footer nav a { color: var(--muted); }
+  @media (hover: hover) and (pointer: fine) { .compact-footer nav a:hover { color: var(--ink); } }
+  .closing-panel .site-button-large { white-space: normal; text-align: center; }
+  .closing-legal { margin: 1rem 0 0; color: var(--muted); font-size: .875rem; text-wrap: balance; }
+  @media (max-width: 600px) { .closing-panel { border-radius: 28px; padding: 3rem min(1.25rem, 6.25vw) 1.75rem; } .closing-panel [data-closing-button] { width: min(100%, var(--contact-action-max)); box-sizing: border-box; } }
+</style>

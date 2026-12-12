@@ -1,0 +1,128 @@
+---
+export const prerender = false;
+
+import BaseLayout from "~/layouts/BaseLayout.astro";
+import Footer from "~/components/Footer.astro";
+import kailleraLanding from "~/assets/projects/kaillera-next/landing-2026-09-26.webp";
+import { kailleraStory } from "~/data/projects";
+
+const pillars = [
+	{
+		number: "01",
+		title: "Zero-install multiplayer product scope",
+		body: "Kaillera Next is scoped around opening a link and playing supported N64 games with friends directly in the browser. Beyond direct lockstep play, I directed a host video-streaming fallback for constrained networks or phones, paired with an on-screen gamepad and clear lobby notices showing which titles are supported.",
+	},
+	{
+		number: "02",
+		title: "Player-first diagnostics & observability",
+		body: "Rather than waiting for vague bug reports, every page offers quick player feedback and every session records structured match logs and timelines regardless of how a match ends. Startup bottlenecks and pre-game failures surface plain messages instead of silent spinners, with problem matches retained longer for review.",
+	},
+	{
+		number: "03",
+		title: "Cross-device QA & peer file privacy",
+		body: "I directed cross-device testing across desktop and mobile browsers alongside security hardening for expiring room and reconnect tokens. Game files remain on each player’s device or transfer directly between consenting peers; the public server stores only known-game fingerprints and keeps file sharing disabled by default.",
+	},
+];
+---
+<BaseLayout
+  title="Kaillera Next · Projects · Kazon Wilson"
+  description="Case study for Kaillera Next: zero-install browser N64 multiplayer with lockstep and host streaming, player-first diagnostics, and cross-device QA."
+>
+  <article class="site-shell primary-page case-study">
+    <header class="case-header">
+      <p class="case-back"><a class="site-link" href="/projects"><span aria-hidden="true">←</span> Projects</a></p>
+      <h1 class="page-title">Kaillera Next</h1>
+      <p class="page-lede">{kailleraStory.subtitle}</p>
+      <p class="project-status">{kailleraStory.status}</p>
+      <div class="site-links case-actions">
+        <a class="site-button" href="https://kaillera-next.thesuperhuman.us">Play live demo <span aria-hidden="true">↗</span></a>
+        <a class="site-button site-button-outline" href="https://github.com/kwilson21/kaillera-next">View on GitHub <span aria-hidden="true">↗</span></a>
+      </div>
+    </header>
+
+    <figure class="case-media">
+      <img
+        src={kailleraLanding.src}
+        width={kailleraLanding.width}
+        height={kailleraLanding.height}
+        alt="Kaillera Next lobby and landing screen."
+        loading="eager"
+        fetchpriority="high"
+      />
+      <figcaption>Kaillera Next lobby and landing screen.</figcaption>
+    </figure>
+
+    <section class="site-section" aria-labelledby="pillars-title">
+      <div class="site-section-heading">
+        <h2 id="pillars-title">Product & engineering leadership</h2>
+      </div>
+      <ol class="pillars-list" role="list">
+        {pillars.map((pillar) => (
+          <li>
+            <span class="pillar-num" aria-hidden="true">{pillar.number}</span>
+            <h3>{pillar.title}</h3>
+            <p>{pillar.body}</p>
+          </li>
+        ))}
+      </ol>
+    </section>
+  </article>
+  <Footer slot="footer" />
+</BaseLayout>
+<style>
+  .case-study { padding-bottom: 1rem; }
+  .case-header { max-width: 48rem; }
+  .case-back { margin-bottom: 1.5rem; }
+  .case-header .project-status { margin-block: 1.25rem 1.5rem; }
+  .case-actions { gap: .85rem 1.25rem; }
+  .case-media { margin-top: clamp(2rem, 4vw, 3rem); }
+  .case-media img {
+    display: block;
+    width: 100%;
+    height: auto;
+    border: 1px solid var(--rule);
+    border-radius: 3px;
+  }
+  .case-media figcaption {
+    margin-top: .75rem;
+    font-size: .85rem;
+    color: var(--muted);
+  }
+  .pillars-list {
+    list-style: none;
+    padding: 0;
+    margin: 0;
+    border-bottom: 1px solid var(--rule);
+  }
+  .pillars-list li {
+    display: grid;
+    grid-template-columns: 3rem minmax(0, 1fr);
+    column-gap: 1.25rem;
+    padding-block: 1.75rem;
+    border-top: 1px solid var(--rule);
+  }
+  .pillar-num {
+    grid-row: 1 / span 2;
+    font-size: 1rem;
+    letter-spacing: var(--tracking-eyebrow);
+    color: var(--accent);
+    padding-top: .25rem;
+  }
+  .pillars-list h3 {
+    grid-column: 2;
+    font-size: clamp(1.35rem, 2.2vw, 1.75rem);
+    line-height: 1.2;
+    margin: 0 0 .5rem;
+  }
+  .pillars-list p {
+    grid-column: 2;
+    max-width: var(--measure-prose);
+    color: var(--muted);
+    font-size: 1.05rem;
+    line-height: 1.6;
+    margin: 0;
+  }
+  @media (max-width: 600px) {
+    .pillars-list li { grid-template-columns: 2.25rem minmax(0, 1fr); column-gap: .85rem; padding-block: 1.35rem; }
+  }
+</style>

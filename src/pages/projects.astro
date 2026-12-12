@@ -1,0 +1,130 @@
+---
+export const prerender = false;
+
+import BaseLayout from "~/layouts/BaseLayout.astro";
+import Footer from "~/components/Footer.astro";
+import tallyTransactions from "~/assets/projects/tally/transactions-demo-2026-09-26.webp";
+import kailleraLanding from "~/assets/projects/kaillera-next/landing-2026-09-26.webp";
+import { tallyStory, kailleraStory } from "~/data/projects";
+
+const projects = [
+	{
+		title: "Tally",
+		status: tallyStory.status,
+		image: tallyTransactions,
+		imageAlt: "Tally Transactions screen on demo data.",
+		summary:
+			"Personal budgeting app with monthly safe-to-spend tracking, bank sync, human-reviewed AI categorization, and an isolated public demo.",
+		bullets: [
+			"Product design reviewed on real components with sample data and automated token checks.",
+			"Human-in-the-loop AI suggestions with explicit off switches and reversible choices.",
+			"Isolated public demo running fictional household data behind a nightly reset guard.",
+		],
+		demoLabel: "Try live demo",
+		demoHref: "https://tally-demo.thesuperhuman.us",
+		caseStudyHref: "/projects/tally",
+		githubHref: "https://github.com/kwilson21/tally",
+	},
+	{
+		title: "Kaillera Next",
+		status: kailleraStory.status,
+		image: kailleraLanding,
+		imageAlt: "Kaillera Next landing screen.",
+		summary:
+			"Browser N64 multiplayer with lockstep play, video-streaming fallback, phone controls, and session diagnostics requiring no install.",
+		bullets: [
+			"Zero-install room flow with lockstep play, host video streaming, and on-screen phone controls.",
+			"Player-first diagnostics with quick feedback, match timelines, and persistent session logs.",
+			"Cross-device QA, expiring room tokens, and peer-to-peer game handling with no server ROM storage.",
+		],
+		demoLabel: "Play live demo",
+		demoHref: "https://kaillera-next.thesuperhuman.us",
+		caseStudyHref: "/projects/kaillera-next",
+		githubHref: "https://github.com/kwilson21/kaillera-next",
+	},
+];
+---
+<BaseLayout
+  title="Projects · Kazon Wilson"
+  description="Live production software projects by Kazon Wilson: Tally personal budgeting and Kaillera Next browser multiplayer."
+>
+  <div class="site-shell primary-page projects-page">
+    <header class="projects-intro">
+      <p class="page-kicker">Projects</p>
+      <h1 class="page-title">Selected products.</h1>
+      <p class="page-lede">Two live web products where I own product direction, safety boundaries, observability, and release quality end to end.</p>
+    </header>
+
+    <section class="site-section projects-list" aria-label="Live projects">
+      {projects.map((project) => (
+        <article class="project-feature">
+          <div class="project-media">
+            <img
+              src={project.image.src}
+              width={project.image.width}
+              height={project.image.height}
+              alt={project.imageAlt}
+              loading="lazy"
+            />
+          </div>
+          <div class="project-copy">
+            <h2>{project.title}</h2>
+            <p class="project-status">{project.status}</p>
+            <p class="project-summary">{project.summary}</p>
+            <ul class="project-bullets" role="list">
+              {project.bullets.map((bullet) => <li>{bullet}</li>)}
+            </ul>
+            <div class="site-links project-links">
+              <a class="site-button" href={project.demoHref}>{project.demoLabel} <span aria-hidden="true">↗</span></a>
+              <a class="site-link" href={project.caseStudyHref}>Read case study <span aria-hidden="true">→</span></a>
+              <a class="site-link" href={project.githubHref}>View on GitHub <span aria-hidden="true">↗</span></a>
+            </div>
+          </div>
+        </article>
+      ))}
+    </section>
+  </div>
+  <Footer slot="footer" />
+</BaseLayout>
+<style>
+  .projects-intro { max-width: 48rem; }
+  .projects-list { margin-top: clamp(2.5rem, 5vw, 3.5rem); }
+  .project-feature {
+    display: grid;
+    grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+    gap: clamp(1.75rem, 4vw, 3.5rem);
+    align-items: start;
+    padding-block: var(--site-rule-space);
+    border-top: 1px solid var(--rule);
+  }
+  .project-feature:first-child { border-top: 0; padding-top: 0; }
+  .project-media {
+    border: 1px solid var(--rule);
+    border-radius: 3px;
+    overflow: hidden;
+    background: var(--paper);
+  }
+  .project-media img { display: block; width: 100%; height: auto; }
+  .project-copy { min-width: 0; }
+  .project-copy h2 { font-size: clamp(2rem, 3.2vw, 2.75rem); line-height: 1.12; letter-spacing: -.03em; margin: 0; }
+  .project-copy .project-status { margin: .5rem 0 1rem; }
+  .project-summary { font-size: 1.15rem; line-height: 1.45; margin: 0 0 1rem; max-width: var(--measure-prose); }
+  .project-bullets {
+    list-style: none;
+    padding: 0;
+    margin: 0 0 1.5rem;
+    border-top: 1px solid var(--rule);
+  }
+  .project-bullets li {
+    padding-block: .65rem;
+    border-bottom: 1px solid var(--rule);
+    color: var(--muted);
+    font-size: .98rem;
+    line-height: 1.5;
+  }
+  .project-links { gap: .85rem 1.35rem; }
+  @media (max-width: 800px) {
+    .project-feature { grid-template-columns: 1fr; gap: 1.5rem; }
+    .project-copy { grid-row: 1; }
+  }
+</style>

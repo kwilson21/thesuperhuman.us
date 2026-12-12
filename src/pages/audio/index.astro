@@ -4,13 +4,12 @@ export const prerender = false;
 import { getCollection } from "astro:content";
 import BaseLayout from "~/layouts/BaseLayout.astro";
 import AudioHero from "~/components/audio/AudioHero.astro";
-import MusicNav from "~/components/audio/MusicNav.astro";
 import ComparisonPlayer from "~/components/audio/ComparisonPlayer.astro";
 import PersonalNameText from "~/components/PersonalNameText.astro";
 import AudioFooter from "~/components/audio/AudioFooter.astro";
 import ServiceIcon from "~/components/audio/ServiceIcon.astro";
 import { audioServices } from "~/data/audio";
-import { audioPath, mainSitePath } from "~/lib/host-routing";
+import { audioPath } from "~/lib/host-routing";
 import { groupTracksByService, type AudioTrack } from "~/lib/audio-tracks";
 import { loadMusicCatalog } from "~/lib/music-content";
 
@@ -44,7 +43,7 @@ const jsonLd = {
 	"@type": "Person",
 	name: "Kazon Wilson",
 	jobTitle: "Audio Engineer",
-	url: "https://thesuperhuman.us/audio/",
+	url: "https://audio.thesuperhuman.us/",
 	worksFor: { "@type": "Organization", name: "The Superhuman Group LLC" },
 };
 ---
@@ -54,13 +53,12 @@ const jsonLd = {
   jsonLd={jsonLd}
 >
   <div class="site-shell primary-page audio-page">
-    <MusicNav />
     <AudioHero />
     <section class="audio-section" aria-labelledby="listen-title">
       <div class="site-section-heading"><h2 id="listen-title">Listen</h2></div>
       {release && recording && example ? (
         <div class="audio-listen" data-reveal>
-          <a class="listen-release" href={mainSitePath(host, `/music/${release.slug}`)}>
+          <a class="listen-release" href={audioHref(`/music/${release.slug}`)}>
             <img src={release.artwork} alt={`${release.displayTitle ?? release.title} cover artwork`} width="1254" height="1254" />
             <p class="page-kicker listen-kicker">Released</p>
             <h3>{release.displayTitle ?? release.title}</h3>

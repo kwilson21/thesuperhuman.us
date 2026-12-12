@@ -1,540 +1,400 @@
 import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import {
-	CONTACT_HOLD_SECONDS,
-	contactReplyLine,
-	holdCountText,
-	holdFromText,
-	secondsLeft,
-	setupContactForm,
-} from "~/scripts/contact-form";
-import { greetingName } from "~/scripts/form-submission";
-import { contactOwnerMessage, contactReplyMessage } from "~/lib/resend";
-import type { ContactInput } from "~/server/contact-input";
+import { setupContactPage } from "~/scripts/contact-page";
 
 const markup = readFileSync("src/components/ContactForm.astro", "utf8");
-const success = markup.slice(markup.indexOf('<div id="contact-success"'));
 
-const holdPanel = markup.slice(
-	markup.indexOf('<div id="contact-hold"'),
-	markup.indexOf('<div id="contact-success"'),
-);
-
-/** What /api/contact answers, as src/pages/api/contact.ts writes it. */
-type ContactAnswer = {
-	ok: boolean;
-	error?: string;
-	errors?: Record<string, string>;
+type StandInElement = {
+	tagName: string;
+	id?: string;
+	name?: string;
+	value: string;
+	checked?: boolean;
+	textContent: string;
+	placeholder: string;
+	hidden: boolean;
+	disabled: boolean;
+	tabIndex?: number;
+	dataset: Record<string, string>;
+	attrs: Record<string, string>;
+	focus: ReturnType<typeof vi.fn>;
+	setAttribute: (k: string, v: string) => void;
+	getAttribute: (k: string) => string | null;
+	removeAttribute: (k: string) => void;
+	querySelectorAll?: (sel: string) => StandInElement[];
+	addEventListener: (name: string, fn: (event: Event) => void) => void;
+	dispatch: (name: string, event?: Event) => void;
 };
 
-/** What the page reports as focused: one of the stand-ins below, another element, or nothing. */
-type FocusedStandIn = object | null;
+function makeNode(
+	tagName: string,
+	initial: Partial<StandInElement> = {},
+): StandInElement {
+	const listeners = new Map<string, Array<(event: Event) => void>>();
+	const attrs = new Map(Object.entries(initial.attrs ?? {}));
+	const dataset = new Map(Object.entries(initial.dataset ?? {}));
 
-/** A stand-in element: the members the contact script and the shared form helper touch. */
-const element = () => ({
-	textContent: "",
-	hidden: false,
-	disabled: false,
-	focus: vi.fn(),
-	setAttribute: vi.fn(),
-	removeAttribute: vi.fn(),
-});
+	if (initial.name) attrs.set("name", initial.name);
 
-/** A button the script listens to; EventTarget gives addEventListener its signal option. */
-class Clickable extends EventTarget {
-	disabled = false;
-	click() {
-		this.dispatchEvent(new Event("click"));
+	return {
+		tagName,
+		value: "",
+		textContent: "",
+		placeholder: "",
+		hidden: false,
+		disabled: false,
+		dataset: Object.fromEntries(dataset),
+		attrs: Object.fromEntries(attrs),
+		focus: vi.fn(),
+		setAttribute(k, v) {
+			attrs.set(k, v);
+		},
+		getAttribute(k) {
+			return attrs.get(k) ?? null;
+		},
+		removeAttribute(k) {
+			attrs.delete(k);
+		},
+		addEventListener(name, fn) {
+			const list = listeners.get(name) ?? [];
+			list.push(fn);
+			listeners.set(name, list);
+		},
+		dispatch(name, event = new Event(name)) {
+			for (const fn of listeners.get(name) ?? []) fn(event);
+		},
+		...initial,
+	};
+}
+
+class FakeSelect extends EventTarget {
+	value: string;
+	attrs: Record<string, string>;
+	constructor(value = "general") {
+		super();
+		this.value = value;
+		this.attrs = { name: "topic" };
+	}
+	setAttribute(k: string, v: string) {
+		this.attrs[k] = v;
+	}
+	getAttribute(k: string) {
+		return k in this.attrs ? this.attrs[k] : null;
+	}
+	removeAttribute(k: string) {
+		delete this.attrs[k];
 	}
 }
 
-/**
- * The contact form as the script finds it, with a fetch that answers when the test says so. `valid` is what the
- * browser's own field checks say; `token` is the security check's; `panel: false` leaves the hold's markup out.
- */
-function mount({
-	valid = true,
-	token = "token",
-	panel: withPanel = true,
-} = {}) {
-	const values = new Map([
+function mount(search = "") {
+	const fieldValues = new Map<string, string>([
 		["name", "Alex Example"],
 		["email", "alex@example.com"],
-		["company", ""],
-		["description", "Hello"],
-		["cf-turnstile-response", token],
+		["company", "Example Co"],
+		["topic", "general"],
+		["path", "webapp"],
+		["timing", "month"],
+		["budgetNote", "$4,000 fixed"],
+		["description", "Interested in discussing an engineering role."],
+		["cf-turnstile-response", "turnstile-token"],
 	]);
 
-	const button = { ...element(), textContent: "Send message" };
-	const status = element();
-	const email = element();
-	const reply = { textContent: "" };
-	const page = { ...element(), hidden: true, querySelector: () => reply };
-	const undo = new Clickable();
-	const sendNow = new Clickable();
+	const topicSelect = new FakeSelect("general");
+	const contractFields = makeNode("DIV", { hidden: true });
+	const announcement = makeNode("P");
+	const messageLabel = makeNode("LABEL", { textContent: "Message" });
+	const messageBox = makeNode("TEXTAREA", { name: "description" });
+	const nameBox = makeNode("INPUT", { name: "name" });
+	const emailBox = makeNode("INPUT", { name: "email" });
+	const pathBox = makeNode("INPUT", { name: "path", value: "webapp" });
 
-	const texts = new Map(
-		[
-			"[data-hold-count]",
-			"[data-hold-email]",
-			"[data-hold-from]",
-			"[data-hold-message]",
-		].map((selector) => [selector, { textContent: "", focus: vi.fn() }]),
+	const turnstileContainer = makeNode("DIV", {
+		dataset: { turnstileSiteKey: "site-key" },
+	});
+
+	const button = makeNode("BUTTON", { textContent: "Send message" });
+	const status = makeNode("P");
+
+	const errorNodes = [
+		"name",
+		"email",
+		"company",
+		"path",
+		"timing",
+		"budgetNote",
+		"description",
+		"turnstileToken",
+	].map((field) =>
+		makeNode("P", { hidden: true, dataset: { formError: field } }),
 	);
 
-	const heading = { scrollIntoView: vi.fn() };
+	const contactReply = makeNode("P");
+	const contactEmailNote = makeNode("P");
 
-	const buttons = new Map([
-		["[data-hold-undo]", undo],
-		["[data-hold-send]", sendNow],
-	]);
-
-	// What the panel holds, for its contains(): its buttons and text parts, and the panel itself (added below).
-	const inPanel = new Set<FocusedStandIn>([
-		...buttons.values(),
-		...texts.values(),
-	]);
-
-	const panel = {
-		...element(),
-		hidden: true,
-		querySelector: (selector: string) =>
-			selector === "h3"
-				? heading
-				: (texts.get(selector) ?? buttons.get(selector) ?? null),
-		contains: inPanel.has.bind(inPanel),
-	};
-
-	inPanel.add(panel);
-
-	const text = (selector: string) => texts.get(selector)?.textContent;
-	const count = texts.get("[data-hold-count]")!;
-	// What has focus, as the page would report it, and the order the hold scrolled and focused in.
-	let active: FocusedStandIn = null;
-	const order: string[] = [];
-
-	panel.focus.mockImplementation(() => {
-		active = panel;
-		order.push(`focus panel (hidden: ${panel.hidden})`);
-	});
-	count.focus.mockImplementation(() => {
-		active = count;
-	});
-	heading.scrollIntoView.mockImplementation(() => {
-		order.push(`scroll heading (hidden: ${panel.hidden})`);
+	const contactSuccess = Object.assign(makeNode("DIV", { hidden: true }), {
+		querySelector: (sel: string) =>
+			sel === "[data-contact-reply]"
+				? contactReply
+				: sel === "[data-contact-email-note]"
+					? contactEmailNote
+					: null,
 	});
 
-	let submit: (() => Promise<void>) | undefined;
+	const contractThanks = makeNode("P");
+	const contractCopyStatus = makeNode("P");
+	const contractRef = makeNode("P", { hidden: true });
 
-	const form = {
-		...element(),
-		id: "contact-form",
-		dataset: { available: "true" },
-		elements: [],
-		checkValidity: () => valid,
-		querySelector: (selector: string) =>
-			({
-				'button[type="submit"]': button,
-				"[data-form-status]": status,
-				'[name="email"]': email,
-			})[selector] ?? null,
-		querySelectorAll: () => [],
-		addEventListener: (
-			type: string,
-			listener: (event: { preventDefault(): void }) => Promise<void>,
-		) => {
-			if (type === "submit")
-				submit = () => listener({ preventDefault: () => {} });
+	const contractSuccess = Object.assign(makeNode("DIV", { hidden: true }), {
+		querySelector: (sel: string) =>
+			sel === "[data-contract-thanks]"
+				? contractThanks
+				: sel === "[data-contract-copy-status]"
+					? contractCopyStatus
+					: sel === "[data-contract-ref]"
+						? contractRef
+						: null,
+	});
+
+	const elements: unknown[] = [
+		nameBox,
+		emailBox,
+		topicSelect,
+		pathBox,
+		messageBox,
+	];
+
+	const form = Object.assign(
+		makeNode("FORM", {
+			id: "contact-form",
+			dataset: { available: "true" },
+		}),
+		{
+			elements,
+			querySelector: (sel: string) => {
+				if (sel === "#cf-topic") return topicSelect;
+
+				if (sel === "[data-contract-fields]") return contractFields;
+
+				if (sel === "[data-topic-announcement]") return announcement;
+
+				if (sel === "[data-message-label]") return messageLabel;
+
+				if (sel === "#cf-description") return messageBox;
+
+				if (sel === "[data-contact-turnstile]") return turnstileContainer;
+
+				if (sel === 'button[type="submit"]') return button;
+
+				if (sel === "[data-form-status]") return status;
+
+				const err = errorNodes.find(
+					(n) => sel === `[data-form-error="${n.dataset.formError}"]`,
+				);
+
+				return err ?? null;
+			},
+			querySelectorAll: (sel: string) =>
+				sel === "[data-form-error]" ? errorNodes : [],
 		},
-	};
+	);
 
-	const answers: ((response: Response) => void)[] = [];
-	const failures: ((error: Error) => void)[] = [];
-	const windowEvents = new EventTarget();
+	// Minimal global shims for HTMLElement / HTMLSelectElement / FormData
+	const scripts = new Map<string, ReturnType<typeof makeNode>>();
+	const turnstileReset = vi.fn();
+	const turnstileRender = vi.fn(() => "widget-1");
+	const fetchMock = vi.fn();
+	const appendChild = vi.fn();
 
-	const documentEvents = Object.assign(new EventTarget(), {
-		visibilityState: "visible",
-		body: { tagName: "BODY" },
-		querySelector: () => form,
-		getElementById: (id: string) =>
-			({
-				"contact-success": page,
-				"contact-hold": withPanel ? panel : null,
-			})[id] ?? null,
+	vi.stubGlobal("HTMLElement", Object);
+	vi.stubGlobal("HTMLSelectElement", FakeSelect);
+	vi.stubGlobal("window", {
+		location: { search },
+		turnstile: { render: turnstileRender, reset: turnstileReset },
 	});
-
-	Object.defineProperty(documentEvents, "activeElement", {
-		get: () => active,
-	});
-	vi.stubGlobal("window", windowEvents);
-	vi.stubGlobal("document", documentEvents);
 	vi.stubGlobal(
 		"FormData",
 		class {
 			get(key: string) {
-				return values.get(key) ?? null;
+				if (key === "topic") return topicSelect.value;
+
+				return fieldValues.get(key) ?? "";
 			}
 		},
 	);
+	vi.stubGlobal("fetch", fetchMock);
+	vi.stubGlobal("document", {
+		head: { appendChild },
+		createElement: (tag: string) => makeNode(tag.toUpperCase()),
+		querySelector: (sel: string) =>
+			sel === "#contact-form" ? form : (scripts.get(sel) ?? null),
+		querySelectorAll: () => [],
+		getElementById: (id: string) =>
+			id === "contact-success"
+				? contactSuccess
+				: id === "contract-success"
+					? contractSuccess
+					: null,
+	});
 
-	const fetch = vi.fn(
-		(_url: string, init: { body: string; keepalive?: boolean }) =>
-			new Promise<Response>((resolve, reject) => {
-				answers.push(resolve);
-				failures.push(reject);
-				void init;
-			}),
-	);
-
-	vi.stubGlobal("fetch", fetch);
-	setupContactForm();
-
-	const sentBodies = () =>
-		fetch.mock.calls.map(([, init]) => JSON.parse(init.body));
+	contractFields.querySelectorAll = (sel: string) =>
+		sel === "[data-form-error]"
+			? errorNodes.filter((n) => n.dataset.formError === "path")
+			: [];
 
 	return {
-		values,
 		form,
-		panel,
-		heading,
-		count,
-		order,
-		focusElsewhere: () => {
-			active = { tagName: "A" };
-		},
-		focusNowhere: () => {
-			active = documentEvents.body;
-		},
-		pressSendNow: () => {
-			active = sendNow;
-			sendNow.click();
-		},
-		page,
+		topicSelect,
+		contractFields,
+		announcement,
+		messageLabel,
+		messageBox,
+		button,
 		status,
-		email,
-		reply,
-		undo,
-		sendNow,
-		text,
-		fetch,
-		sentBodies,
-		leave: () => windowEvents.dispatchEvent(new Event("pagehide")),
-		switchAway: () => {
-			documentEvents.visibilityState = "hidden";
-			documentEvents.dispatchEvent(new Event("visibilitychange"));
+		errorNodes,
+		contactSuccess,
+		contactReply,
+		contactEmailNote,
+		contractSuccess,
+		contractThanks,
+		contractCopyStatus,
+		contractRef,
+		turnstileRender,
+		turnstileReset,
+		fetchMock,
+		fieldValues,
+		async submit() {
+			const event = new Event("submit");
+			event.preventDefault = vi.fn();
+			form.dispatch("submit", event);
+			await vi.waitFor(() => expect(fetchMock).toHaveBeenCalled());
+			await Promise.resolve();
+			await Promise.resolve();
 		},
-		submit: () => submit!(),
-		answer: (body: ContactAnswer = { ok: true }, status = 200) =>
-			answers.shift()!(Response.json(body, { status })),
-		fail: () => failures.shift()!(new TypeError("Failed to fetch")),
 	};
 }
 
+// Type-safe helper on StandInElement
+declare module "vitest" {}
+
 beforeEach(() => {
-	vi.useFakeTimers();
+	vi.restoreAllMocks();
 });
 
 afterEach(() => {
-	vi.useRealTimers();
 	vi.unstubAllGlobals();
 });
 
-it("names the visitor and the address the reply goes to", () => {
-	expect(contactReplyLine("  Alex  Example ", " alex@example.com ")).toBe(
-		"Thanks, Alex. I’ll read it myself and reply by email to alex@example.com.",
+it("keeps unified receipt markup for both message and contract submissions", () => {
+	expect(markup).toContain("<h3>Message sent.</h3>");
+	expect(markup).toContain("<h3>Your brief is in.</h3>");
+	expect(markup).toContain(
+		"I reply with a fixed-price first milestone, or a question or two.",
 	);
-	expect(contactReplyLine("   ", "alex@example.com")).toBe(
-		"Thanks, there. I’ll read it myself and reply by email to alex@example.com.",
+	expect(markup).not.toContain("contact-hold");
+});
+
+it("initializes contract fields progressively from ?topic=contract and topic changes", () => {
+	const ui = mount("?topic=contract");
+	setupContactPage();
+
+	expect(ui.topicSelect.value).toBe("contract");
+	expect(ui.contractFields.hidden).toBe(false);
+	expect(ui.messageLabel.textContent).toBe("Project overview");
+	expect(ui.turnstileRender).toHaveBeenCalledOnce();
+
+	ui.topicSelect.value = "hiring";
+	ui.topicSelect.dispatchEvent(new Event("change"));
+	expect(ui.contractFields.hidden).toBe(true);
+	expect(ui.messageLabel.textContent).toBe("Message");
+	expect(ui.announcement.textContent).toBe(
+		"Project type, timeline, and budget fields hidden.",
 	);
-	expect(contactReplyLine("Alex", "  ")).toBeNull();
 });
 
-it("greets by the first word of a name without doubling its punctuation", () => {
-	expect(greetingName("Dr. Jane Q. Example")).toBe("Dr");
-	expect(greetingName("J. Smith")).toBe("J");
-	expect(greetingName("Smith, Jane")).toBe("Smith");
-	expect(greetingName("Alex")).toBe("Alex");
-	expect(greetingName(undefined)).toBe("there");
-	expect(greetingName(" ... ")).toBe("there");
-});
-
-it("counts whole seconds down to zero", () => {
-	expect(secondsLeft(15_000, 0)).toBe(15);
-	expect(secondsLeft(15_000, 14_001)).toBe(1);
-	expect(secondsLeft(15_000, 15_000)).toBe(0);
-	expect(secondsLeft(15_000, 20_000)).toBe(0);
-	expect(holdCountText(2)).toBe("Sending in 2 seconds.");
-	expect(holdCountText(1)).toBe("Sending in 1 second.");
-});
-
-it("holds the message where the visitor can check it, then sends it when the time is up", async () => {
-	const contact = mount();
-
-	contact.values.set("company", "Example Studio");
-	const sending = contact.submit();
-
-	expect(contact.fetch).not.toHaveBeenCalled();
-	expect(contact.form.hidden).toBe(true);
-	expect(contact.panel.hidden).toBe(false);
-	expect(contact.heading.scrollIntoView).toHaveBeenCalledWith({
-		block: "nearest",
+it("submits hiring/general messages to /api/contact with a [Topic: ...] prefix and renders receipt", async () => {
+	const ui = mount("?topic=hiring");
+	ui.fetchMock.mockResolvedValueOnce({
+		ok: true,
+		status: 200,
+		json: async () => ({ ok: true }),
 	});
-	expect(contact.panel.focus).toHaveBeenCalledWith({ preventScroll: true });
-	// The heading is scrolled to once the panel is shown (a hidden panel has no box to scroll to), then focused.
-	expect(contact.order).toEqual([
-		"scroll heading (hidden: false)",
-		"focus panel (hidden: false)",
-	]);
-	expect(contact.text("[data-hold-count]")).toBe(
-		holdCountText(CONTACT_HOLD_SECONDS),
+	setupContactPage();
+
+	await ui.submit();
+
+	expect(ui.fetchMock).toHaveBeenCalledWith(
+		"/api/contact",
+		expect.objectContaining({ method: "POST" }),
 	);
-	expect(contact.text("[data-hold-email]")).toBe("alex@example.com");
-	expect(contact.text("[data-hold-from]")).toBe("Alex Example, Example Studio");
-	expect(contact.text("[data-hold-message]")).toBe("Hello");
 
-	await vi.advanceTimersByTimeAsync(CONTACT_HOLD_SECONDS * 1000 - 1000);
-	expect(contact.text("[data-hold-count]")).toBe("Sending in 1 second.");
-	expect(contact.fetch).not.toHaveBeenCalled();
-
-	await vi.advanceTimersByTimeAsync(1000);
-	expect(contact.fetch).toHaveBeenCalledTimes(1);
-	expect(contact.fetch.mock.calls[0][1].keepalive).toBe(true);
-	// While it sends, the panel stays up and can no longer be undone; the form does not come back.
-	expect(contact.text("[data-hold-count]")).toBe("Sending…");
-	expect(contact.panel.hidden).toBe(false);
-	expect(contact.form.hidden).toBe(true);
-	expect(contact.undo.disabled).toBe(true);
-	expect(contact.sendNow.disabled).toBe(true);
-	// The count takes focus, so "Sending…" is read out.
-	expect(contact.count.focus).toHaveBeenCalled();
-	contact.answer();
-	await sending;
-
-	expect(contact.panel.hidden).toBe(true);
-	expect(contact.page.hidden).toBe(false);
-	expect(contact.reply.textContent).toBe(
-		"Thanks, Alex. I’ll read it myself and reply by email to alex@example.com.",
+	const body = JSON.parse(String(ui.fetchMock.mock.calls[0][1].body));
+	expect(body.description).toContain("[Topic: Hiring / full-time role]");
+	expect(body.description).toContain(
+		"Interested in discussing an engineering role.",
 	);
+	expect(ui.form.hidden).toBe(true);
+	expect(ui.contactSuccess.hidden).toBe(false);
+	expect(ui.contactEmailNote.textContent).toContain("alex@example.com");
+	expect(ui.turnstileReset).toHaveBeenCalled();
 });
 
-it("sends nothing on Undo and edit, and sends at once on Send now", async () => {
-	const contact = mount();
-	const first = contact.submit();
-
-	contact.undo.click();
-	await first;
-	await vi.advanceTimersByTimeAsync(60_000);
-
-	expect(contact.fetch).not.toHaveBeenCalled();
-	expect(contact.form.hidden).toBe(false);
-	expect(contact.panel.hidden).toBe(true);
-	expect(contact.status.textContent).toBe(
-		"Not sent. Edit your message, then send it again.",
-	);
-	expect(contact.email.focus).toHaveBeenCalled();
-
-	// Leaving after Undo sends nothing: the hold is over.
-	contact.leave();
-	contact.switchAway();
-	await vi.advanceTimersByTimeAsync(0);
-	expect(contact.fetch).not.toHaveBeenCalled();
-
-	contact.values.set("email", "alex@example.org");
-
-	const second = contact.submit();
-
-	expect(contact.undo.disabled).toBe(false);
-	expect(contact.text("[data-hold-email]")).toBe("alex@example.org");
-	expect(contact.panel.focus).toHaveBeenLastCalledWith({ preventScroll: true });
-	contact.pressSendNow();
-	await vi.advanceTimersByTimeAsync(0);
-	expect(contact.sentBodies()).toEqual([
-		expect.objectContaining({ email: "alex@example.org" }),
-	]);
-	// Focus moves to the count, not left on the button that Send now disabled.
-	expect(contact.count.focus).toHaveBeenCalled();
-	contact.answer();
-	await second;
-	expect(contact.reply.textContent).toContain("alex@example.org");
-});
-
-it("sends at once when the visitor leaves or switches away, since Undo only works on the page", async () => {
-	for (const away of ["leave", "switchAway"] as const) {
-		const contact = mount();
-		const sending = contact.submit();
-
-		contact[away]();
-
-		// The send starts in the microtasks after the event, with no timer run: a page that is unloading runs no timers.
-		for (let step = 0; step < 5; step++) await Promise.resolve();
-		expect(contact.fetch).toHaveBeenCalledTimes(1);
-		expect(contact.fetch.mock.calls[0][1].keepalive).toBe(true);
-		contact.answer();
-		await sending;
-		vi.unstubAllGlobals();
-	}
-});
-
-it("moves focus to the count when nothing had focus as the hold ends", async () => {
-	const contact = mount();
-	const sending = contact.submit();
-
-	contact.focusNowhere();
-	await vi.advanceTimersByTimeAsync(CONTACT_HOLD_SECONDS * 1000);
-	expect(contact.count.focus).toHaveBeenCalledWith({ preventScroll: true });
-	contact.answer();
-	await sending;
-});
-
-it("leaves focus where it is when it was outside the panel as the hold ends", async () => {
-	const contact = mount();
-	const sending = contact.submit();
-
-	contact.focusElsewhere();
-	await vi.advanceTimersByTimeAsync(CONTACT_HOLD_SECONDS * 1000);
-	expect(contact.fetch).toHaveBeenCalledTimes(1);
-	expect(contact.count.focus).not.toHaveBeenCalled();
-	contact.answer();
-	await sending;
-});
-
-it("ignores a second send while a message is held", async () => {
-	const contact = mount();
-	const first = contact.submit();
-
-	await contact.submit();
-	await vi.advanceTimersByTimeAsync(CONTACT_HOLD_SECONDS * 1000);
-	expect(contact.fetch).toHaveBeenCalledTimes(1);
-	contact.answer();
-	await first;
-});
-
-it("returns to the form when the held message is refused, where the message shows", async () => {
-	const contact = mount();
-	const sending = contact.submit();
-
-	contact.sendNow.click();
-	await vi.advanceTimersByTimeAsync(0);
-	contact.answer({ ok: false, error: "Captcha failed." }, 403);
-	await sending;
-
-	expect(contact.panel.hidden).toBe(true);
-	expect(contact.form.hidden).toBe(false);
-	expect(contact.status.textContent).toBe("Captcha failed.");
-	expect(contact.status.focus).toHaveBeenCalled();
-});
-
-it("brings the form back before a failed send's message takes focus", async () => {
-	const contact = mount();
-	const sending = contact.submit();
-	let formHiddenAtFocus: boolean | undefined;
-
-	contact.status.focus.mockImplementation(() => {
-		formHiddenAtFocus = contact.form.hidden;
+it("submits contract inquiries to /api/software-inquiry and renders personalized brief receipt", async () => {
+	const ui = mount("?topic=contract");
+	ui.fieldValues.set("path", "workflow");
+	ui.fetchMock.mockResolvedValueOnce({
+		ok: true,
+		status: 200,
+		json: async () => ({
+			ok: true,
+			brief: { name: "Alex Example", email: "alex@example.com" },
+			clientCopyStatus: "sent",
+		}),
 	});
-	contact.sendNow.click();
-	await vi.advanceTimersByTimeAsync(0);
-	contact.fail();
-	await sending;
+	setupContactPage();
 
-	expect(contact.status.textContent).toBe(
-		"We couldn’t confirm your message was sent. Your text is still here. Try again or use email.",
+	await ui.submit();
+
+	expect(ui.fetchMock).toHaveBeenCalledWith(
+		"/api/software-inquiry",
+		expect.objectContaining({ method: "POST" }),
 	);
-	expect(formHiddenAtFocus).toBe(false);
-	expect(contact.panel.hidden).toBe(true);
-});
 
-it("does not hold a form the server would refuse at once", async () => {
-	for (const options of [{ valid: false }, { token: "" }, { panel: false }]) {
-		const contact = mount(options);
-		const sending = contact.submit();
-
-		await vi.advanceTimersByTimeAsync(0);
-		expect(contact.fetch, JSON.stringify(options)).toHaveBeenCalledTimes(1);
-		expect(contact.panel.hidden).toBe(true);
-		contact.answer();
-		await sending;
-		vi.unstubAllGlobals();
-	}
-});
-
-it("names the address that was sent, even when the field changes while sending", async () => {
-	const contact = mount();
-	const sending = contact.submit();
-
-	contact.sendNow.click();
-	await vi.advanceTimersByTimeAsync(0);
-	contact.values.set("name", "Sam Other");
-	contact.values.set("email", "changed@example.com");
-	contact.answer();
-	await sending;
-
-	expect(contact.reply.textContent).toBe(
-		"Thanks, Alex. I’ll read it myself and reply by email to alex@example.com.",
+	const body = JSON.parse(String(ui.fetchMock.mock.calls[0][1].body));
+	expect(body.path).toBe("workflow");
+	expect(body.today).toBe("Interested in discussing an engineering role.");
+	expect(ui.form.hidden).toBe(true);
+	expect(ui.contractSuccess.hidden).toBe(false);
+	expect(ui.contractThanks.textContent).toBe(
+		"Thanks, Alex. I’ll read it myself and reply within two business days.",
 	);
-});
-
-it("gives the hold every part the script fills, with a fixed label and no other address", () => {
-	for (const hook of [
-		'<h3 id="contact-hold-title">Check it before it sends.</h3>',
-		`<p id="contact-hold-count" class="contact-hold-count" role="timer" aria-labelledby="contact-hold-count" tabindex="-1" data-hold-count>${holdCountText(CONTACT_HOLD_SECONDS)}</p>`,
-		'aria-labelledby="contact-hold-title" aria-describedby="contact-hold-when contact-hold-about"',
-		// Hidden from the page's reading order; a description can still be read from a hidden element.
-		`<p id="contact-hold-when" hidden>It sends in ${CONTACT_HOLD_SECONDS} seconds unless you undo it.</p>`,
-		"I’ll reply to <span data-hold-email></span>. If anything needs fixing, undo and edit it. Leaving or switching away from this page sends it right away.",
-		"data-hold-undo>Undo and edit</button>",
-		"data-hold-send>Send now</button>",
-		"data-hold-from></p>",
-		"data-hold-message></p>",
-	])
-		expect(holdPanel).toContain(hook);
-
-	expect(holdFromText(" Alex ", "")).toBe("Alex");
-	expect(holdFromText("Alex", " Example Studio ")).toBe("Alex, Example Studio");
-
-	// The count keeps the site's focus ring: it takes focus from the keyboard when the message starts sending.
-	for (const rule of readFileSync("src/styles/global.css", "utf8").match(
-		/[^{}]*(contact-hold|form-hold|data-hold)[^{}]*\{[^}]*\}/g,
-	) ?? [])
-		expect(rule).not.toMatch(
-			/outline(-style)?\s*:\s*(none|0)\b|outline-color\s*:\s*transparent/,
-		);
-	expect(holdPanel).not.toContain("mailto:");
-	expect(success).not.toContain("mailto:");
-	expect(success).not.toMatch(/typo/i);
-});
-
-it("says what happens next without promising a reply time", () => {
-	for (const sentence of [
-		"<h3>Message received.</h3>",
-		"Thanks for getting in touch. I’ll read it myself and reply by email.",
-		"A short confirmation email should arrive soon. If it doesn’t, check your spam folder. Your message reached me either way.",
-	])
-		expect(success).toContain(sentence);
-
-	expect(success).not.toMatch(/business day|within|hours|minutes|today/i);
-});
-
-it("rests on the flow the copy describes: the owner's copy replies to the visitor, and the visitor gets a confirmation", () => {
-	const input: ContactInput = {
-		name: "Alex Example",
-		email: "alex@example.com",
-		company: "",
-		description: "Hello",
-		turnstileToken: "token",
-	};
-
-	expect(
-		contactOwnerMessage({
-			input,
-			from: "from@example.com",
-			to: "owner@example.com",
-		}).reply_to,
-	).toBe("alex@example.com");
-	expect(contactReplyMessage({ input, from: "from@example.com" }).to).toEqual([
-		"alex@example.com",
-	]);
-	expect(readFileSync("src/server/flows/contact.ts", "utf8")).toMatch(
-		/mail\s*\.send\(\s*contactReplyMessage\(\s*\{\s*input,\s*from\s*\}\s*\)\s*\)\s*\.pipe\(\s*Effect\.ignore\s*\)/,
+	expect(ui.contractCopyStatus.textContent).toBe(
+		"A copy is on its way to alex@example.com.",
 	);
+	expect(ui.contractRef.hidden).toBe(false);
+	expect(ui.contractRef.textContent).toMatch(/^Brief reference: /);
+});
+
+it("maps contract appGoal errors to description and focuses first invalid control", async () => {
+	const ui = mount("?topic=contract");
+	ui.fetchMock.mockResolvedValueOnce({
+		ok: false,
+		status: 400,
+		json: async () => ({
+			ok: false,
+			errors: { appGoal: "Tell me a bit about the project." },
+		}),
+	});
+	setupContactPage();
+
+	await ui.submit();
+
+	const descError = ui.errorNodes.find(
+		(n) => n.dataset.formError === "description",
+	);
+
+	expect(descError?.textContent).toBe("Tell me a bit about the project.");
+	expect(descError?.hidden).toBe(false);
+	expect(ui.status.textContent).toBe("Please check the highlighted fields.");
+	expect(ui.form.hidden).toBe(false);
+	expect(ui.contractSuccess.hidden).toBe(true);
 });

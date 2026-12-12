@@ -1,0 +1,60 @@
+<!doctype html>
+<!-- Projects (/projects): Tally and Kaillera Next presented cleanly side by side on warm paper. -->
+<html lang="en" data-duration="6000">
+<head>
+<meta charset="utf-8" />
+<link rel="stylesheet" href="../kit.css" />
+<style>
+  h1 { position: absolute; left: 64px; top: 96px; margin: 0; white-space: nowrap; }
+  .marker { position: absolute; left: 64px; top: 196px; width: 516px; height: 3px; background: var(--accent); will-change: transform; }
+  .cards { position: absolute; left: 64px; top: 212px; width: 1072px; display: grid; grid-template-columns: 516px 516px; gap: 40px; }
+  .project { will-change: opacity; }
+  .project .shot { width: 516px; height: 224px; }
+  .project h2 { margin: 18px 0 0; font: 400 36px/1.1 var(--serif); letter-spacing: -.03em; white-space: nowrap; }
+  .project .status { margin-top: 8px; white-space: nowrap; }
+</style>
+</head>
+<body>
+<main class="frame card">
+  <p class="kicker">Projects</p>
+  <h1 class="h-68">Selected products.</h1>
+  <div class="marker"></div>
+  <div class="cards">
+    <article class="project c1">
+      <div class="capture shot"><img src="../../../src/assets/projects/tally/transactions-demo-2026-09-26.webp" alt="" width="1200" height="800" /></div>
+      <h2>Tally</h2>
+      <p class="status">In development · public demo</p>
+    </article>
+    <article class="project c2">
+      <div class="capture shot"><img src="../../../src/assets/projects/kaillera-next/landing-2026-09-26.webp" alt="" width="1252" height="835" /></div>
+      <h2>Kaillera Next</h2>
+      <p class="status">In development · playable demo build</p>
+    </article>
+  </div>
+  <p class="url">thesuperhuman.us/projects</p>
+</main>
+<script src="../kit.js"></script>
+<script>
+  const { play, ease } = og;
+
+  play('.marker', [
+    [900, { transform: 'translateX(0)', easing: ease.inOut }],
+    [1400, { transform: 'translateX(556px)' }],
+    [3400, { transform: 'translateX(556px)', easing: ease.inOut }],
+    [3900, { transform: 'translateX(0)' }],
+  ]);
+  play('.c1', [
+    [900, { opacity: 1, easing: ease.inOut }],
+    [1400, { opacity: .55 }],
+    [3400, { opacity: .55, easing: ease.inOut }],
+    [3900, { opacity: 1 }],
+  ]);
+  play('.c2', [
+    [900, { opacity: .55, easing: ease.inOut }],
+    [1400, { opacity: 1 }],
+    [3400, { opacity: 1, easing: ease.inOut }],
+    [3900, { opacity: .55 }],
+  ]);
+</script>
+</body>
+</html>

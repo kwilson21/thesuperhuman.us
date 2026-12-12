@@ -2,7 +2,6 @@
 export const prerender = false;
 
 import BaseLayout from "~/layouts/BaseLayout.astro";
-import MusicNav from "~/components/audio/MusicNav.astro";
 import AudioFooter from "~/components/audio/AudioFooter.astro";
 import ReleaseInterest from "~/components/audio/ReleaseInterest.astro";
 import LyricVideo from "~/components/audio/LyricVideo.astro";
@@ -54,7 +53,6 @@ const videoId = `video-${first.id}`;
 ---
 <BaseLayout title={`${release.title} · ${release.artist}`} description={`Listen to ${release.title} by ${release.artist}. ${release.status === 'preview' ? 'Streaming preview.' : 'Music release.'}`} ogImage={release.artwork}>
   <div class="site-shell music-page premiere-page">
-    <MusicNav />
     <header class="premiere-masthead">
       <div class="masthead-artist"><span><PersonalNameText text={release.artist} /></span></div>
       <h1 class:list={['masthead-title', { 'masthead-title-long': mainTitle.length > 12 }]} style={`--masthead-word:${longestWord}`}>{mainTitle}</h1>

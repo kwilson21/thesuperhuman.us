@@ -4,7 +4,11 @@ import {
 	agreementHeaders,
 } from "~/lib/agreement-host";
 import { defineMiddleware } from "astro:middleware";
-import { mainSitePath, rewritePathForHost } from "~/lib/host-routing";
+import {
+	mainAudioRedirect,
+	mainSitePath,
+	rewritePathForHost,
+} from "~/lib/host-routing";
 import { verifyOwnerAccess } from "~/lib/owner-access";
 import { withSecurityHeaders } from "~/lib/security-headers";
 import { fromThisSite } from "~/lib/same-origin";
@@ -160,6 +164,17 @@ async function handle(
 				location: mainSitePath(host, url.pathname),
 			},
 		});
+	}
+
+	if (!context.isPrerendered) {
+		const target = mainAudioRedirect(host, context.url.pathname);
+
+		if (target) {
+			return new Response(null, {
+				status: 301,
+				headers: { location: `${target}${url.search}` },
+			});
+		}
 	}
 
 	const rewritten = rewritePathForHost(host, context.url.pathname);

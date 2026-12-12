@@ -33,12 +33,35 @@ describe("publicReleasePages", () => {
 });
 
 describe("shouldIncludeSitemapPage", () => {
-	it("removes duplicate aliases and non-page routes from the public sitemap", () => {
-		expect(shouldIncludeSitemapPage("https://thesuperhuman.us/services")).toBe(
+	it("removes duplicate aliases, redirects, audio routes, and non-page routes from the public sitemap", () => {
+		expect(shouldIncludeSitemapPage("https://thesuperhuman.us/projects")).toBe(
 			true,
+		);
+		expect(shouldIncludeSitemapPage("https://thesuperhuman.us/services")).toBe(
+			false,
 		);
 		expect(
 			shouldIncludeSitemapPage("https://thesuperhuman.us/audio/services"),
+		).toBe(false);
+		expect(
+			shouldIncludeSitemapPage("https://thesuperhuman.us/music/old-news"),
+		).toBe(false);
+		expect(shouldIncludeSitemapPage("https://thesuperhuman.us/building")).toBe(
+			false,
+		);
+		expect(
+			shouldIncludeSitemapPage("https://thesuperhuman.us/building/tally"),
+		).toBe(false);
+		expect(
+			shouldIncludeSitemapPage("https://thesuperhuman.us/software/start"),
+		).toBe(false);
+		expect(shouldIncludeSitemapPage("https://thesuperhuman.us/writing")).toBe(
+			false,
+		);
+		expect(
+			shouldIncludeSitemapPage(
+				"https://thesuperhuman.us/writing/ai-gives-you-speed",
+			),
 		).toBe(true);
 		expect(
 			shouldIncludeSitemapPage("https://thesuperhuman.us/services.html"),

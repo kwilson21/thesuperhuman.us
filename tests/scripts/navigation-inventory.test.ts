@@ -33,9 +33,10 @@ describe("central navigation inventory", () => {
 			),
 		);
 		expect(result.classifications["agreements.astro"]).toBe("private");
-		expect(result.classifications["building/threadline.astro"]).toBe(
-			"no-store",
+		expect(result.classifications["writing/ai-gives-you-speed.astro"]).toBe(
+			"public",
 		);
+		expect(result.classifications["contact.astro"]).toBe("form");
 		expect(result.inventory.sources).toContain("/audio/start");
 		expect(result.inventory.targets).not.toContain("/audio/start");
 	});
@@ -91,7 +92,7 @@ describe("central navigation inventory", () => {
 		expect(() =>
 			classifyPage("new.astro", "---\nreturn Astro.redirect('/work');\n---\n"),
 		).toThrow("Review changed response semantics");
-		expect(classifyPage("software/start.astro", "")).toBe("form");
+		expect(classifyPage("contact.astro", "")).toBe("form");
 
 		for (const marker of ["no-store", "Astro.cookies", "Astro.redirect"])
 			expect(() => classifyPage("music/[slug].astro", marker)).toThrow(

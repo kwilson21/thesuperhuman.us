@@ -6,7 +6,7 @@ const read = (path: string) =>
 
 const css = read("src/styles/global.css");
 const footer = read("src/components/Footer.astro");
-const sheet = read("src/layouts/ServiceSheet.astro");
+const audioFooter = read("src/components/audio/AudioFooter.astro");
 
 it("opts labelled icons into optical spacing without changing text-only buttons", () => {
 	expect(css).toMatch(
@@ -24,32 +24,18 @@ it("opts labelled icons into optical spacing without changing text-only buttons"
 	);
 });
 
-it("uses identical optical treatment for the floating and footer action without changing docking", () => {
-	expect(
-		footer.match(/class="site-button site-button-large site-button-trailing"/g),
-	).toHaveLength(2);
-	expect(
-		footer.match(
-			/<span class="site-button-icon" aria-hidden="true">→<\/span>/g,
-		),
-	).toHaveLength(2);
-	expect(footer).toContain("--contact-action-max: 15rem;");
-	expect(footer).toContain("position: sticky;");
+it("uses consistent optical trailing icon treatment in both main and audio closing panels", () => {
+	expect(footer).toContain(
+		'class="site-button site-button-large site-button-trailing"',
+	);
+	expect(footer).toContain(
+		'<span class="site-button-icon" aria-hidden="true">→</span>',
+	);
+	expect(audioFooter).toContain(
+		'class="site-button site-button-large site-button-trailing"',
+	);
 	expect(css).toMatch(/\.site-button-large \{[^}]*min-height: 52px;/);
 	expect(css).toContain(
 		".site-button-large.site-button-trailing { padding-inline-end: min(var(--space-5), 6.25vw); }",
 	);
-});
-
-it("treats print and forward actions according to their icon side", () => {
-	expect(sheet).toContain(
-		'class="site-button site-button-trailing row-button"',
-	);
-	expect(sheet).toContain(
-		'class="site-button site-button-outline site-button-leading" data-print-sheet',
-	);
-	expect(sheet).toContain(
-		'<svg class="site-button-icon" width="18" height="18"',
-	);
-	expect(sheet).not.toContain(".site-button { gap:");
 });

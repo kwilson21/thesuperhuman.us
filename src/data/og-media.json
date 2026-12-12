@@ -1,26 +1,21 @@
 {
   "about": {
-    "image": "/og/about-47cbfd0b33.png",
-    "video": "/og/about-ba81fc7496.mp4",
+    "image": "/og/about-e27acea196.png",
+    "video": "/og/about-ebc06bfc29.mp4",
     "width": 1200,
     "height": 630,
-    "durationMs": 7200,
-    "imageBytes": 341717,
-    "videoBytes": 1066222,
-    "frames": "52abe742237094a7",
+    "durationMs": 6000,
+    "imageBytes": 349433,
+    "videoBytes": 244865,
+    "frames": "9906e5e4f6da77d5",
     "inputs": [
-      "public/fonts/kazon-name-text.woff2",
       "public/fonts/libron-v0.25/Libron-Regular.woff2",
       "scripts/og-video/kit.css",
       "scripts/og-video/kit.js",
       "scripts/og-video/scenes/about.html",
-      "src/assets/site/controller-v1.webp",
-      "src/assets/site/headphones-v1.webp",
-      "src/assets/site/laptop-v1.webp",
-      "src/assets/site/notebook-v1.webp",
       "src/assets/site/terrain-v1.webp"
     ],
-    "source": "e1a2a9cc22290b60",
+    "source": "9d9843228f559b8f",
     "encoding": "5341c8ca6c6bf333"
   },
   "audio": {
@@ -120,45 +115,24 @@
     "source": "a935fc359250105e",
     "encoding": "5341c8ca6c6bf333"
   },
-  "building": {
-    "image": "/og/building-9c404bf583.png",
-    "video": "/og/building-89affbdd1e.mp4",
+  "home": {
+    "image": "/og/home-6a19678aab.png",
+    "video": "/og/home-31bfd83068.mp4",
     "width": 1200,
     "height": 630,
     "durationMs": 6000,
-    "imageBytes": 130596,
-    "videoBytes": 360886,
-    "frames": "11301aece9f32b67",
-    "inputs": [
-      "public/fonts/libron-v0.25/Libron-Italic.woff2",
-      "public/fonts/libron-v0.25/Libron-Regular.woff2",
-      "scripts/og-video/kit.css",
-      "scripts/og-video/kit.js",
-      "scripts/og-video/scenes/building.html"
-    ],
-    "source": "a4b90bba138bf4dc",
-    "encoding": "5341c8ca6c6bf333"
-  },
-  "home": {
-    "image": "/og/home-feaa0743d2.png",
-    "video": "/og/home-e4fba17fa8.mp4",
-    "width": 1200,
-    "height": 630,
-    "durationMs": 7000,
-    "imageBytes": 439902,
-    "videoBytes": 652405,
-    "frames": "833c6ee593b57002",
+    "imageBytes": 437841,
+    "videoBytes": 276118,
+    "frames": "6943a606fb128648",
     "inputs": [
       "public/fonts/kazon-name-display.woff2",
       "public/fonts/libron-v0.25/Libron-Regular.woff2",
       "scripts/og-video/kit.css",
       "scripts/og-video/kit.js",
       "scripts/og-video/scenes/home.html",
-      "src/assets/projects/kaillera-next/landing-2026-09-26.webp",
-      "src/assets/projects/tally/transactions-demo-2026-09-26.webp",
       "src/assets/site/studio-v1.webp"
     ],
-    "source": "a291aa6339243e1f",
+    "source": "e2b1ccff0489f421",
     "encoding": "5341c8ca6c6bf333"
   },
   "music-old-news": {
@@ -202,76 +176,33 @@
     "source": "91fdc2a38173b438",
     "encoding": "5341c8ca6c6bf333"
   },
-  "personal-website": {
-    "image": "/og/personal-website-3d9951c557.png",
-    "video": "/og/personal-website-02c685f11b.mp4",
-    "width": 1200,
-    "height": 630,
-    "durationMs": 6000,
-    "imageBytes": 337470,
-    "videoBytes": 274574,
-    "frames": "ea56ed90d623ba54",
-    "inputs": [
-      "public/fonts/libron-v0.25/Libron-Italic.woff2",
-      "public/fonts/libron-v0.25/Libron-Regular.woff2",
-      "scripts/og-video/kit.css",
-      "scripts/og-video/kit.js",
-      "scripts/og-video/scenes/personal-website.html",
-      "src/assets/projects/website/home-after.png",
-      "src/assets/projects/website/home-before.png"
-    ],
-    "source": "ecd7a109c49eaddc",
-    "encoding": "5341c8ca6c6bf333"
-  },
-  "personal-website-story": {
-    "image": "/og/personal-website-story-c361104d85.png",
-    "video": "/og/personal-website-story-989d550c9f.mp4",
-    "width": 1200,
-    "height": 630,
-    "durationMs": 6800,
-    "imageBytes": 381987,
-    "videoBytes": 608000,
-    "frames": "09e49a9b057dfab0",
-    "inputs": [
-      "public/fonts/libron-v0.25/Libron-Regular.woff2",
-      "scripts/og-video/kit.css",
-      "scripts/og-video/kit.js",
-      "scripts/og-video/scenes/personal-website-story.html",
-      "src/assets/site/redesign-studies/a-quiet-studio.webp",
-      "src/assets/site/redesign-studies/b-living-editorial.webp",
-      "src/assets/site/redesign-studies/c-project-gallery.webp",
-      "src/assets/site/redesign-studies/d-open-landscape.webp"
-    ],
-    "source": "5d9c12de5ca519bb",
-    "encoding": "5341c8ca6c6bf333"
-  },
   "privacy": {
-    "image": "/og/privacy-7b6434ee39.png",
-    "video": "/og/privacy-139cf50064.mp4",
+    "image": "/og/privacy-bf19c974bd.png",
+    "video": "/og/privacy-d626266a18.mp4",
     "width": 1200,
     "height": 630,
     "durationMs": 6000,
-    "imageBytes": 140851,
-    "videoBytes": 170597,
-    "frames": "ec6e14c9146720df",
+    "imageBytes": 147373,
+    "videoBytes": 161092,
+    "frames": "90b902a3a91f3f23",
     "inputs": [
       "public/fonts/libron-v0.25/Libron-Regular.woff2",
       "scripts/og-video/kit.css",
       "scripts/og-video/kit.js",
       "scripts/og-video/scenes/privacy.html"
     ],
-    "source": "f4d1c624b48312df",
+    "source": "86693fa92c183215",
     "encoding": "5341c8ca6c6bf333"
   },
   "project-kaillera-next": {
-    "image": "/og/project-kaillera-next-f31199ba50.png",
-    "video": "/og/project-kaillera-next-fe2da5fe03.mp4",
+    "image": "/og/project-kaillera-next-17df594068.png",
+    "video": "/og/project-kaillera-next-7a0f236239.mp4",
     "width": 1200,
     "height": 630,
     "durationMs": 6000,
-    "imageBytes": 204689,
-    "videoBytes": 208510,
-    "frames": "d941488566f008aa",
+    "imageBytes": 218869,
+    "videoBytes": 227007,
+    "frames": "6fdff994e6e8bc58",
     "inputs": [
       "public/fonts/libron-v0.25/Libron-Regular.woff2",
       "scripts/og-video/kit.css",
@@ -279,18 +210,18 @@
       "scripts/og-video/scenes/project-kaillera-next.html",
       "src/assets/projects/kaillera-next/landing-2026-09-26.webp"
     ],
-    "source": "61aa51377e7a4ffe",
+    "source": "4a6ec9e74d400c85",
     "encoding": "5341c8ca6c6bf333"
   },
   "project-tally": {
-    "image": "/og/project-tally-8d03a58472.png",
-    "video": "/og/project-tally-90c337cad6.mp4",
+    "image": "/og/project-tally-7a3a6f3b4e.png",
+    "video": "/og/project-tally-49d0ae6f47.mp4",
     "width": 1200,
     "height": 630,
     "durationMs": 7200,
-    "imageBytes": 175838,
-    "videoBytes": 341225,
-    "frames": "ba41543f799727b3",
+    "imageBytes": 180602,
+    "videoBytes": 340233,
+    "frames": "b4d8fc5f96374d2f",
     "inputs": [
       "public/fonts/libron-v0.25/Libron-Regular.woff2",
       "scripts/og-video/kit.css",
@@ -298,123 +229,45 @@
       "scripts/og-video/scenes/project-tally.html",
       "src/assets/projects/tally/home-annotated.webp"
     ],
-    "source": "637cb6aca1b85697",
+    "source": "18f3a214643b0b43",
     "encoding": "5341c8ca6c6bf333"
   },
-  "project-threadline": {
-    "image": "/og/project-threadline-0770369cfe.jpg",
-    "video": "/og/project-threadline-a6e8cbd1db.mp4",
+  "projects": {
+    "image": "/og/projects-dd23e44d33.png",
+    "video": "/og/projects-8662c73091.mp4",
     "width": 1200,
     "height": 630,
     "durationMs": 6000,
-    "imageBytes": 69064,
-    "videoBytes": 428735,
-    "frames": "0e722256ed2dba7f",
-    "inputs": [
-      "public/fonts/libron-v0.25/Libron-Italic.woff2",
-      "public/fonts/libron-v0.25/Libron-Regular.woff2",
-      "scripts/og-video/kit.css",
-      "scripts/og-video/kit.js",
-      "scripts/og-video/scenes/project-threadline.html",
-      "src/assets/site/threadline-v1.webp"
-    ],
-    "source": "a539235b77dbb212",
-    "encoding": "5341c8ca6c6bf333"
-  },
-  "services": {
-    "image": "/og/services-d64d68f2e8.png",
-    "video": "/og/services-3ebf962499.mp4",
-    "width": 1200,
-    "height": 630,
-    "durationMs": 7200,
-    "imageBytes": 339477,
-    "videoBytes": 768679,
-    "frames": "c5d8957c6ad727c9",
-    "inputs": [
-      "public/fonts/kazon-name-text.woff2",
-      "public/fonts/libron-v0.25/Libron-Regular.woff2",
-      "scripts/og-video/kit.css",
-      "scripts/og-video/kit.js",
-      "scripts/og-video/scenes/services.html",
-      "src/assets/site/work-with-me-mixing.webp",
-      "src/assets/site/work-with-me-software.webp",
-      "src/assets/site/work-with-me-website.webp"
-    ],
-    "source": "1c4c1ab5448c642f",
-    "encoding": "5341c8ca6c6bf333"
-  },
-  "software-start": {
-    "image": "/og/software-start-23621b62eb.png",
-    "video": "/og/software-start-72db43281e.mp4",
-    "width": 1200,
-    "height": 630,
-    "durationMs": 7200,
-    "imageBytes": 143988,
-    "videoBytes": 351137,
-    "frames": "b20acff9da5fdc9e",
+    "imageBytes": 172267,
+    "videoBytes": 283286,
+    "frames": "a378d74842e3f73a",
     "inputs": [
       "public/fonts/libron-v0.25/Libron-Regular.woff2",
       "scripts/og-video/kit.css",
       "scripts/og-video/kit.js",
-      "scripts/og-video/scenes/software-start.html"
+      "scripts/og-video/scenes/projects.html",
+      "src/assets/projects/kaillera-next/landing-2026-09-26.webp",
+      "src/assets/projects/tally/transactions-demo-2026-09-26.webp"
     ],
-    "source": "33d732ab453606be",
-    "encoding": "5341c8ca6c6bf333"
-  },
-  "the-engineers-daily": {
-    "image": "/og/the-engineers-daily-54e84634c4.png",
-    "video": "/og/the-engineers-daily-d803f60e75.mp4",
-    "width": 1200,
-    "height": 630,
-    "durationMs": 6000,
-    "imageBytes": 293399,
-    "videoBytes": 559624,
-    "frames": "2677501aca753e79",
-    "inputs": [
-      "public/fonts/libron-v0.25/Libron-Regular.woff2",
-      "scripts/og-video/kit.css",
-      "scripts/og-video/kit.js",
-      "scripts/og-video/scenes/the-engineers-daily.html",
-      "src/assets/projects/daily-preview.webp"
-    ],
-    "source": "a2aa84e0f051bb31",
+    "source": "02746b061708ade9",
     "encoding": "5341c8ca6c6bf333"
   },
   "work": {
-    "image": "/og/work-279f9142d7.png",
-    "video": "/og/work-e64cf49591.mp4",
+    "image": "/og/work-46aef4e8cb.png",
+    "video": "/og/work-85f4d69578.mp4",
     "width": 1200,
     "height": 630,
     "durationMs": 6000,
-    "imageBytes": 147773,
-    "videoBytes": 301288,
-    "frames": "753297b2571f1d94",
+    "imageBytes": 157922,
+    "videoBytes": 322072,
+    "frames": "3d91ab6e02520dfd",
     "inputs": [
       "public/fonts/libron-v0.25/Libron-Regular.woff2",
       "scripts/og-video/kit.css",
       "scripts/og-video/kit.js",
       "scripts/og-video/scenes/work.html"
     ],
-    "source": "cf6d695b5c1b4ece",
-    "encoding": "5341c8ca6c6bf333"
-  },
-  "writing": {
-    "image": "/og/writing-955bc53049.png",
-    "video": "/og/writing-da7c381d25.mp4",
-    "width": 1200,
-    "height": 630,
-    "durationMs": 5000,
-    "imageBytes": 130865,
-    "videoBytes": 147268,
-    "frames": "2270a976dd8d27df",
-    "inputs": [
-      "public/fonts/libron-v0.25/Libron-Italic.woff2",
-      "public/fonts/libron-v0.25/Libron-Regular.woff2",
-      "scripts/og-video/kit.css",
-      "scripts/og-video/kit.js",
-      "scripts/og-video/scenes/writing.html"
-    ],
-    "source": "42d6519f044e7a30",
+    "source": "2542d5350877e33b",
     "encoding": "5341c8ca6c6bf333"
   },
   "writing-ai-gives-you-speed": {

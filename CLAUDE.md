@@ -2,15 +2,9 @@
 
 ## Who You Are Working With
 
-You are working on the personal website of **Kazon Wilson**, who also operates **The Superhuman Group LLC**, a Wyoming LLC through which he can undertake independent work. His current direction is software engineering: shaping and building useful software, using modern tools carefully.
+You are working on the personal website of **Kazon Wilson**, who also operates **The Superhuman Group LLC**, a Wyoming LLC through which he can undertake independent work. His positioning is plain and direct: **"Senior software engineer. I build and own production software end to end."**
 
-The September 2026 redesign direction in [docs/website-direction.md](docs/website-direction.md)
-and [docs/website-content-model.md](docs/website-content-model.md) supersedes the
-original contractor-only positioning. The site introduces the person, interests,
-and evidence of work. Kazon works independently, through contracts and projects,
-and is selective about full-time roles. The [system plan](docs/website-system-plan.md)
-describes the implementation in the redesign PR stack; deployment is a separate decision. All generated website imagery must
-pass [image QA](docs/generated-image-qa.md).
+The December 2026 site simplification refines the September 2026 redesign direction (`docs/website-direction.md`, `docs/website-content-model.md`, and `design.md`) around direct hiring and fixed-price contract clarity: a 3-link primary nav (`Work · Projects · About` plus `Get in touch`), a single calm `#FBF8F2` paper Home surface, focused project pages (`/projects`, `/projects/tally`, `/projects/kaillera-next`), instant resume download at `/resume.pdf`, one visible `/contact` form with `Software contract` progressive disclosure, and standalone `audio.thesuperhuman.us` chrome. Kazon welcomes both senior software engineering roles (remote or near Roanoke, Virginia) and fixed-price contracts. All generated website imagery must pass [image QA](docs/generated-image-qa.md).
 
 ## About Kazon
 
@@ -29,16 +23,17 @@ pass [image QA](docs/generated-image-qa.md).
 
 ## About the Website
 
-- **URL:** thesuperhuman.us
+- **URL:** `thesuperhuman.us` (main software engineering site) and `audio.thesuperhuman.us` (isolated audio site with standalone `Kazon Wilson · Audio` chrome and `AudioFooter`)
+- **Primary routes:** `/`, `/work`, `/projects`, `/projects/tally`, `/projects/kaillera-next`, `/about`, `/writing/ai-gives-you-speed`, `/contact`, `/privacy`, `/resume.pdf`
+- **Retired public flows:** `/services`, `/software/start`, the patch-bay Switchboard on `/contact`, `/building` (replaced by `/projects`, retiring `personal-website`, `threadline`, and `the-engineers-daily` from public nav), and the public Workers AI brief wizard (`/api/software/brief/{board,suggest,pass}` return `410 Gone`)
 - **Stack:** Astro 5, TypeScript, Tailwind CSS, Cloudflare Workers + Static Assets, Resend, Turnstile, Cloudflare KV
-- **Resume delivery:** Approval-gated. PDFs stored in Cloudflare KV, emailed only after operator approval
-- **New resume requests use the general variant only.** The public version picker and incoming DoD requests are retired in the local redesign. Approval and delivery still support stored legacy requests through `pdf:general` and `pdf:dod`; neither stored requests nor PDFs were migrated or deleted.
+- **Resume delivery:** Instant download at `/resume.pdf`, served in clean `Inter` directly from Cloudflare KV (general variant only; no approval wait for visitors)
 
-See `README.md` for environment variables, KV bindings, the full resume request flow, deployment commands, and OG image regeneration. Don't duplicate that information here.
+See `README.md` for environment variables, KV bindings, deployment commands, and OG image regeneration. Don't duplicate that information here.
 
 ## Positioning & Brand Voice
 
-- **Person and interests first.** Show what Kazon cares about, makes, and contributes. Make professional evidence easy to assess. Present independent work (contracts and projects) as the default and full-time as selective: roles where he owns the work end to end, either fully remote or in person near Roanoke, Virginia. Don't turn every page into a services pitch.
+- **Plain-English senior ownership.** Lead with **"Senior software engineer. I build and own production software end to end."** Show what Kazon cares about, makes, and owns. Present warm availability for both senior SWE roles (where he owns systems end to end, either fully remote or in person near Roanoke, Virginia) and fixed-price software contracts. Don't turn every page into a services pitch.
 - **Tone:** Direct, confident, technically specific. No fluff, no buzzwords
 - **Explain actions where understanding matters.** Follow the [copy and resume parity rules](docs/website-content-model.md#copy-explain-the-action-when-visitors-need-to-understand-the-work): explain who does what in introductions, offers and project summaries. Keep useful labels and preserve the purpose of personal or creative writing. Compare shared professional facts with the current approved resume; richer verified website detail is allowed.
 - **Audience:** curious visitors, potential collaborators, recruiters, and hiring managers
@@ -136,7 +131,7 @@ Owner decisions, 2026-11-12. The back end is being converted, one complete area 
 - Reflect async-first, results-focused working style in all engagement copy
 - Describe AI use per the AI stance above: careful, owner-led, never AI-first
 - Keep privacy front of mind: registered agent address for business, never personal
-- Ensure all contact flows go through the approval-gated system
+- Ensure all contact and booking flows go through Turnstile-protected handlers (public `/resume.pdf` serves directly from KV)
 - Keep Tailwind classes clean and consistent with existing design system
 - Run `pnpm run check` before committing any Astro changes
 - Run `pnpm test` before committing any TypeScript logic changes

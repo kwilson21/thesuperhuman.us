@@ -1,5 +1,10 @@
 ---
-import { mainSitePath, audioPath } from "~/lib/host-routing";
+import {
+	audioPath,
+	isAudioHost,
+	mainSitePath,
+	rewritePathForHost,
+} from "~/lib/host-routing";
 import PersonalName from "~/components/PersonalName.astro";
 
 const host =
@@ -12,53 +17,104 @@ const mainHref = (path: string) =>
 		: mainSitePath(host, path);
 
 const isAudio =
-	host.split(":")[0] === "audio.thesuperhuman.us" ||
-	Astro.url.pathname.startsWith("/audio");
+	isAudioHost(host) ||
+	Astro.url.pathname.startsWith("/audio") ||
+	Astro.url.pathname.startsWith("/music");
 
 const audioHref = (path: string) =>
 	Astro.isPrerendered
-		? new URL(`/audio${path}`, Astro.site).href
+		? new URL(
+				path === "/"
+					? "/audio/"
+					: path.startsWith("/music")
+						? path
+						: `/audio${path}`,
+				Astro.site,
+			).href
 		: audioPath(host, path);
 
-const links = [
-	{ href: "/work", label: "Work" },
-	{ href: "/building", label: "Building" },
-	{ href: "/writing", label: "Writing" },
-	{ href: "/audio/", label: "Audio" },
-	{ href: "/about", label: "About" },
-];
+const rawAudioPath =
+	rewritePathForHost(host, Astro.url.pathname) ?? Astro.url.pathname;
 
-// The phone menu's "Work with me" group: the hub's three offers and the Get in touch switchboard, one tap each.
-const hire = [
-	{ href: audioHref("/services"), label: "Mixing & mastering" },
-	{ href: mainHref("/services#website"), label: "Website design" },
-	{ href: mainHref("/services#software"), label: "Software engineering" },
-	{ href: mainHref("/contact"), label: "Get in touch" },
-];
+const audioCurrent =
+	rawAudioPath === "/audio" || rawAudioPath === "/audio/"
+		? "/"
+		: rawAudioPath.startsWith("/audio/")
+			? rawAudioPath.slice("/audio".length).replace(/\/$/, "") || "/"
+			: rawAudioPath.replace(/\/$/, "") || "/";
 
-const current = isAudio ? "" : Astro.url.pathname.replace(/\/$/, "") || "/";
+const mainCurrent = isAudio ? "" : Astro.url.pathname.replace(/\/$/, "") || "/";
 
-const active = (href: string) =>
-	(isAudio && href === "/audio/") ||
-	current === href ||
-	current.startsWith(`${href}/`);
+const navItems = isAudio
+	? [
+			{
+				href: audioHref("/releases"),
+				label: "Listen",
+				active:
+					audioCurrent === "/releases" ||
+					audioCurrent === "/music" ||
+					audioCurrent.startsWith("/music/"),
+			},
+			{
+				href: audioHref("/portfolio"),
+				label: "Portfolio",
+				active:
+					audioCurrent === "/portfolio" ||
+					audioCurrent.startsWith("/portfolio/"),
+			},
+			{
+				href: audioHref("/services"),
+				label: "Services",
+				active:
+					audioCurrent === "/services" || audioCurrent.startsWith("/services/"),
+			},
+		]
+	: [
+			{
+				href: mainHref("/work"),
+				label: "Work",
+				active: mainCurrent === "/work" || mainCurrent.startsWith("/work/"),
+			},
+			{
+				href: mainHref("/projects"),
+				label: "Projects",
+				active:
+					mainCurrent === "/projects" || mainCurrent.startsWith("/projects/"),
+			},
+			{
+				href: mainHref("/about"),
+				label: "About",
+				active: mainCurrent === "/about" || mainCurrent.startsWith("/about/"),
+			},
+		];
 
-const onHub = current === "/services";
+const cta = isAudio
+	? {
+			href: audioHref("/start"),
+			label: "Start your song",
+			active: audioCurrent === "/start",
+		}
+	: {
+			href: mainHref("/contact"),
+			label: "Get in touch",
+			active: mainCurrent === "/contact",
+		};
 ---
 <header class="site-header site-shell">
-  <a class="site-name" href={mainHref('/')}><PersonalName variant="full" /></a>
+  {isAudio ? (
+    <a class="site-name" href={audioHref('/')}><PersonalName variant="full" /> <span class="site-name-sub">&middot; Audio</span></a>
+  ) : (
+    <a class="site-name" href={mainHref('/')}><PersonalName variant="full" /></a>
+  )}
   <nav class="desktop-nav" aria-label="Primary">
-    {links.map(({ href, label }) => <a href={mainHref(href)} aria-current={active(href) ? (isAudio ? 'location' : 'page') : undefined}>{label}</a>)}
+    {navItems.map(({ href, label, active }) => <a href={href} aria-current={active ? 'page' : undefined}>{label}</a>)}
   </nav>
-  <a class="desktop-hire site-button site-button-outline" href={mainHref('/services')} aria-current={onHub ? 'page' : undefined}>Work with me</a>
+  <a class="desktop-hire site-button site-button-outline" href={cta.href} aria-current={cta.active ? 'page' : undefined}>{cta.label}</a>
   <details class="mobile-menu">
     <summary>Menu <span class="menu-mark" aria-hidden="true"><i></i><i></i></span></summary>
     <nav aria-label="Primary mobile">
-      {links.map(({ href, label }) => <a href={mainHref(href)} aria-current={active(href) ? (isAudio ? 'location' : 'page') : undefined}>{label}</a>)}
-      <div class="menu-group">
-        <a id="menu-hire" href={mainHref('/services')} aria-current={onHub ? 'page' : undefined}>Work with me</a>
-        <div role="group" aria-labelledby="menu-hire">{hire.map(({ href, label }) => <a href={href}>{label}</a>)}</div>
-      </div>
+      {navItems.map(({ href, label, active }) => <a href={href} aria-current={active ? 'page' : undefined}>{label}</a>)}
+      <a href={cta.href} aria-current={cta.active ? 'page' : undefined}>{cta.label}</a>
     </nav>
   </details>
 </header>
@@ -70,6 +126,7 @@ const onHub = current === "/services";
 <style>
   .site-header { display: flex; align-items: center; justify-content: space-between; gap: 2rem; min-height: 112px; position: relative; z-index: 5; }
   .site-name { font-size: 1.5rem; letter-spacing: -.04em; border: 0; white-space: normal; }
+  .site-name-sub { color: var(--muted); font-size: 1.05rem; letter-spacing: -.01em; }
   .desktop-nav { display: flex; gap: 2rem; }
   nav a { border-bottom: 1px solid transparent; padding: .4rem 0; }
   nav a[aria-current] { border-color: var(--accent); }
@@ -86,8 +143,5 @@ const onHub = current === "/services";
     .menu-mark i { height: 1px; background: var(--accent); }
     .mobile-menu nav { position: absolute; top: calc(100% - 10px); left: 0; right: 0; display: grid; padding: 1rem var(--site-gutter) 1.5rem; background: var(--paper); border-bottom: 1px solid var(--rule); box-shadow: 0 18px 24px -24px color-mix(in srgb, var(--ink) 33%, transparent); }
     .mobile-menu nav a { min-height: 44px; width: fit-content; }
-    .menu-group, .menu-group > div { display: grid; }
-    .menu-group { margin-top: .5rem; padding-top: .5rem; border-top: 1px solid var(--rule); }
-    .menu-group > div a { padding-left: 1rem; font-size: .95rem; }
   }
 </style>

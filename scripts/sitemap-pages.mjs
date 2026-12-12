@@ -38,19 +38,28 @@ export function publicReleasePages(releasesDirectory, site) {
 // Private and per-recipient areas. src/middleware.ts marks each of them noindex.
 const PRIVATE_SECTIONS = ["/owner", "/studio", "/offer", "/agreements"];
 
+// Legacy/redirected sections and audio subdomain routes excluded from the main-site sitemap.
+const EXCLUDED_SECTIONS = ["/building", "/audio", "/music"];
+
+const EXCLUDED_EXACT = new Set([
+	"/services",
+	"/services.html",
+	"/software/start",
+	"/writing",
+]);
+
 export function shouldIncludeSitemapPage(page) {
 	const pathname = new URL(page).pathname.replace(/\/$/, "") || "/";
 
-	// Redirect-only pages: services.html.astro and audio/about.astro answer with a 301, never 200.
-	if (pathname === "/services.html" || pathname === "/audio/about")
-		return false;
+	if (EXCLUDED_EXACT.has(pathname)) return false;
 
 	return (
 		!pathname.startsWith("/api/") &&
 		!PRIVATE_SECTIONS.some(
 			(section) => pathname === section || pathname.startsWith(`${section}/`),
 		) &&
-		!pathname.startsWith("/audio/file/") &&
-		!pathname.startsWith("/music/file/")
+		!EXCLUDED_SECTIONS.some(
+			(section) => pathname === section || pathname.startsWith(`${section}/`),
+		)
 	);
 }

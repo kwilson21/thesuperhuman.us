@@ -9,7 +9,7 @@ const current = "https://thesuperhuman.us/?prefetch=foresight";
 
 describe("public navigation trial", () => {
 	it("enables only reviewed public source pages by default", () => {
-		for (const path of ["/", "/work", "/building/tally", "/services"]) {
+		for (const path of ["/", "/work", "/projects/tally", "/projects"]) {
 			expect(isPublicPrefetchSource(`https://thesuperhuman.us${path}`)).toBe(
 				true,
 			);
@@ -91,7 +91,7 @@ describe("public navigation trial", () => {
 		for (const path of [
 			"/",
 			"/privacy",
-			"/writing/ai-gives-you-speed",
+			"/projects/kaillera-next",
 			"/audio/",
 			"/music/old-news",
 		])
@@ -100,9 +100,9 @@ describe("public navigation trial", () => {
 		for (const path of [
 			"/software/start",
 			"/audio/start",
-			"/building/threadline",
-			"/building/personal-website",
-			"/services.html",
+			"/building",
+			"/writing",
+			"/services",
 			"/music/hidden",
 			"/new-unknown-page",
 			"/og/home.mp4",

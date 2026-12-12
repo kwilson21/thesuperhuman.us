@@ -75,6 +75,8 @@ files; a test checks those literals against `global.css`.
   / 1.02, `.page-lede`, `.display`, `.heading`, `.lede`, section `h2` clamp(1.75rem,
   3vw, 2.25rem). Headings balance; prose wraps `pretty`. One exception: the closing panel's LLC
   line balances (Nov 13 decision). Roman headings only.
+- Instant resume PDF (`/resume.pdf`): served in clean `Inter` directly from Cloudflare KV.
+- Audio subdomain (`audio.thesuperhuman.us`) keeps its own standalone chrome (`Kazon Wilson · Audio` header and `AudioFooter`), isolated from the main site's nav and footer.
 - Header wordmark and footer name are both 24px (D10.3-B).
 - Punctuation: curly quotes and apostrophes (D10.5-B), `·` as the separator in
   statuses and metadata (D10.7-B), and no em dashes anywhere.
@@ -94,30 +96,13 @@ files; a test checks those literals against `global.css`.
 - Project statuses are accent-dot lines in their stored sentence case (D4.1-D).
 - Numbered steps: hanging numerals in one list (D7.1-C); Threadline's steps use the
   study's stepper, accent circles joined by a hairline (D6.3-C).
-- Every page with the shared footer ends on the closing panel (`--panel`,
-  `--radius-panel`). It is the site's one soft surface; no other panel, card or field
-  takes a large radius without an owner decision.
-  On invitation pages the panel holds one "Get in touch" button, the footer links and the
-  LLC line. On quiet pages it holds the name mark, the footer links and the LLC line.
-- Every Get in touch button and link goes to the switchboard at `/contact`.
-  Home keeps its horizon and contact copy; its bottom button lives in the shared footer.
-- Every public page with the shared footer is an invitation page except the contact
-  switchboard and the two intake forms, which are quiet. Private task pages remain quiet.
-- Pinned contact button: the only element fixed over page content. On invitation pages,
-  at 600px wide and below, a full-width Get in touch pill stays at the bottom of the
-  screen through all sections, including other filled buttons. It steps aside when the
-  shared footer enters view and returns when the footer leaves. It also hides while
-  the phone menu is open or a form field has focus. The contact handoff uses a brief
-  token-timed fade with a 4px settle only when reduced motion is not requested,
-  and never shows above 600px, in print or without JavaScript.
-- The switchboard (`/contact`, `Switchboard.astro`) is a patch bay drawn in the site's
-  hairlines: rack ears with screws, a lamp over each jack, and the visitor's own "You"
-  jack. Each line is a plain link to the form that fits; the three project lines open the
-  brief with its path already chosen. From 1100px wide the lines are six columns, title and line over
-  lamp and jack, and the cable hangs below them; narrower, the board turns on its side
-  and the jacks run down the left. It is laid out for the cable from the first paint, so
-  nothing moves when the script arrives; without scripting it is the six links, with no
-  "You" jack. It takes the 3px corner of fields and pictures, not the panel radius.
+- Primary nav (`SiteNav.astro`): 3-link primary navigation (`Work · Projects · About`) plus a `Get in touch` action linking to `/contact`. `/services` is retired.
+- Project pages (`/projects`, `/projects/tally`, `/projects/kaillera-next`) replace the older `/building` index and retired case studies (`personal-website`, `threadline`, `the-engineers-daily`).
+- Every page with the shared footer ends on the closing panel (`--panel`, `--radius-panel`). It is the site's one soft surface; no other panel, card or field takes a large radius without an owner decision.
+  On invitation pages the panel holds one "Get in touch" button (`/contact`), footer links (`GitHub · LinkedIn · Resume · Privacy`), and the LLC line. On quiet pages (`/contact` and private/intake pages) it holds the name mark, footer links, and the LLC line.
+- Audio pages (`audio.thesuperhuman.us`) use their own standalone chrome (`Kazon Wilson · Audio` and `AudioFooter.astro`) without main-site navigation.
+- Contact (`/contact`): the patch-bay Switchboard is retired. `/contact` renders one visible form with progressive disclosure for `Software contract` details (no Workers AI brief wizard or `/api/software/brief/*` endpoints).
+- Mobile contact action: the pinned bottom mobile button is retired (December 11, 2026 simplification). Mobile visitors reach `/contact` through the header action and the closing footer panel (`Footer.astro`).
 - At 380px wide and below a button label may wrap (reflow, WCAG 1.4.10); wider than
   that it stays on one line. The publishing consent page's button is the exception: its
   label wraps at any width, because that page cannot use a width query that follows text
@@ -164,29 +149,11 @@ files; a test checks those literals against `global.css`.
 - Static composition first: with reduced motion, without JavaScript or in print,
   every page shows its finished frame. Motion lives inside
   `prefers-reduced-motion: no-preference`.
-- `[data-reveal]` blocks rise in once (D3.1-A), 600ms and 12px (D3.4-C).
-- Home's three crossings and the About path follow the scroll. The four drift layers
-  stop: the studio picture no longer lifts or leans toward the pointer, and the code
-  rows, notebook and terrain sit still (D2.1-D). Nothing else drifts or parallaxes.
-  The project-card lean on Home is a hover state, kept by D2.2-B (see States).
-- Home's waveform edge draws the newest released song. While the A/B comparison plays,
-  the edge rises and falls with the music's level and a ring of light around the
-  horizon sun glows with it; both rest when the music stops, and only a visitor's
-  Play starts them (owner decision, 2026-11-15, PR #320).
-- Building drawings arrive with their row, then play once in reading order (D3.3-C).
-- A caret appears only after typed text (D2.4-C). The essay pen stroke sits 3 to
-  5px under "Direction" (D3.5-B).
+- Home (`/`): single calm `#FBF8F2` paper surface with zero desk pins, no dark screen-world flip, and zero page-motion JS.
+- `[data-reveal]` blocks (when used on secondary pages) rise in once (D3.1-A), 600ms and 12px (D3.4-C), inside `prefers-reduced-motion: no-preference`.
+- About path and chapter art remain static-first; scroll-linked motion lives only where explicitly retained.
 - Anything that plays on its own rests within five seconds. Page cross-fade 180ms.
-- The switchboard's plug sits square over the jack it reaches toward or seats in; a lifted
-  plug shows the lift by its size and shadow. Reaching toward a line on hover or focus
-  arrives in about 0.15s with no overshoot; seating or dropping it overshoots a touch,
-  like a plug clicking home, and settles in about half a second. A carried plug stays
-  under the pointer. Its lamp strikes twice in 420ms. The cable is a chain under gravity
-  pinned at both plugs, so it whips and sways as the plug moves; the first time the
-  board's "You" jack comes into view it drops from straight into its hang. Each settles
-  within three seconds; a change of layout lets the cable swing to its new ends. With reduced motion the cable is drawn at rest and never swings. A chosen line navigates 560ms after the click so the lamp can
-  be seen; with reduced motion the plug moves without animating and the page changes at
-  once.
+- Note: Home's prior scroll-crossing/dark-world choreography, studio desk pins, and Switchboard cable physics were retired in the December 11, 2026 simplification.
 
 ## Page families
 From `docs/website-system-plan.md` (Templates and explanations): Home, Work,
@@ -361,3 +328,14 @@ aligned widths, locked typography, colors and pill shape.
 The owner approved the continuous docking preview but requested a narrower pill.
 Cap both phone versions at 15rem, centered; allow smaller screens to constrain
 them equally. Keep the existing 52px minimum height and text reflow.
+
+## Owner decisions (December 11, 2026 · Site simplification)
+Following a clarity and conversion review, the main site was simplified around direct hiring and fixed-price software contract inquiries:
+
+- **Primary navigation:** simplified to 3 primary links (`Work · Projects · About`) plus `Get in touch` (`/contact`). `/services` and `/software/start` are retired.
+- **Home (`/`):** single calm `#FBF8F2` paper surface with zero desk pins, no dark screen-world flip, and zero page-motion JS. Plain-English headline: "Senior software engineer. I build and own production software end to end."
+- **Projects (`/projects`):** focused on `Tally` (`/projects/tally`) and `Kaillera Next` (`/projects/kaillera-next`). `/building`, `personal-website`, `threadline`, and `the-engineers-daily` are retired from public navigation.
+- **Contact (`/contact`):** retired the Switchboard patch bay and the Workers AI brief wizard (`/api/software/brief/*` return `410 Gone`). Replaced with one visible contact form featuring progressive disclosure for `Software contract` details.
+- **Mobile footer & pinned CTA:** retired the pinned mobile bottom button; `Footer.astro` carries `GitHub · LinkedIn · Resume · Privacy` cleanly at rest.
+- **Instant resume (`/resume.pdf`):** retired approval-gated resume request friction for visitors; `/resume.pdf` is served directly from Cloudflare KV in clean `Inter`.
+- **Audio isolation (`audio.thesuperhuman.us`):** audio pages use standalone chrome (`Kazon Wilson · Audio` header and `AudioFooter`), separating music/audio work from the main software engineering site.

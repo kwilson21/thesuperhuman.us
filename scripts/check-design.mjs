@@ -117,14 +117,6 @@ export const GATES = {
 export const ALLOWLIST = [
 	{
 		gate: "raw-hex",
-		file: "src/pages/index.astro",
-		match: "#000c",
-		count: 1,
-		reason:
-			"Drop shadow of the resting glow on Home's dark project cards (D2.2-B keeps the resting glow).",
-	},
-	{
-		gate: "raw-hex",
 		file: "src/styles/owner.css",
 		match: "#526d4d",
 		count: 3,

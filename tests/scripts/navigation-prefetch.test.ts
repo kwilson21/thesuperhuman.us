@@ -50,8 +50,8 @@ function fixture(
 	const anchors = [
 		"/work",
 		"/about",
-		"/building",
-		"/writing",
+		"/projects",
+		"/projects/tally",
 		"/api/contact",
 	].map((path) => node(`https://thesuperhuman.us${path}`));
 
@@ -321,7 +321,7 @@ describe("prefetch trial runtime boundaries", () => {
 		expect(f.anchors[0].href).toBe("https://thesuperhuman.us/work#history");
 	});
 	it("allows public form and no-store sources but never targets those pages", async () => {
-		const f = fixture(null, true, "/software/start");
+		const f = fixture(null, true, "/contact");
 		await setupPrefetchTrial(loadManager);
 		callbacks[0]();
 		expect(f.appendChild).toHaveBeenCalledOnce();

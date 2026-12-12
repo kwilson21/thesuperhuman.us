@@ -72,7 +72,7 @@ describe("the browser's import graph", () => {
 	it("has client entries to walk", () => {
 		const entries = clientEntries(repository);
 
-		expect(entries.length).toBeGreaterThan(50);
+		expect(entries.length).toBeGreaterThan(35);
 		expect(entries.some((entry) => entry.endsWith("form-submission.ts"))).toBe(
 			true,
 		);
@@ -91,7 +91,7 @@ describe("the browser's import graph", () => {
 // client-bundle.test.ts) plus those it only imports. The walker follows every import; the bundler drops what no
 // shipped code uses, so the walker reaches this JSON file (src/lib/project-story.ts imports it, but the one
 // function that reads it is not used by any browser script, and the bundler tree-shakes the file away).
-const WALKER_ONLY = ["src/data/project-stories/threadline-review.json"];
+const WALKER_ONLY: readonly string[] = [];
 const WALKED_MODULES = [...BROWSER_MODULES, ...WALKER_ONLY].sort();
 
 describe("what the browser entries reach", () => {
