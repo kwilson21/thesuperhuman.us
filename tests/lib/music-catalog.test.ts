@@ -315,3 +315,73 @@ it("supports optional study metadata, lane labels, and default loudness matching
 		}),
 	).toThrow();
 });
+
+it("orders non-study examples ahead of study examples deterministically by id", () => {
+	const original = {
+		...recording,
+		id: "own-track",
+		visibility: "public",
+		services: ["mastering"],
+		versions: {
+			mix: recording.versions.master,
+			master: recording.versions.master,
+		},
+	};
+
+	const studyTrack = {
+		...recording,
+		id: "study-track",
+		visibility: "public",
+		services: ["full-mix"],
+		versions: {
+			unmixed: recording.versions.master,
+			mix: recording.versions.master,
+		},
+	};
+
+	const catalog = validateCatalog({
+		recordings: [original, studyTrack],
+		releases: [],
+		examples: [
+			{
+				id: "alpha-study",
+				recordingId: studyTrack.id,
+				visibility: "public",
+				service: "mixing",
+				methodology: "full-mix",
+				summary: "Study excerpt",
+				before: "unmixed",
+				after: "mix",
+				study: {
+					badge: "Unofficial Study · 60s Excerpt",
+					disclaimer: "Personal practice study.",
+					artistName: "Artist",
+					officialReleaseUrl: "https://example.com/release",
+					officialReleaseLabel: "Listen to Official Release",
+				},
+			},
+			{
+				id: "zeta-original",
+				recordingId: original.id,
+				visibility: "public",
+				service: "mastering",
+				summary: "Original track B",
+				before: "mix",
+				after: "master",
+			},
+			{
+				id: "beta-original",
+				recordingId: original.id,
+				visibility: "public",
+				service: "mastering",
+				summary: "Original track A",
+				before: "mix",
+				after: "master",
+			},
+		],
+	});
+
+	expect(
+		visibleCatalog(catalog, false).examples.map((item) => item.id),
+	).toEqual(["beta-original", "zeta-original", "alpha-study"]);
+});
