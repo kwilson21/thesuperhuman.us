@@ -108,6 +108,14 @@ export function ogSceneFor(
 		return { scene: "audio", exact: true };
 	}
 
+	if (
+		hostname?.split(":")[0].toLowerCase() === "music.thesuperhuman.us" &&
+		pathname === "/" &&
+		"audio-releases" in table
+	) {
+		return { scene: "audio-releases", exact: true };
+	}
+
 	let family: { scene: OgScene; length: number } | null = null;
 
 	// SAFETY: Object.entries types keys as string; BaseLayout uses the default OG_SCENES table, whose keys are all OgScene, and the only other caller (tests/lib/og-media.test.ts) passes its own table and only compares the returned key as a string.

@@ -2,7 +2,7 @@
 	"id": "lipstick-and-eyelashes-study",
 	"title": "Lipstick & Eyelashes",
 	"artist": "Lydia Caesar",
-	"duration": 28,
+	"duration": 60,
 	"visibility": "public",
 	"credits": [
 		{
@@ -16,11 +16,11 @@
 	],
 	"versions": {
 		"unmixed": {
-			"key": "music/lipstick-and-eyelashes-study/unmixed-4783a07cc7e8e9f9.mp3",
+			"key": "music/lipstick-and-eyelashes-study/unmixed-7ead1d39949d43a4.mp3",
 			"type": "audio/mpeg"
 		},
 		"mix": {
-			"key": "music/lipstick-and-eyelashes-study/mix-730864509bbb6345.mp3",
+			"key": "music/lipstick-and-eyelashes-study/mix-fe10e051507f20f0.mp3",
 			"type": "audio/mpeg"
 		}
 	},

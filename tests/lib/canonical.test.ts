@@ -63,11 +63,20 @@ it("canonicalizes unrewritten subdomain entry points cleanly", () => {
 		),
 	).toBe("https://audio.thesuperhuman.us/services");
 	expect(
+		publicCanonicalFor(new URL("https://music.thesuperhuman.us/"), null),
+	).toBe("https://music.thesuperhuman.us/");
+	expect(
+		publicCanonicalFor(
+			new URL("https://thesuperhuman.us/audio/releases?ref=nav"),
+			null,
+		),
+	).toBe("https://music.thesuperhuman.us/");
+	expect(
 		publicCanonicalFor(
 			new URL("https://thesuperhuman.us/music/old-news?ref=share"),
 			null,
 		),
-	).toBe("https://audio.thesuperhuman.us/music/old-news");
+	).toBe("https://music.thesuperhuman.us/music/old-news");
 });
 
 it("uses the same canonical for trailing-slash page aliases", () => {

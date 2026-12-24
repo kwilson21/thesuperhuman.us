@@ -732,7 +732,7 @@ describe("middleware.onRequest with the real owner check", () => {
 });
 
 describe("main-to-audio 301 isolation redirects", () => {
-	it("permanently redirects thesuperhuman.us/audio* and /music* to audio.thesuperhuman.us", async () => {
+	it("permanently isolates studio routes on audio.thesuperhuman.us and artist routes on music.thesuperhuman.us", async () => {
 		const next = vi.fn(async () => new Response("ok"));
 
 		for (const [url, expected] of [
@@ -740,11 +740,27 @@ describe("main-to-audio 301 isolation redirects", () => {
 			["https://thesuperhuman.us/audio/", "https://audio.thesuperhuman.us/"],
 			[
 				"https://thesuperhuman.us/audio/releases?utm_source=x",
-				"https://audio.thesuperhuman.us/releases?utm_source=x",
+				"https://music.thesuperhuman.us/?utm_source=x",
 			],
 			[
 				"https://www.thesuperhuman.us/music/old-news",
+				"https://music.thesuperhuman.us/music/old-news",
+			],
+			[
+				"https://audio.thesuperhuman.us/releases",
+				"https://music.thesuperhuman.us/",
+			],
+			[
 				"https://audio.thesuperhuman.us/music/old-news",
+				"https://music.thesuperhuman.us/music/old-news",
+			],
+			[
+				"https://music.thesuperhuman.us/portfolio",
+				"https://audio.thesuperhuman.us/portfolio",
+			],
+			[
+				"https://music.thesuperhuman.us/services",
+				"https://audio.thesuperhuman.us/services",
 			],
 		] as const) {
 			const ctx = makeContext(url);
@@ -754,6 +770,21 @@ describe("main-to-audio 301 isolation redirects", () => {
 			expectSecurityHeaders(res);
 		}
 
+		expect(next).not.toHaveBeenCalled();
+	});
+
+	it("redirects /offer/* from music.thesuperhuman.us to the main site", async () => {
+		const next = vi.fn(async () => new Response("ok"));
+
+		const res = await run(
+			makeContext("https://music.thesuperhuman.us/offer/opaque"),
+			next,
+		);
+
+		expect(res.status).toBe(302);
+		expect(res.headers.get("location")).toBe(
+			"https://thesuperhuman.us/offer/opaque",
+		);
 		expect(next).not.toHaveBeenCalled();
 	});
 

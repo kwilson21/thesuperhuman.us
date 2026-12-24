@@ -11,6 +11,7 @@ const PREFETCH_HOSTS = new Set([
 	"thesuperhuman.us",
 	"www.thesuperhuman.us",
 	"audio.thesuperhuman.us",
+	"music.thesuperhuman.us",
 	"localhost",
 	"127.0.0.1",
 	"[::1]",

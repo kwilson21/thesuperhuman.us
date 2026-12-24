@@ -89,11 +89,14 @@ const invitation = [
 	"src/pages/404.astro",
 ];
 
-const audioPages = [
+const studioPages = [
 	"src/pages/audio/index.astro",
 	"src/pages/audio/portfolio.astro",
-	"src/pages/audio/releases.astro",
 	"src/pages/audio/services.astro",
+];
+
+const artistPages = [
+	"src/pages/audio/releases.astro",
 	"src/pages/music/[slug].astro",
 ];
 
@@ -109,19 +112,24 @@ it("gives invitation pages the default invitation panel", () => {
 		expect(read(path), path).toMatch(/<Footer[^>]*slot="footer" \/>/);
 });
 
-it("gives the standalone AudioFooter Start your song button on content pages and quiet variant on start", () => {
+it("gives Studio pages the Start your song AudioFooter, start quiet, and Artist pages quiet artist mode", () => {
 	expect(audioFooter).toContain(
-		'const { variant = "invitation" } = Astro.props;',
+		'const { variant = "invitation", mode = "studio" } = Astro.props;',
 	);
 	expect(audioFooter).toContain("Start your song");
-	expect(audioFooter).toContain("https://thesuperhuman.us/");
+	expect(audioFooter).toContain("mainHref('/')");
 	expect(audioFooter).not.toContain("<Footer ");
 
-	for (const path of audioPages)
+	for (const path of studioPages)
 		expect(read(path), path).toContain('<AudioFooter slot="footer" />');
 	expect(read("src/pages/audio/start.astro")).toContain(
 		'<AudioFooter variant="quiet" slot="footer" />',
 	);
+
+	for (const path of artistPages)
+		expect(read(path), path).toContain(
+			'<AudioFooter mode="artist" variant="quiet" slot="footer" />',
+		);
 });
 
 it("keeps Home free of inline ContactForm and sends SiteNav CTA to /contact", () => {

@@ -8,7 +8,7 @@ import PersonalName from "~/components/PersonalName.astro";
 import skyline from "~/assets/site/music-skyline.webp";
 import { loadMusicCatalog } from "~/lib/music-content";
 import { musicFile, releaseVersion } from "~/lib/music-catalog";
-import { audioPath } from "~/lib/host-routing";
+import { audioPath, musicPath } from "~/lib/host-routing";
 import "~/styles/music.css";
 import "~/styles/music-hubs.css";
 
@@ -22,11 +22,11 @@ const types = [...new Set(releases.map((release) => release.type))];
 <div class="collection-bar"><div role="group" aria-label="Release format">{types.length > 1 ? <><button data-filter="all" aria-pressed="true">All releases</button>{types.map(type => <button data-filter={type} aria-pressed="false">{type === 'ep' ? 'EPs' : type === 'album' ? 'Albums' : 'Singles'}</button>)}</> : <span>All releases</span>}</div><span data-release-count>{releases.length} {releases.length === 1 ? 'release' : 'releases'}</span></div>
 <div class="music-collection">{releases.map(release => {
  const track = recordings.find(recording => recording.id === release.tracks[0])!;
- return <article data-release-type={release.type}><a class="collection-cover" href={audioPath(host, `/music/${release.slug}`)}><img src={release.artwork} alt={`${release.title} cover artwork`} width="1254" height="1254" /></a><p class="release-meta">{release.type === 'ep' ? 'EP' : release.type} · {release.status === 'preview' ? 'Streaming preview' : 'Released'}</p><h2>{release.displayTitle ?? release.title}</h2>{release.producer && <p class="collection-credit">Prod. {release.producer}</p>}<AudioPlayer id={`collection-${release.id}`} src={musicFile(track.id, releaseVersion(track))} title={release.displayTitle ?? release.title} duration={track.duration} releaseId={release.id} recordingId={track.id} /><a class="site-link" href={audioPath(host, `/music/${release.slug}`)}>Explore release →</a></article>;
+ return <article data-release-type={release.type}><a class="collection-cover" href={musicPath(host, `/music/${release.slug}`)}><img src={release.artwork} alt={`${release.title} cover artwork`} width="1254" height="1254" /></a><p class="release-meta">{release.type === 'ep' ? 'EP' : release.type} · {release.status === 'preview' ? 'Streaming preview' : 'Released'}</p><h2>{release.displayTitle ?? release.title}</h2>{release.producer && <p class="collection-credit">Prod. {release.producer}</p>}<AudioPlayer id={`collection-${release.id}`} src={musicFile(track.id, releaseVersion(track))} title={release.displayTitle ?? release.title} duration={track.duration} releaseId={release.id} recordingId={track.id} /><a class="site-link" href={musicPath(host, `/music/${release.slug}`)}>Explore release →</a></article>;
 })}</div>
 {!releases.length && <p class="collection-empty">New music is on its way.</p>}
-<section class="collection-footer"><div>{releases.length === 1 && <p>One song. A beginning.</p>}<h2>The work behind the sound.</h2><a class="site-link" href={audioPath(host, '/portfolio')}>Audio portfolio →</a></div></section>
-</div><AudioFooter slot="footer" />
+<section class="collection-footer"><div>{releases.length === 1 && <p>One song. A beginning.</p>}<h2>Mixed and mastered in-house.</h2><a class="site-link" href={audioPath(host, '/')}>Kazon Wilson · Studio ↗</a></div></section>
+</div><AudioFooter mode="artist" variant="quiet" slot="footer" />
 <script>
   import { setupMusicPlayback } from '~/scripts/music-playback';
   import { setupAudioReleasesFilter } from '~/scripts/audio-releases-filter';

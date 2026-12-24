@@ -5,6 +5,8 @@ import {
 } from "~/lib/agreement-host";
 import { defineMiddleware } from "astro:middleware";
 import {
+	isAudioHost,
+	isMusicHost,
 	mainAudioRedirect,
 	mainSitePath,
 	rewritePathForHost,
@@ -153,10 +155,7 @@ async function handle(
 		? context.url.host
 		: (context.request.headers.get("host") ?? context.url.host);
 
-	if (
-		offerPage &&
-		host.split(":")[0].toLowerCase() === "audio.thesuperhuman.us"
-	) {
+	if (offerPage && (isAudioHost(host) || isMusicHost(host))) {
 		return new Response(null, {
 			status: 302,
 			headers: {
