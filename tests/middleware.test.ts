@@ -829,6 +829,47 @@ describe("main-to-audio 301 isolation redirects", () => {
 		expect(next).not.toHaveBeenCalled();
 	});
 
+	it("still 301-redirects direct non-trailing-slash visits when Astro appends a trailing slash to originPathname", async () => {
+		const next = vi.fn(async () => new Response("ok"));
+
+		for (const [href, originPathname, expected] of [
+			[
+				"https://audio.thesuperhuman.us/releases",
+				"/releases/",
+				"https://music.thesuperhuman.us/",
+			],
+			[
+				"https://thesuperhuman.us/audio/services",
+				"/audio/services/",
+				"https://audio.thesuperhuman.us/services",
+			],
+			[
+				"https://thesuperhuman.us/audio",
+				"/audio/",
+				"https://audio.thesuperhuman.us/",
+			],
+			[
+				"https://music.thesuperhuman.us/audio/releases",
+				"/audio/releases/",
+				"https://music.thesuperhuman.us/",
+			],
+		] as const) {
+			const url = new URL(href);
+
+			const ctx = {
+				...makeContext(url.href, url.host),
+				url,
+				originPathname,
+			};
+
+			const res = await run(ctx, next);
+			expect(res.status, href).toBe(301);
+			expect(res.headers.get("location"), href).toBe(expected);
+		}
+
+		expect(next).not.toHaveBeenCalled();
+	});
+
 	it("redirects /offer/* from music.thesuperhuman.us to the main site", async () => {
 		const next = vi.fn(async () => new Response("ok"));
 
