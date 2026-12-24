@@ -1,13 +1,17 @@
 ---
-import { audioPath, mainSitePath } from "~/lib/host-routing";
+import { audioPath, mainSitePath, musicPath } from "~/lib/host-routing";
 import PersonalName from "~/components/PersonalName.astro";
 
 interface Props {
-	/** Audio pages end on the Start your song button; the song intake, itself a form, is quiet. */
+	/** Studio pages end on the Start your song button; the song intake and artist pages stay quiet. */
 	variant?: "invitation" | "quiet";
+	/** Separate chrome for audio.thesuperhuman.us ("studio") and music.thesuperhuman.us ("artist"). */
+	mode?: "studio" | "artist";
 }
 
-const { variant = "invitation" } = Astro.props;
+const { variant = "invitation", mode = "studio" } = Astro.props;
+const isArtist = mode === "artist";
+const showButton = !isArtist && variant === "invitation";
 
 const host = Astro.isPrerendered
 	? Astro.url.host
@@ -20,23 +24,32 @@ const mainHref = (path: string) =>
 
 const audioHref = (path: string) =>
 	Astro.isPrerendered
+		? new URL(path === "/" ? "/audio/" : `/audio${path}`, Astro.site).href
+		: audioPath(host, path);
+
+const musicHref = (path: string) =>
+	Astro.isPrerendered
 		? new URL(
-				path === "/"
-					? "/audio/"
-					: path.startsWith("/music")
-						? path
-						: `/audio${path}`,
+				path === "/" || path === "/releases" ? "/audio/releases" : path,
 				Astro.site,
 			).href
-		: audioPath(host, path);
+		: musicPath(host, path);
 
 const year = new Date().getFullYear();
 ---
 <footer class="compact-footer site-shell">
-  <div class:list={['closing-panel', { 'closing-panel--quiet': variant === 'quiet' }]}>
-    {variant === 'quiet' && <a class="footer-name" href={audioHref('/')}><PersonalName variant="full" /> <span class="footer-name-sub">&middot; Audio</span></a>}
-    {variant === 'invitation' && <a class="site-button site-button-large site-button-trailing" href={audioHref('/start')} data-closing-button>Start your song <span class="site-button-icon" aria-hidden="true">→</span></a>}
-    <nav aria-label="Audio navigation"><a href={audioHref('/releases')}>Listen</a><a href={audioHref('/portfolio')}>Portfolio</a><a href={audioHref('/services')}>Services</a><a href="https://thesuperhuman.us/">thesuperhuman.us <span aria-hidden="true">↗</span></a><a href={mainHref('/privacy')}>Privacy</a></nav>
+  <div class:list={['closing-panel', { 'closing-panel--quiet': !showButton }]}>
+    {!showButton && (isArtist ? (
+      <a class="footer-name" href={musicHref('/')}><PersonalName variant="first" /></a>
+    ) : (
+      <a class="footer-name" href={audioHref('/')}><PersonalName variant="full" /> <span class="footer-name-sub">&middot; Studio</span></a>
+    ))}
+    {showButton && <a class="site-button site-button-large site-button-trailing" href={audioHref('/start')} data-closing-button>Start your song <span class="site-button-icon" aria-hidden="true">→</span></a>}
+    {isArtist ? (
+      <nav aria-label="Music navigation"><a href={musicHref('/')}>Releases</a><a href={audioHref('/')}>Mixing &amp; Mastering <span aria-hidden="true">↗</span></a><a href={mainHref('/')}>thesuperhuman.us <span aria-hidden="true">↗</span></a><a href={mainHref('/privacy')}>Privacy</a></nav>
+    ) : (
+      <nav aria-label="Audio navigation"><a href={audioHref('/portfolio')}>Portfolio</a><a href={audioHref('/services')}>Services</a><a href={mainHref('/')}>thesuperhuman.us <span aria-hidden="true">↗</span></a><a href={musicHref('/')}>Music by Kazon <span aria-hidden="true">↗</span></a><a href={mainHref('/privacy')}>Privacy</a></nav>
+    )}
     <p class="closing-legal">The Superhuman Group LLC · {year}</p>
   </div>
 </footer>

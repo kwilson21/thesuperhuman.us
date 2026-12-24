@@ -166,7 +166,7 @@ describe("link-preview tags", () => {
 		expect(value(custom, "og:video")).toBeUndefined();
 		const exact = await head("/music/old-news", { ogImage: "/artwork.webp" });
 		expect(value(exact, "og:video")).toBe(
-			`https://audio.thesuperhuman.us${ogMedia("music-old-news").video}`,
+			`https://music.thesuperhuman.us${ogMedia("music-old-news").video}`,
 		);
 	});
 

@@ -732,7 +732,7 @@ describe("middleware.onRequest with the real owner check", () => {
 });
 
 describe("main-to-audio 301 isolation redirects", () => {
-	it("permanently redirects thesuperhuman.us/audio* and /music* to audio.thesuperhuman.us", async () => {
+	it("permanently isolates studio routes on audio.thesuperhuman.us and artist routes on music.thesuperhuman.us", async () => {
 		const next = vi.fn(async () => new Response("ok"));
 
 		for (const [url, expected] of [
@@ -740,11 +740,27 @@ describe("main-to-audio 301 isolation redirects", () => {
 			["https://thesuperhuman.us/audio/", "https://audio.thesuperhuman.us/"],
 			[
 				"https://thesuperhuman.us/audio/releases?utm_source=x",
-				"https://audio.thesuperhuman.us/releases?utm_source=x",
+				"https://music.thesuperhuman.us/?utm_source=x",
 			],
 			[
 				"https://www.thesuperhuman.us/music/old-news",
+				"https://music.thesuperhuman.us/music/old-news",
+			],
+			[
+				"https://audio.thesuperhuman.us/releases",
+				"https://music.thesuperhuman.us/",
+			],
+			[
 				"https://audio.thesuperhuman.us/music/old-news",
+				"https://music.thesuperhuman.us/music/old-news",
+			],
+			[
+				"https://music.thesuperhuman.us/portfolio",
+				"https://audio.thesuperhuman.us/portfolio",
+			],
+			[
+				"https://music.thesuperhuman.us/services",
+				"https://audio.thesuperhuman.us/services",
 			],
 		] as const) {
 			const ctx = makeContext(url);
@@ -754,6 +770,77 @@ describe("main-to-audio 301 isolation redirects", () => {
 			expectSecurityHeaders(res);
 		}
 
+		expect(next).not.toHaveBeenCalled();
+	});
+
+	it("does not redirect-loop when music.thesuperhuman.us/ rewrites internally to /audio/releases", async () => {
+		const next = vi.fn(async () => new Response("releases catalog"));
+
+		const reentrantRewrite: APIContext["rewrite"] = async (target) => {
+			const pathname =
+				target instanceof Request
+					? new URL(target.url).pathname
+					: target instanceof URL
+						? target.pathname
+						: target;
+
+			const url = new URL(pathname, "https://music.thesuperhuman.us");
+
+			const innerContext: APIContext = {
+				...makeContext(url.href, "music.thesuperhuman.us"),
+				url,
+				originPathname: "/",
+				rewrite: async () => {
+					throw new Error("unexpected nested rewrite");
+				},
+			};
+
+			return run(innerContext, next);
+		};
+
+		const outerUrl = new URL("https://music.thesuperhuman.us/");
+
+		const outerContext: APIContext = {
+			...makeContext(outerUrl.href, "music.thesuperhuman.us"),
+			url: outerUrl,
+			originPathname: "/",
+			rewrite: reentrantRewrite,
+		};
+
+		const res = await run(outerContext, next);
+		expect(res.status).toBe(200);
+		expect(await res.text()).toBe("releases catalog");
+		expect(next).toHaveBeenCalledOnce();
+	});
+
+	it("still 301-redirects direct visits to music.thesuperhuman.us/audio/releases", async () => {
+		const next = vi.fn(async () => new Response("ok"));
+		const url = new URL("https://music.thesuperhuman.us/audio/releases");
+
+		const ctx = {
+			...makeContext(url.href, "music.thesuperhuman.us"),
+			url,
+			originPathname: "/audio/releases",
+		};
+
+		const res = await run(ctx, next);
+		expect(res.status).toBe(301);
+		expect(res.headers.get("location")).toBe("https://music.thesuperhuman.us/");
+		expect(next).not.toHaveBeenCalled();
+	});
+
+	it("redirects /offer/* from music.thesuperhuman.us to the main site", async () => {
+		const next = vi.fn(async () => new Response("ok"));
+
+		const res = await run(
+			makeContext("https://music.thesuperhuman.us/offer/opaque"),
+			next,
+		);
+
+		expect(res.status).toBe(302);
+		expect(res.headers.get("location")).toBe(
+			"https://thesuperhuman.us/offer/opaque",
+		);
 		expect(next).not.toHaveBeenCalled();
 	});
 

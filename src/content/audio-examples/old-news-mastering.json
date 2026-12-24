@@ -3,10 +3,10 @@
 	"recordingId": "old-news-recording",
 	"visibility": "public",
 	"service": "mastering",
-	"summary": "Vocals recorded and mixed over a two-track instrumental, then revised and mastered by Kazon for cleaner low-end translation, vocal clarity, and zero-clipping headroom across phones, cars, headphones, and club systems. Beat production and instrumental mixing by Lexi Banks.",
+	"summary": "Recorded (with help from my daughter), mixed, and mastered by Kazon over a two-track instrumental by Lexi Banks. This A/B compares the original vocal mix against the final master for cleaner low-end translation, vocal clarity, and zero-clipping headroom across phones, cars, headphones, and club systems.",
 	"before": "mix",
 	"after": "master",
-	"comparisonNote": "Switch between the original vocal mix and the revised final master at the same point in the song. The mix is offset by 0.05 seconds for closer alignment, and export loudness is preserved by default (-12.2 vs -9.4 LUFS whole-song integrated; final master -8.2 LUFS active, -0.56 dBTP WAV / -0.08 dBTP MP3, zero clipped samples). Toggle Match loudness to compare at equal volume.",
+	"comparisonNote": "Switch between the original vocal mix and the final master at the same point in the song. Recorded (with help from my daughter), mixed, and mastered by Kazon; beat production and instrumental mixing by Lexi Banks. The mix is offset by 0.05 seconds for closer alignment, and export loudness is preserved by default (-12.2 vs -9.4 LUFS whole-song integrated; final master -8.2 LUFS active, -0.56 dBTP WAV / -0.08 dBTP MP3, zero clipped samples). Toggle Match loudness to compare at equal volume.",
 	"methodology": "mastering",
 	"alignment": {
 		"before": 0.05,

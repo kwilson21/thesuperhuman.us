@@ -2,7 +2,9 @@
 import {
 	audioPath,
 	isAudioHost,
+	isMusicHost,
 	mainSitePath,
+	musicPath,
 	rewritePathForHost,
 } from "~/lib/host-routing";
 import PersonalName from "~/components/PersonalName.astro";
@@ -16,22 +18,28 @@ const mainHref = (path: string) =>
 		? new URL(path, Astro.site).href
 		: mainSitePath(host, path);
 
-const isAudio =
-	isAudioHost(host) ||
-	Astro.url.pathname.startsWith("/audio") ||
-	Astro.url.pathname.startsWith("/music");
+const isArtist =
+	isMusicHost(host) ||
+	Astro.url.pathname === "/audio/releases" ||
+	Astro.url.pathname === "/audio/releases/" ||
+	Astro.url.pathname === "/music" ||
+	Astro.url.pathname.startsWith("/music/");
+
+const isStudio =
+	!isArtist && (isAudioHost(host) || Astro.url.pathname.startsWith("/audio"));
 
 const audioHref = (path: string) =>
 	Astro.isPrerendered
+		? new URL(path === "/" ? "/audio/" : `/audio${path}`, Astro.site).href
+		: audioPath(host, path);
+
+const musicHref = (path: string) =>
+	Astro.isPrerendered
 		? new URL(
-				path === "/"
-					? "/audio/"
-					: path.startsWith("/music")
-						? path
-						: `/audio${path}`,
+				path === "/" || path === "/releases" ? "/audio/releases" : path,
 				Astro.site,
 			).href
-		: audioPath(host, path);
+		: musicPath(host, path);
 
 const rawAudioPath =
 	rewritePathForHost(host, Astro.url.pathname) ?? Astro.url.pathname;
@@ -43,78 +51,95 @@ const audioCurrent =
 			? rawAudioPath.slice("/audio".length).replace(/\/$/, "") || "/"
 			: rawAudioPath.replace(/\/$/, "") || "/";
 
-const mainCurrent = isAudio ? "" : Astro.url.pathname.replace(/\/$/, "") || "/";
+const mainCurrent =
+	isArtist || isStudio ? "" : Astro.url.pathname.replace(/\/$/, "") || "/";
 
-const navItems = isAudio
+const navItems = isArtist
 	? [
 			{
-				href: audioHref("/releases"),
-				label: "Listen",
+				href: musicHref("/"),
+				label: "Releases",
 				active:
 					audioCurrent === "/releases" ||
 					audioCurrent === "/music" ||
 					audioCurrent.startsWith("/music/"),
 			},
-			{
-				href: audioHref("/portfolio"),
-				label: "Portfolio",
-				active:
-					audioCurrent === "/portfolio" ||
-					audioCurrent.startsWith("/portfolio/"),
-			},
-			{
-				href: audioHref("/services"),
-				label: "Services",
-				active:
-					audioCurrent === "/services" || audioCurrent.startsWith("/services/"),
-			},
 		]
-	: [
-			{
-				href: mainHref("/work"),
-				label: "Work",
-				active: mainCurrent === "/work" || mainCurrent.startsWith("/work/"),
-			},
-			{
-				href: mainHref("/projects"),
-				label: "Projects",
-				active:
-					mainCurrent === "/projects" || mainCurrent.startsWith("/projects/"),
-			},
-			{
-				href: mainHref("/about"),
-				label: "About",
-				active: mainCurrent === "/about" || mainCurrent.startsWith("/about/"),
-			},
-		];
+	: isStudio
+		? [
+				{
+					href: audioHref("/portfolio"),
+					label: "Portfolio",
+					active:
+						audioCurrent === "/portfolio" ||
+						audioCurrent.startsWith("/portfolio/"),
+				},
+				{
+					href: audioHref("/services"),
+					label: "Services",
+					active:
+						audioCurrent === "/services" ||
+						audioCurrent.startsWith("/services/"),
+				},
+			]
+		: [
+				{
+					href: mainHref("/work"),
+					label: "Work",
+					active: mainCurrent === "/work" || mainCurrent.startsWith("/work/"),
+				},
+				{
+					href: mainHref("/projects"),
+					label: "Projects",
+					active:
+						mainCurrent === "/projects" || mainCurrent.startsWith("/projects/"),
+				},
+				{
+					href: mainHref("/about"),
+					label: "About",
+					active: mainCurrent === "/about" || mainCurrent.startsWith("/about/"),
+				},
+			];
 
-const cta = isAudio
+const cta = isStudio
 	? {
 			href: audioHref("/start"),
 			label: "Start your song",
 			active: audioCurrent === "/start",
 		}
-	: {
-			href: mainHref("/contact"),
-			label: "Get in touch",
-			active: mainCurrent === "/contact",
-		};
+	: isArtist
+		? null
+		: {
+				href: mainHref("/contact"),
+				label: "Get in touch",
+				active: mainCurrent === "/contact",
+			};
 ---
 <header class="site-header site-shell">
-  {isAudio ? (
-    <a class="site-name" href={audioHref('/')}><PersonalName variant="full" /> <span class="site-name-sub">&middot; Audio</span></a>
+  {isArtist ? (
+    <a class="site-name" href={musicHref('/')}><PersonalName variant="first" /></a>
+  ) : isStudio ? (
+    <a class="site-name" href={audioHref('/')}><PersonalName variant="full" /> <span class="site-name-sub">&middot; Studio</span></a>
   ) : (
     <a class="site-name" href={mainHref('/')}><PersonalName variant="full" /></a>
   )}
   <nav class="desktop-nav" aria-label="Primary">
     {navItems.map(({ href, label, active }) => <a href={href} aria-current={active ? 'page' : undefined}>{label}</a>)}
   </nav>
-  <a class="desktop-hire site-button site-button-outline" href={cta.href} aria-current={cta.active ? 'page' : undefined}>{cta.label}</a>
+  {isArtist ? (
+    <a class="desktop-hire artist-studio-link" href={audioHref('/')}>Mixing &amp; Mastering <span aria-hidden="true">↗</span></a>
+  ) : cta && (
+    <a class="desktop-hire site-button site-button-outline" href={cta.href} aria-current={cta.active ? 'page' : undefined}>{cta.label}</a>
+  )}
   <details class="mobile-menu">
     <summary>Menu <span class="menu-mark" aria-hidden="true"><i></i><i></i></span></summary>
     <nav aria-label="Primary mobile">
       {navItems.map(({ href, label, active }) => <a href={href} aria-current={active ? 'page' : undefined}>{label}</a>)}
-      <a href={cta.href} aria-current={cta.active ? 'page' : undefined}>{cta.label}</a>
+      {isArtist ? (
+        <a href={audioHref('/')}>Mixing &amp; Mastering <span aria-hidden="true">↗</span></a>
+      ) : cta && (
+        <a href={cta.href} aria-current={cta.active ? 'page' : undefined}>{cta.label}</a>
+      )}
     </nav>
   </details>
 </header>
@@ -131,6 +156,8 @@ const cta = isAudio
   nav a { border-bottom: 1px solid transparent; padding: .4rem 0; }
   nav a[aria-current] { border-color: var(--accent); }
   .desktop-hire[aria-current] { background: var(--accent); color: var(--paper); }
+  .artist-studio-link { font-size: .875rem; color: var(--muted); border-bottom: 1px solid var(--rule); padding-bottom: 2px; min-height: 44px; display: inline-flex; align-items: center; gap: .3rem; }
+  @media (hover: hover) and (pointer: fine) { .artist-studio-link:hover { color: var(--ink); border-color: var(--accent); } }
   .mobile-menu { display: none; }
   @media (max-width: 980px) {
     .site-header { min-height: 90px; flex-wrap: wrap; gap: 0; padding-block: 1.25rem; }

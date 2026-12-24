@@ -5,6 +5,8 @@ import {
 } from "~/lib/agreement-host";
 import { defineMiddleware } from "astro:middleware";
 import {
+	isAudioHost,
+	isMusicHost,
 	mainAudioRedirect,
 	mainSitePath,
 	rewritePathForHost,
@@ -153,10 +155,7 @@ async function handle(
 		? context.url.host
 		: (context.request.headers.get("host") ?? context.url.host);
 
-	if (
-		offerPage &&
-		host.split(":")[0].toLowerCase() === "audio.thesuperhuman.us"
-	) {
+	if (offerPage && (isAudioHost(host) || isMusicHost(host))) {
 		return new Response(null, {
 			status: 302,
 			headers: {
@@ -166,7 +165,13 @@ async function handle(
 		});
 	}
 
-	if (!context.isPrerendered) {
+	// Skip production host-alias redirects during internal Astro rewrites (e.g. music.thesuperhuman.us/ -> /audio/releases),
+	// otherwise the re-entrant middleware pass redirects the rewritten destination back onto itself.
+	const isInternalRewrite =
+		Boolean(context.originPathname) &&
+		context.originPathname !== context.url.pathname;
+
+	if (!context.isPrerendered && !isInternalRewrite) {
 		const target = mainAudioRedirect(host, context.url.pathname);
 
 		if (target) {

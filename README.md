@@ -213,13 +213,13 @@ Notes are optional. Native audio controls and explicit user-initiated playback r
 
 Song requests start at `/audio/start`, a three-step form that POSTs to `/api/audio-intake`. A successful submission stores the request in `MUSIC_DB` and immediately emails the operator (`CONTACT_TO_EMAIL`) the service, working title, client name and email, file link, direction choices and notes, and a link to the request in the owner dashboard (`/owner/requests/<id>`), reply-to the client. This owner notice sends regardless of `AUDIO_CLIENT_PORTAL_ENABLED`. When that flag is `true`, the client also receives a private studio sign-in invitation. Both use the same Turnstile verification, KV rate limiting, and Resend delivery as the general contact form; rate-limit keys use the `rl:audio:` KV prefix (vs. `rl:` for general contact) so the two track separate windows per IP.
 
-### Operator prerequisites before serving audio.thesuperhuman.us traffic
+### Operator prerequisites before serving audio.thesuperhuman.us and music.thesuperhuman.us traffic
 
 See plan Task 24 for full detail. The short list:
 
 1. Create the `superhuman-audio` R2 bucket (command above).
-2. Bind `audio.thesuperhuman.us` to the existing Worker via the Cloudflare dashboard, using a Custom Domain or Workers Route. Match how `thesuperhuman.us` is already bound.
-3. Add `audio.thesuperhuman.us` to the hostname allowlist of the existing Turnstile widget in the Cloudflare dashboard.
+2. Bind `audio.thesuperhuman.us` (mixing & mastering studio) and `music.thesuperhuman.us` (artist releases) to the existing Worker via the Cloudflare dashboard, using Custom Domains or Workers Routes. Match how `thesuperhuman.us` is already bound.
+3. Add both `audio.thesuperhuman.us` and `music.thesuperhuman.us` to the hostname allowlist of the existing Turnstile widget in the Cloudflare dashboard.
 
 ## Link previews
 

@@ -88,9 +88,9 @@ const videoId = `video-${first.id}`;
       </div>)}
       <p class="music-note">Free streaming preview. Downloads and purchases aren’t available yet. Playback starts and 30 seconds of listening help me understand interest in the release.</p>
     </section>
-    <section class="premiere-outro"><div><h2>Hear the mix.<br />Hear the master.</h2><p>Two versions. Hear the difference.</p></div><a class="site-link" href={audioPath(host, '/portfolio')}>Explore the audio portfolio <span aria-hidden="true">→</span></a></section>
+    <section class="premiere-outro"><div><p class="music-note">Mixed &amp; mastered by <PersonalNameText text="Kazon Wilson" />.</p></div><a class="site-link" href={audioPath(host, '/portfolio')}>Audio studio <span aria-hidden="true">↗</span></a></section>
   </div>
-  <AudioFooter slot="footer" />
+  <AudioFooter mode="artist" variant="quiet" slot="footer" />
   <script>
     import { setupMusicPlayback } from '~/scripts/music-playback';
     import { setupMusicDetailLinks } from '~/scripts/music-detail-links';

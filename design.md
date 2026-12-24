@@ -339,3 +339,10 @@ Following a clarity and conversion review, the main site was simplified around d
 - **Mobile footer & pinned CTA:** retired the pinned mobile bottom button; `Footer.astro` carries `GitHub · LinkedIn · Resume · Privacy` cleanly at rest.
 - **Instant resume (`/resume.pdf`):** retired approval-gated resume request friction for visitors; `/resume.pdf` is served directly from Cloudflare KV in clean `Inter`.
 - **Audio isolation (`audio.thesuperhuman.us`):** audio pages use standalone chrome (`Kazon Wilson · Audio` header and `AudioFooter`), separating music/audio work from the main software engineering site.
+
+## Owner decisions (December 24, 2026 · Studio vs artist split & Listening Room)
+Following a review of the audio portfolio and subdomain chrome, Kazon chose **1B + 2A + Window A (1:22 to 2:22)**:
+
+- **Subdomain separation (1B):** `audio.thesuperhuman.us` hosts only the mixing and mastering studio (`Kazon Wilson · Studio`, nav `Portfolio · Services`, CTA `Start your song`), while `music.thesuperhuman.us` hosts Kazon's artist catalog and release pages (`Kazon`, nav `Releases`, quiet footer, no booking CTA). Cross-host 301 redirects keep the two cleanly separated on production hosts while preserving local preview paths and media endpoints.
+- **Portfolio layout (2A, The Listening Room):** replaces per-track process icon strips, 3-column credit walls, empty filter tabs, and duplicate service grids with a compact left track rail paired with a single hero dual-lane A/B deck on the right. Study attribution and official-release links stay clearly visible in a calm outline style without overpowering the Play and A/B controls.
+- **Loudness matching:** `Match loudness` starts **OFF** by default on every comparison track (manual toggle stays available).

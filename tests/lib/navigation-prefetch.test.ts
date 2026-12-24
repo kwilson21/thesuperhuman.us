@@ -65,15 +65,18 @@ describe("public navigation trial", () => {
 		])
 			expect(prefetchTarget(path, current)).toBeNull();
 	});
-	it("normalizes audio host routes without crossing origins or media boundaries", () => {
+	it("normalizes audio and music host routes without crossing origins or media boundaries", () => {
 		const current = "https://audio.thesuperhuman.us/";
 		expect(isPublicPrefetchSource(current)).toBe(true);
+		expect(isPublicPrefetchSource("https://music.thesuperhuman.us/")).toBe(
+			true,
+		);
 		expect(prefetchTarget("/portfolio#mixes", current)).toBe(
 			"https://audio.thesuperhuman.us/portfolio",
 		);
-		expect(prefetchTarget("/music/old-news", current)).toBe(
-			"https://audio.thesuperhuman.us/music/old-news",
-		);
+		expect(
+			prefetchTarget("/music/old-news", "https://music.thesuperhuman.us/"),
+		).toBe("https://music.thesuperhuman.us/music/old-news");
 
 		for (const target of [
 			"/about",
