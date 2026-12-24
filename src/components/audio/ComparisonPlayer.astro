@@ -16,10 +16,21 @@ interface Props {
 
 const { example, recording, compact = false } = Astro.props;
 
-const labels =
-	example.service === "mastering"
+const labels = example.laneLabels
+	? [example.laneLabels[0], example.laneLabels[1]]
+	: example.service === "mastering"
 		? ["Mix", "Master"]
 		: ["Before mixing", "Mixed version"];
+
+const switchLabels = example.laneLabels
+	? [example.laneLabels[0], example.laneLabels[1]]
+	: example.service === "mastering"
+		? ["Mix", "Master"]
+		: ["Unmixed", "Mix"];
+
+const matchDefault = Boolean(
+	example.matchLoudnessByDefault && example.loudness,
+);
 
 // Each waveform renders twice: a neutral base and an accent layer clipped to the playback position. Each layer reuses its variant's bar helper below.
 const fullBars = (heights: number[]) =>
@@ -62,18 +73,18 @@ const compactBars = (amplitudes: number[]) =>
     </div>
     <div class="compact-choice-row">
       <div class="comparison-switch" role="group" aria-label="Choose version">
-        <button data-select-version="before" aria-label={labels[0]} aria-pressed="true"><span aria-hidden="true">A</span><span>{example.service === 'mastering' ? 'Mix' : 'Unmixed'}</span></button><button data-select-version="after" aria-label={labels[1]} aria-pressed="false"><span aria-hidden="true">B</span><span>{example.service === 'mastering' ? 'Master' : 'Mix'}</span></button>
+        <button data-select-version="before" aria-label={labels[0]} aria-pressed="true"><span aria-hidden="true">A</span><span>{switchLabels[0]}</span></button><button data-select-version="after" aria-label={labels[1]} aria-pressed="false"><span aria-hidden="true">B</span><span>{switchLabels[1]}</span></button>
       </div>
-      {example.loudness && <label class="comparison-match"><input type="checkbox" data-match-level /> Match loudness</label>}
+      {example.loudness && <label class="comparison-match"><input type="checkbox" data-match-level checked={matchDefault} /> Match loudness</label>}
     </div>
   </> : <div class="comparison-controls" hidden>
     <button class="round-play" data-comparison-play aria-label={`Play comparison: ${recording.title}`}><PlayIcon /></button>
     <span class="comparison-time" data-comparison-time>0:00</span>
     <div class="comparison-switch" role="group" aria-label="Choose version">
-      <button data-select-version="before" aria-label={labels[0]} aria-pressed="true">A <span>{example.service === 'mastering' ? 'Mix' : 'Unmixed'}</span></button><button data-select-version="after" aria-label={labels[1]} aria-pressed="false">B <span>{example.service === 'mastering' ? 'Master' : 'Mix'}</span></button>
+      <button data-select-version="before" aria-label={labels[0]} aria-pressed="true">A <span>{switchLabels[0]}</span></button><button data-select-version="after" aria-label={labels[1]} aria-pressed="false">B <span>{switchLabels[1]}</span></button>
     </div>
     <label class="comparison-volume">Volume <input data-comparison-volume type="range" min="0" max="1" step="0.05" value="1" /></label>
-    {example.loudness && <label class="comparison-match"><input type="checkbox" data-match-level /> Match loudness</label>}
+    {example.loudness && <label class="comparison-match"><input type="checkbox" data-match-level checked={matchDefault} /> Match loudness</label>}
     <label class="comparison-seek">Playback position <input data-comparison-seek type="range" min="0" max={recording.duration} step="0.1" value="0" /></label>
     <div class="comparison-desk">
       <button type="button" data-loop aria-pressed="false">Loop</button>
@@ -82,7 +93,7 @@ const compactBars = (amplitudes: number[]) =>
     </div>
   </div>}
   {!compact && <p class="music-note comparison-instruction">Switch versions. Keep your place. Click, tap or drag either waveform to seek. Loop repeats a few seconds from where you are.</p>}
-  <details class="comparison-about"><summary>{compact ? 'About this A/B' : 'About this comparison'}</summary><p>{example.comparisonNote}</p>{example.loudness && <p>Match loudness lowers the louder export using measured whole-song loudness. Original export levels play when unchecked.</p>}</details>
+  <details class="comparison-about"><summary>{compact ? 'About this A/B' : 'About this comparison'}</summary><p>{example.comparisonNote}</p>{example.loudness && <p>Match loudness lowers the louder export using {example.study ? 'measured excerpt loudness' : 'measured whole-song loudness'}. Original export levels play when unchecked.</p>}</details>
   <p class="media-status" data-comparison-status role="status"></p>
 </div>
 <style>

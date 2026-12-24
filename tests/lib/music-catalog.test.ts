@@ -211,3 +211,107 @@ it.each([null, "text", 42, []])(
 		expect(() => validateCatalog(input)).toThrow();
 	},
 );
+
+it("supports optional study metadata, lane labels, and default loudness matching", () => {
+	const track = {
+		...recording,
+		id: "study-recording",
+		services: ["full-mix"],
+		versions: {
+			unmixed: {
+				key: "music/study-recording/unmixed-abcd1234.mp3",
+				type: "audio/mpeg",
+			},
+			mix: {
+				key: "music/study-recording/mix-efgh5678.mp3",
+				type: "audio/mpeg",
+			},
+		},
+	};
+
+	const example = {
+		id: "study-example",
+		recordingId: track.id,
+		visibility: "draft",
+		service: "mixing",
+		methodology: "full-mix",
+		summary: "Study excerpt",
+		before: "unmixed",
+		after: "mix",
+		matchLoudnessByDefault: true,
+		laneLabels: ["Raw dry stems", "Re-mix & master"],
+		study: {
+			badge: "Unofficial Practice Study",
+			disclaimer: "Not the official release.",
+			artistName: "Original Artist",
+			artistBioUrl: "https://example.com/artist",
+			officialReleaseUrl: "https://example.com/release",
+			officialReleaseLabel: "Listen to Official Release",
+		},
+	};
+
+	const validated = validateCatalog({
+		recordings: [track],
+		releases: [],
+		examples: [example],
+	});
+
+	expect(validated.examples[0].matchLoudnessByDefault).toBe(true);
+	expect(validated.examples[0].laneLabels).toEqual([
+		"Raw dry stems",
+		"Re-mix & master",
+	]);
+	expect(validated.examples[0].study?.artistName).toBe("Original Artist");
+
+	expect(() =>
+		validateCatalog({
+			recordings: [track],
+			releases: [],
+			examples: [
+				{
+					...example,
+					study: { ...example.study, officialReleaseUrl: "not-a-url" },
+				},
+			],
+		}),
+	).toThrow();
+
+	for (const unsafe of [
+		"javascript:alert(1)",
+		"data:text/html,hi",
+		"http://example.com/release",
+	]) {
+		expect(() =>
+			validateCatalog({
+				recordings: [track],
+				releases: [],
+				examples: [
+					{
+						...example,
+						study: { ...example.study, officialReleaseUrl: unsafe },
+					},
+				],
+			}),
+		).toThrow();
+		expect(() =>
+			validateCatalog({
+				recordings: [track],
+				releases: [],
+				examples: [
+					{
+						...example,
+						study: { ...example.study, artistBioUrl: unsafe },
+					},
+				],
+			}),
+		).toThrow();
+	}
+
+	expect(() =>
+		validateCatalog({
+			recordings: [track],
+			releases: [],
+			examples: [{ ...example, laneLabels: ["   ", "Valid"] }],
+		}),
+	).toThrow();
+});
