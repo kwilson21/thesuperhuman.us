@@ -86,6 +86,9 @@ export function mainAudioRedirect(
 	}
 
 	if (hostNoPort === AUDIO_HOST) {
+		if (pathname === "/privacy" || pathname === "/privacy/")
+			return "https://thesuperhuman.us/privacy";
+
 		if (
 			isArtistReleasePath(pathname) ||
 			pathname === "/music" ||
@@ -99,6 +102,9 @@ export function mainAudioRedirect(
 	}
 
 	if (hostNoPort === MUSIC_HOST) {
+		if (pathname === "/privacy" || pathname === "/privacy/")
+			return "https://thesuperhuman.us/privacy";
+
 		if (isArtistReleasePath(pathname)) return `https://${MUSIC_HOST}/`;
 
 		if (isStudioPath(pathname)) {

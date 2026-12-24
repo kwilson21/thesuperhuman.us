@@ -146,6 +146,12 @@ it("enforces 1B cross-host isolation redirects without touching media, APIs, or 
 	expect(mainAudioRedirect("audio.thesuperhuman.us", "/music/old-news")).toBe(
 		"https://music.thesuperhuman.us/music/old-news",
 	);
+	expect(mainAudioRedirect("audio.thesuperhuman.us", "/privacy")).toBe(
+		"https://thesuperhuman.us/privacy",
+	);
+	expect(mainAudioRedirect("audio.thesuperhuman.us", "/privacy/")).toBe(
+		"https://thesuperhuman.us/privacy",
+	);
 	expect(mainAudioRedirect("audio.thesuperhuman.us", "/portfolio")).toBeNull();
 
 	// Artist host -> Studio
@@ -160,6 +166,12 @@ it("enforces 1B cross-host isolation redirects without touching media, APIs, or 
 	);
 	expect(mainAudioRedirect("music.thesuperhuman.us", "/start")).toBe(
 		"https://audio.thesuperhuman.us/start",
+	);
+	expect(mainAudioRedirect("music.thesuperhuman.us", "/privacy")).toBe(
+		"https://thesuperhuman.us/privacy",
+	);
+	expect(mainAudioRedirect("music.thesuperhuman.us", "/privacy/")).toBe(
+		"https://thesuperhuman.us/privacy",
 	);
 	expect(
 		mainAudioRedirect("music.thesuperhuman.us", "/music/old-news"),

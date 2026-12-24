@@ -35,13 +35,10 @@ const skillLabel = (
 	return methodologies[key].label;
 };
 ---
-<BaseLayout title="Audio portfolio · Kazon Wilson" description="Before-and-after mixing and mastering comparisons. Select a track and switch A/B without losing your place.">
+<BaseLayout title="Portfolio · Kazon Wilson · Studio" description="Before-and-after mixing and mastering comparisons. Select a track and switch A/B without losing your place.">
 <div class="site-shell music-page portfolio-page">
   <header class="room-header">
-    <div>
-      <p class="page-kicker room-kicker">Portfolio</p>
-      <h1>Hear the difference.</h1>
-    </div>
+    <h1>Hear the difference.</h1>
     <p class="room-lede">Select a track. Switch A/B without losing your place.</p>
   </header>
 
@@ -72,11 +69,14 @@ const skillLabel = (
               {release ? (
                 <img class="room-thumb" src={release.artwork} alt="" width="1254" height="1254" />
               ) : (
-                <span class="room-thumb room-thumb--study" aria-hidden="true">{Math.round(track.duration)}s</span>
+                <span class="room-thumb room-thumb--study" aria-hidden="true">
+                  <svg viewBox="0 0 18 14" width="16" height="12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><line x1="2" y1="5" x2="2" y2="9" /><line x1="6.5" y1="2" x2="6.5" y2="12" /><line x1="11" y1="4" x2="11" y2="10" /><line x1="15.5" y1="6" x2="15.5" y2="8" /></svg>
+                  <span>{Math.round(track.duration)}s</span>
+                </span>
               )}
               <span class="room-track-meta">
                 <span class="room-track-top">
-                  <span class="room-track-title">{title}</span>
+                  <span class="room-track-title"><span class="room-active-dot" aria-hidden="true"></span>{title}</span>
                   <span class="room-track-time">{duration}</span>
                 </span>
                 <span class="room-track-sub"><PersonalNameText text={contextLine} /></span>
@@ -128,7 +128,7 @@ const skillLabel = (
                   <h2>{title}</h2>
                   <p class="room-panel-meta">
                     {example.study ? (
-                      <>Original artist: <PersonalNameText text={example.study.artistName} /> · {duration} · {skill}</>
+                      <>R&amp;B re-mix study · {duration} · {skill}</>
                     ) : (
                       <><PersonalNameText text={track.artist} />{release?.producer && ` · Prod. ${release.producer}`} · {duration} · {skill}</>
                     )}

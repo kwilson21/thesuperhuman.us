@@ -1,26 +1,15 @@
 ---
 export const prerender = false;
 
-import { getCollection } from "astro:content";
 import BaseLayout from "~/layouts/BaseLayout.astro";
 import AudioHero from "~/components/audio/AudioHero.astro";
 import ComparisonPlayer from "~/components/audio/ComparisonPlayer.astro";
 import PersonalNameText from "~/components/PersonalNameText.astro";
 import AudioFooter from "~/components/audio/AudioFooter.astro";
-import ServiceIcon from "~/components/audio/ServiceIcon.astro";
-import { audioServices } from "~/data/audio";
+import { audioOffers } from "~/lib/audio-intake";
 import { audioPath } from "~/lib/host-routing";
-import { groupTracksByService, type AudioTrack } from "~/lib/audio-tracks";
 import { loadMusicCatalog } from "~/lib/music-content";
 
-const entries = await getCollection("audio-tracks");
-
-const tracks: AudioTrack[] = entries.map((e) => ({
-	slug: e.id,
-	...e.data,
-}));
-
-const groups = groupTracksByService(tracks);
 const host = Astro.request.headers.get("host") ?? Astro.url.host;
 const audioHref = (path: string) => audioPath(host, path);
 
@@ -34,8 +23,33 @@ const recording =
 	featured &&
 	catalog.recordings.find((track) => track.id === featured.recordingId);
 
+const featuredRelease =
+	recording &&
+	catalog.releases.find((item) => item.tracks.includes(recording.id));
+
+const secondaryExample = catalog.examples.find(
+	(example) => example.id !== featured?.id,
+);
+
+const secondaryRecording =
+	secondaryExample &&
+	catalog.recordings.find((track) => track.id === secondaryExample.recordingId);
+
 const formatDuration = (seconds: number) =>
 	`${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, "0")}`;
+
+const creditLine = recording
+	? recording.credits
+			.filter((credit) => !/lyrics/i.test(credit.role))
+			.map((credit) => `${credit.role}: ${credit.name}`)
+	: [];
+
+const serviceAnchors = {
+	"vocal-mix": "two-track-vocals",
+	mastering: "mastering",
+	bundle: "mix-master",
+	custom: "full-mix",
+} as const;
 
 const jsonLd = {
 	"@context": "https://schema.org",
@@ -47,98 +61,134 @@ const jsonLd = {
 };
 ---
 <BaseLayout
-  title="Mixing and mastering · Kazon Wilson"
+  title="Mixing and mastering · Kazon Wilson · Studio"
   description="Mixing, mastering, production, and recording. Fixed-price, async delivery."
   jsonLd={jsonLd}
 >
   <div class="site-shell primary-page audio-page">
     <AudioHero />
     <section class="audio-section" aria-labelledby="listen-title">
-      <div class="site-section-heading"><h2 id="listen-title">Hear the work</h2><a class="site-link" href={audioHref('/portfolio')}>Open full portfolio <span aria-hidden="true">→</span></a></div>
+      <div class="site-section-heading">
+        <h2 id="listen-title">Hear the work</h2>
+        <a class="site-link" href={audioHref('/portfolio')}>Open full portfolio <span aria-hidden="true">→</span></a>
+      </div>
       {catalog.examples.length && featured && recording ? (
-        <div class="audio-reel" data-reveal>
-          <div class="reel-list">
-            <p class="page-kicker listen-kicker">Featured A/B reel · {catalog.examples.length} tracks</p>
-            <ul>
-              {catalog.examples.map(item => {
-                const track = catalog.recordings.find(entry => entry.id === item.recordingId)!;
-                const role = item.study ? "Study excerpt · Full Mix & Master" : "Mastering · Mix vs Master";
-                return (
-                  <li>
-                    <a class="reel-item" href={audioHref(`/portfolio#${item.id}`)}>
-                      <span class="reel-item-main">
-                        <span class="reel-item-title">{track.title.replace(/\s*\(Prod\.[^)]+\)/, "")}</span>
-                        <span class="reel-item-meta">{item.study ? `${item.study.artistName} · ` : ""}{role} · {formatDuration(track.duration)}</span>
-                      </span>
-                      <span class="reel-badge" aria-hidden="true">A/B</span>
-                    </a>
-                  </li>
-                );
-              })}
-            </ul>
+        <div class="studio-showcase">
+          <div class="showcase-copy">
+            <h3>{featuredRelease?.displayTitle ?? recording.title}</h3>
+            <p class="showcase-meta">
+              <PersonalNameText text={recording.artist} />{featuredRelease?.producer && ` · Prod. ${featuredRelease.producer}`} · Mastering · {formatDuration(recording.duration)}
+            </p>
+            <p class="showcase-summary">{featured.summary}</p>
+            <p class="showcase-credits">
+              {creditLine.map((line, i) => <>{i > 0 && " · "}<PersonalNameText text={line} /></>)}
+            </p>
+            {secondaryExample && secondaryRecording && (
+              <div class="showcase-more">
+                <p class="showcase-more-label">Also in the portfolio</p>
+                <a class="site-link" href={audioHref(`/portfolio#${secondaryExample.id}`)}>
+                  {secondaryRecording.title} · {Math.round(secondaryRecording.duration)}s study <span aria-hidden="true">→</span>
+                </a>
+              </div>
+            )}
           </div>
-          <div class="listen-example">
-            <p class="page-kicker listen-kicker">Engineering example</p>
+          <div class="showcase-player">
             <ComparisonPlayer example={featured} recording={recording} />
-            <details class="listen-credits"><summary>Credits</summary><p>{featured.summary}</p>{recording.credits.filter(credit => !/lyrics/i.test(credit.role)).map(credit => <p>{credit.role}: <PersonalNameText text={credit.name} />.</p>)}</details>
           </div>
         </div>
       ) : <p class="listen-empty">New audio work is on its way.</p>}
     </section>
+
     <section class="audio-section" aria-labelledby="audio-services-title">
-      <div class="site-section-heading"><h2 id="audio-services-title">What I work on</h2><a class="site-link" href={audioHref('/services')}>Prices and scope <span aria-hidden="true">→</span></a></div>
-      <div class="audio-services" data-reveal>{groups.map(({service}) => <article><ServiceIcon service={service} /><div><h3>{audioServices[service].label}</h3><p>{audioServices[service].description}</p></div></article>)}</div>
+      <div class="site-section-heading">
+        <h2 id="audio-services-title">Services and starting rates</h2>
+        <a class="site-link" href={audioHref('/services')}>Full scope and FAQ <span aria-hidden="true">→</span></a>
+      </div>
+      <div class="service-ledger">
+        {Object.entries(audioOffers).map(([key, offer]) => (
+          <a class="ledger-row" href={audioHref(`/services#${serviceAnchors[key as keyof typeof serviceAnchors]}`)}>
+            <span class="ledger-title">{key === "custom" ? "Full mixing, production & recording" : offer.name}</span>
+            <span class="ledger-desc">{key === "custom" ? "Scope agreed after review." : offer.description}</span>
+            <span class="ledger-price">{offer.price ? `From $${offer.price}` : "By review"} <span class="ledger-arrow" aria-hidden="true">→</span></span>
+          </a>
+        ))}
+      </div>
     </section>
-    <section id="book" class="audio-section audio-start" aria-labelledby="audio-start-title" data-reveal>
-      <h2 id="audio-start-title">Start</h2>
-      <p>Share your song, and I’ll review it before you book.</p>
-      <a class="site-button" href={audioHref('/start')}>Start your song</a>
+
+    <section class="audio-section audio-process" aria-labelledby="audio-process-title">
+      <div class="site-section-heading">
+        <h2 id="audio-process-title">How a project runs</h2>
+      </div>
+      <ol class="process-steps">
+        <li>
+          <span class="process-num" aria-hidden="true">1</span>
+          <div>
+            <h3>Share your files</h3>
+            <p>Send a Drive, Dropbox, or WeTransfer link with your takes and any notes or references.</p>
+          </div>
+        </li>
+        <li>
+          <span class="process-num" aria-hidden="true">2</span>
+          <div>
+            <h3>Written offer before payment</h3>
+            <p>I listen first and confirm exact scope and fixed price. A 50% Stripe deposit books your slot.</p>
+          </div>
+        </li>
+        <li>
+          <span class="process-num" aria-hidden="true">3</span>
+          <div>
+            <h3>First version in 3–5 days</h3>
+            <p>Delivered in 3 to 5 business days with two consolidated revision rounds and 24-bit WAV plus MP3 exports.</p>
+          </div>
+        </li>
+      </ol>
     </section>
   </div>
 
   <script>
     import '~/scripts/audio-player-coordinator';
     import { setupComparisonPlayers } from '~/scripts/comparison-player';
-    import { runMotion } from '~/scripts/scroll-scenes';
 
     setupComparisonPlayers();
-
-    // The headphones give off a few rings on arrival and the sections rise in; nothing plays sound.
-    runMotion();
   </script>
 
   <AudioFooter slot="footer" />
 </BaseLayout>
 
 <style>
-  .audio-page :global(.audio-art), .audio-page :global(.audio-scene .chapter-life) { mask-image: linear-gradient(to right, transparent, #000 8%, #000 92%, transparent), linear-gradient(to bottom, transparent, #000 8%, #000 92%, transparent); mask-composite: intersect; }
   .audio-section { border-top: 1px solid var(--rule); padding-block: var(--site-rule-space); scroll-margin-top: 2rem; }
-  /* The page's one chapter break, under Start's rule. */
-  .audio-start { padding-top: calc(var(--site-chapter-space) - var(--site-rule-space)); }
-  .audio-section h2 { font-size: clamp(2rem, 3.5vw, 2.75rem); line-height: 1.15; }
-  .audio-reel { display: grid; grid-template-columns: .75fr 1.25fr; gap: 3rem; align-items: start; margin-top: 1.5rem; }
-  .listen-kicker { margin: 0 0 .65rem; }
-  .reel-list ul { list-style: none; margin: 0; padding: 0; display: grid; gap: .65rem; }
-  .reel-item { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: .85rem 1rem; border: 1px solid var(--rule); border-radius: 4px; color: var(--ink); }
-  @media (hover: hover) and (pointer: fine) { .reel-item:hover { border-color: var(--accent); } }
-  .reel-item-main { display: grid; gap: .2rem; min-width: 0; }
-  .reel-item-title { font-size: 1.15rem; line-height: 1.2; }
-  .reel-item-meta { font-size: .875rem; color: var(--muted); line-height: 1.35; }
-  .reel-badge { font-family: var(--font-sans); font-size: 11px; font-weight: 500; letter-spacing: .1em; color: var(--muted); border: 1px solid var(--rule); border-radius: 3px; padding: .2rem .5rem; flex-shrink: 0; }
-  .listen-credits { font-size: .875rem; color: var(--muted); text-align: right; margin-top: .75rem; }
-  .listen-credits p { text-align: left; padding: .4rem 0; }
-  .listen-credits summary { cursor: pointer; min-height: 44px; line-height: 44px; }
-  @media (hover: hover) and (pointer: fine) { .listen-credits summary:hover { color: var(--accent); } }
-  .listen-empty { color: var(--muted); font-size: 1.2rem; padding-block: 1rem; }
-  .listen-more { display: block; width: fit-content; margin-top: 1.5rem; }
-  .audio-services { display: grid; grid-template-columns: 1fr 1fr; column-gap: 4rem; }
-  .audio-services article { display: flex; align-items: start; gap: 1.5rem; padding-block: 2rem; }
-  .audio-services article:nth-child(n+3) { border-top: 1px solid var(--rule); }
-  .audio-services :global(svg) { flex-shrink: 0; }
-  .audio-services h3 { font-size: 2rem; line-height: 1.2; }
-  .audio-services p, .audio-start p { color: var(--muted); font-size: 1.2rem; line-height: 1.6; margin-top: .75rem; max-width: 35ch; }
-  .audio-start .site-button { margin-top: 1.5rem; }
-  @media(max-width: 800px) { .audio-reel { grid-template-columns: 1fr; gap: 1.75rem; } }
-  @media(max-width: 650px) { .audio-services { grid-template-columns: 1fr; gap: 1rem; }.audio-services article + article { border-top: 1px solid var(--rule); }.audio-services article { gap: 1rem; }.audio-services h3 { font-size: 1.75rem; } }
-  @media(max-width: 400px) { .site-section-heading { flex-wrap: wrap; row-gap: .5rem; } }
+  .audio-section h2 { font-size: clamp(1.85rem, 3.2vw, 2.5rem); line-height: 1.15; }
+  .studio-showcase { display: grid; grid-template-columns: minmax(0, .68fr) minmax(0, 1.52fr); gap: clamp(1.75rem, 3.5vw, 3rem); align-items: start; margin-top: 1.5rem; }
+  .showcase-copy { display: grid; gap: .75rem; min-width: 0; }
+  .showcase-copy h3 { font-size: clamp(1.6rem, 2.6vw, 2.15rem); line-height: 1.12; margin: 0; }
+  .showcase-meta { margin: 0; font-size: .95rem; color: var(--muted); }
+  .showcase-summary { margin: .2rem 0 0; font-size: 1rem; line-height: 1.6; color: var(--ink); max-width: 44ch; }
+  .showcase-credits { margin: 0; font-size: .875rem; line-height: 1.5; color: var(--muted); max-width: 44ch; }
+  .showcase-more { margin-top: .5rem; padding-top: 1rem; border-top: 1px solid var(--rule); display: grid; gap: .25rem; }
+  .showcase-more-label { margin: 0; font-family: var(--font-sans); font-size: 11px; font-weight: 500; letter-spacing: .1em; text-transform: uppercase; color: var(--muted); }
+  .showcase-more a { font-size: .925rem; width: fit-content; }
+  .showcase-player { min-width: 0; }
+  .listen-empty { color: var(--muted); font-size: 1.1rem; padding-block: 1rem; }
+
+  .service-ledger { margin-top: 1rem; }
+  .ledger-row { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1.45fr) auto; gap: .5rem 2rem; align-items: baseline; padding: 1.15rem 0; border-bottom: 1px solid var(--rule); color: var(--ink); min-height: 44px; }
+  .ledger-title { font-size: 1.3rem; line-height: 1.25; }
+  .ledger-desc { font-size: .95rem; line-height: 1.5; color: var(--muted); }
+  .ledger-price { font-size: 1.05rem; white-space: nowrap; font-variant-numeric: tabular-nums; color: var(--ink); }
+  .ledger-arrow { color: var(--accent); margin-left: .25rem; }
+  @media (hover: hover) and (pointer: fine) { .ledger-row:hover .ledger-title, .ledger-row:hover .ledger-price { color: var(--accent); } }
+
+  .process-steps { list-style: none; margin: 1.5rem 0 0; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1.75rem 2.5rem; }
+  .process-steps li { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: .85rem; align-items: start; }
+  .process-num { display: grid; place-items: center; width: 1.75rem; height: 1.75rem; border: 1px solid var(--field-border); border-radius: 50%; font-family: var(--font-sans); font-size: 11px; font-weight: 500; color: var(--accent); margin-top: .15rem; font-variant-numeric: tabular-nums; }
+  .process-steps h3 { font-size: 1.15rem; line-height: 1.25; margin: 0 0 .35rem; }
+  .process-steps p { margin: 0; font-size: .95rem; line-height: 1.55; color: var(--muted); }
+
+  @media (max-width: 860px) {
+    .studio-showcase { grid-template-columns: 1fr; }
+    .ledger-row { grid-template-columns: minmax(0, 1fr) auto; gap: .25rem 1.25rem; }
+    .ledger-desc { grid-column: 1 / -1; grid-row: 2; }
+    .process-steps { grid-template-columns: 1fr; gap: 1.25rem; }
+  }
+  @media (max-width: 400px) { .site-section-heading { flex-wrap: wrap; row-gap: .5rem; } }
 </style>

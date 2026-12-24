@@ -19,9 +19,9 @@ const available = Boolean(key && env.MUSIC_DB && env.TURNSTILE_SECRET_KEY);
     <h2 id="interest-title">Help shape what comes next.</h2>
     <p>Would you want the song, merchandise, or both? Your interest helps me decide what to make available.</p>
     <p class="music-note">This is an expression of interest, not an order. No payment is collected.</p>
+    {merchandiseConcept && <div class="merch-concepts"><p>Merchandise <span class="music-note">(concept examples)</span></p><img src={merchConcepts.src} width={merchConcepts.width} height={merchConcepts.height} alt="Illustrative Old News shirt, hoodie, stickers, and digital artwork. These are ideas, not available products." loading="lazy" /><div class="merch-concept-labels"><span>Shirts</span><span>Hoodies</span><span>Stickers</span><span>Digital art</span></div></div>}
   </div>
   <div>
-    {merchandiseConcept && <div class="merch-concepts"><p>Merchandise <span class="music-note">(concept examples)</span></p><img src={merchConcepts.src} width={merchConcepts.width} height={merchConcepts.height} alt="Illustrative Old News shirt, hoodie, stickers, and digital artwork. These are ideas, not available products." loading="lazy" /><div class="merch-concept-labels"><span>Shirts</span><span>Hoodies</span><span>Stickers</span><span>Digital art</span></div></div>}
     <form id="release-interest" class="site-form" data-available={available} data-release-id={releaseId} novalidate>
       <fieldset>
         <legend>I’m interested in</legend>
