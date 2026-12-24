@@ -165,7 +165,13 @@ async function handle(
 		});
 	}
 
-	if (!context.isPrerendered) {
+	// Skip production host-alias redirects during internal Astro rewrites (e.g. music.thesuperhuman.us/ -> /audio/releases),
+	// otherwise the re-entrant middleware pass redirects the rewritten destination back onto itself.
+	const isInternalRewrite =
+		Boolean(context.originPathname) &&
+		context.originPathname !== context.url.pathname;
+
+	if (!context.isPrerendered && !isInternalRewrite) {
 		const target = mainAudioRedirect(host, context.url.pathname);
 
 		if (target) {
