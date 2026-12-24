@@ -286,7 +286,13 @@ export function visibleCatalog(
 	return {
 		recordings: catalog.recordings.filter(visible),
 		releases: catalog.releases.filter(visible),
-		examples: catalog.examples.filter(visible),
+		examples: catalog.examples
+			.filter(visible)
+			.toSorted(
+				(a, b) =>
+					Number(Boolean(a.study)) - Number(Boolean(b.study)) ||
+					a.id.localeCompare(b.id),
+			),
 	};
 }
 
