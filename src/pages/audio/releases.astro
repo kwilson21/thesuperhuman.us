@@ -15,17 +15,55 @@ import "~/styles/music-hubs.css";
 const { releases, recordings } = await loadMusicCatalog();
 const host = Astro.request.headers.get("host") ?? Astro.url.host;
 const types = [...new Set(releases.map((release) => release.type))];
+const singleFeature = releases.length === 1;
+
+const formatType = (type: string) =>
+	type === "ep" ? "EP" : type === "album" ? "Album" : "Single";
 ---
 <BaseLayout title="Releases · Kazon" description="Singles, EPs and albums by Kazon.">
 <div class="site-shell music-page collection-page">
-<header class="collection-hero"><img src={skyline.src} width={skyline.width} height={skyline.height} alt="" /><div><h1>Music by <PersonalName />.</h1><p>Songs, stories, and everything that comes next.</p></div></header>
-<div class="collection-bar"><div role="group" aria-label="Release format">{types.length > 1 ? <><button data-filter="all" aria-pressed="true">All releases</button>{types.map(type => <button data-filter={type} aria-pressed="false">{type === 'ep' ? 'EPs' : type === 'album' ? 'Albums' : 'Singles'}</button>)}</> : <span>All releases</span>}</div><span data-release-count>{releases.length} {releases.length === 1 ? 'release' : 'releases'}</span></div>
-<div class="music-collection">{releases.map(release => {
+<header class="collection-hero">
+  <img src={skyline.src} width={skyline.width} height={skyline.height} alt="" />
+  <div>
+    <h1>Music by <PersonalName />.</h1>
+    <p>Songs, stories, and everything that comes next.</p>
+  </div>
+</header>
+{releases.length > 1 && (
+  <div class="collection-bar">
+    <div role="group" aria-label="Release format">
+      {types.length > 1 ? <><button data-filter="all" aria-pressed="true">All releases</button>{types.map(type => <button data-filter={type} aria-pressed="false">{type === 'ep' ? 'EPs' : type === 'album' ? 'Albums' : 'Singles'}</button>)}</> : <span>All releases</span>}
+    </div>
+    <span data-release-count>{releases.length} {releases.length === 1 ? 'release' : 'releases'}</span>
+  </div>
+)}
+<div class:list={['music-collection', singleFeature && 'music-collection--single']}>{releases.map(release => {
  const track = recordings.find(recording => recording.id === release.tracks[0])!;
- return <article data-release-type={release.type}><a class="collection-cover" href={musicPath(host, `/music/${release.slug}`)}><img src={release.artwork} alt={`${release.title} cover artwork`} width="1254" height="1254" /></a><p class="release-meta">{release.type === 'ep' ? 'EP' : release.type} · {release.status === 'preview' ? 'Streaming preview' : 'Released'}</p><h2>{release.displayTitle ?? release.title}</h2>{release.producer && <p class="collection-credit">Prod. {release.producer}</p>}<AudioPlayer id={`collection-${release.id}`} src={musicFile(track.id, releaseVersion(track))} title={release.displayTitle ?? release.title} duration={track.duration} releaseId={release.id} recordingId={track.id} /><a class="site-link" href={musicPath(host, `/music/${release.slug}`)}>Explore release →</a></article>;
+ const statusLabel = release.status === 'preview' ? 'Streaming preview' : 'Released';
+ return <article data-release-type={release.type}>
+   <a class="collection-cover" href={musicPath(host, `/music/${release.slug}`)}><img src={release.artwork} alt={`${release.title} cover artwork`} width="1254" height="1254" /></a>
+   <div class="collection-entry-body">
+     <p class="release-meta">{formatType(release.type)} · {statusLabel}</p>
+     <h2>{release.displayTitle ?? release.title}</h2>
+     {release.producer && <p class="collection-credit">Prod. {release.producer}</p>}
+     {singleFeature && release.lyricQuote && <blockquote class="collection-quote">“{release.lyricQuote}”</blockquote>}
+     <AudioPlayer id={`collection-${release.id}`} src={musicFile(track.id, releaseVersion(track))} title={release.displayTitle ?? release.title} duration={track.duration} releaseId={release.id} recordingId={track.id} />
+     <div class="collection-actions">
+       <a class="site-link" href={musicPath(host, `/music/${release.slug}`)}>Explore release →</a>
+       {singleFeature && track.youtubeUrl && <a class="collection-ext-link" href={track.youtubeUrl} target="_blank" rel="noreferrer">YouTube <span aria-hidden="true">↗</span></a>}
+       {singleFeature && track.soundcloudUrl && <a class="collection-ext-link" href={track.soundcloudUrl} target="_blank" rel="noreferrer">SoundCloud <span aria-hidden="true">↗</span></a>}
+     </div>
+   </div>
+ </article>;
 })}</div>
 {!releases.length && <p class="collection-empty">New music is on its way.</p>}
-<section class="collection-footer"><div>{releases.length === 1 && <p>One song. A beginning.</p>}<h2>Mixed and mastered in-house.</h2><a class="site-link" href={audioPath(host, '/')}>Kazon Wilson · Studio ↗</a></div></section>
+<section class="collection-footer">
+  <div>
+    {singleFeature && <p>One song. A beginning.</p>}
+    <h2>Mixed and mastered in-house.</h2>
+  </div>
+  <a class="site-link" href={audioPath(host, '/')}>Kazon Wilson · Studio <span aria-hidden="true">↗</span></a>
+</section>
 </div><AudioFooter mode="artist" variant="quiet" slot="footer" />
 <script>
   import { setupMusicPlayback } from '~/scripts/music-playback';

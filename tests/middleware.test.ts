@@ -762,6 +762,14 @@ describe("main-to-audio 301 isolation redirects", () => {
 				"https://music.thesuperhuman.us/services",
 				"https://audio.thesuperhuman.us/services",
 			],
+			[
+				"https://audio.thesuperhuman.us/privacy",
+				"https://thesuperhuman.us/privacy",
+			],
+			[
+				"https://music.thesuperhuman.us/privacy",
+				"https://thesuperhuman.us/privacy",
+			],
 		] as const) {
 			const ctx = makeContext(url);
 			const res = await run(ctx, next);

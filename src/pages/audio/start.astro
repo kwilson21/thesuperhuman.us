@@ -22,7 +22,7 @@ const env = Astro.locals.runtime?.env;
 const siteKey = env?.PUBLIC_TURNSTILE_SITE_KEY ?? "";
 const available = Boolean(siteKey && isAudioIntakeAvailable(env));
 ---
-<BaseLayout title="Start your song · Kazon" description="Choose your service, share your recording and send it to Kazon for review. Payment comes only after you approve the offer.">
+<BaseLayout title="Start your song · Kazon Wilson · Studio" description="Choose your service, share your recording and send it to Kazon Wilson for review. Payment comes only after you approve the offer.">
 <article class="site-shell intake-page">
 <ol class="intake-progress" aria-label="Your progress"><li aria-current="step"><span class="step-number">1</span> Service</li><li><span class="step-number">2</span> Song &amp; direction</li><li><span class="step-number">3</span> Review</li></ol>
 <form id="song-intake" data-available={available} novalidate>

@@ -59,7 +59,7 @@ const videoId = `video-${first.id}`;
     </header>
     <div class="premiere-lead">
       <div class="premiere-lead-copy">
-        <p class="masthead-credit">{release.producer && <span>Prod. {release.producer}</span>}<span>{release.status === 'preview' ? 'Streaming preview' : release.type === 'ep' ? 'EP' : release.type}</span></p>
+        <p class="masthead-credit">{release.producer && <span>Prod. {release.producer}</span>}<span>{release.status === 'preview' ? 'Streaming preview' : release.type === 'ep' ? 'EP' : release.type === 'album' ? 'Album' : 'Single'}</span></p>
         <div class="premiere-actions">
           <button type="button" class="premiere-action" data-audio-toggle={playerId} data-play-label="Play song" data-pause-label="Pause song" aria-label="Play song" disabled><span class="round-play"><PlayIcon /></span><span data-action-label>Play song</span></button>
           {hasVideo && <button type="button" class="premiere-action video-action" data-video-trigger={videoId} aria-label="Watch lyric video" disabled><span class="round-play outlined"><PlayIcon /></span><span data-action-label>Watch lyric video</span></button>}
@@ -86,7 +86,7 @@ const videoId = `video-${first.id}`;
         {track.lyrics && <details id={index === 0 ? 'lyrics' : `lyrics-${track.id}`}><summary>Lyrics <span aria-hidden="true">+</span></summary><div class="song-lyrics"><PersonalNameText text={track.lyrics} /></div></details>}
         <details id={index === 0 ? 'credits' : `credits-${track.id}`}><summary>Credits <span aria-hidden="true">+</span></summary><dl>{track.credits.map(credit => <div><dt>{credit.role}</dt><dd><PersonalNameText text={credit.name} /></dd></div>)}</dl></details>
       </div>)}
-      <p class="music-note">Free streaming preview. Downloads and purchases aren’t available yet. Playback starts and 30 seconds of listening help me understand interest in the release.</p>
+      <p class="music-note">{release.status === 'released' ? 'Stream here, on YouTube, or on SoundCloud. Playback counts help shape future releases and merchandise.' : 'Free streaming preview. Downloads and purchases aren’t available yet. Playback starts and 30 seconds of listening help me understand interest in the release.'}</p>
     </section>
     <section class="premiere-outro"><div><p class="music-note">Mixed &amp; mastered by <PersonalNameText text="Kazon Wilson" />.</p></div><a class="site-link" href={audioPath(host, '/portfolio')}>Audio studio <span aria-hidden="true">↗</span></a></section>
   </div>
