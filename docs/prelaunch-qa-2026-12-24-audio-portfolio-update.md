@@ -60,3 +60,12 @@ Read-only audit ran against `design.md`, `docs/design-standard.md`, changed comp
    - **Deployed:** PENDING (triggers on PR merge to `main`)
    - **Verified live:** PENDING (verify live HTML, `200`/`206` headers, and Playwright screenshots on `https://audio.thesuperhuman.us` after merge)
 8. **Private owner center:** N/A (untouched).
+
+## Follow-up: restore original vocal mix as Old News "Before"
+
+- **Reason:** owner requested comparing the original vocal mix (`mix-e0df4fabd704edc5.mp3`, `7710331` bytes, already present in R2 `superhuman-audio`) against the revised final master (`master-e6ee4eefbd238de2.mp3`, `5156832` bytes), instead of comparing two masters.
+- **Changes:**
+  - `src/content/recordings/old-news-recording.json`: restored `versions.mix.key` to `music/old-news-recording/mix-e0df4fabd704edc5.mp3`.
+  - `src/content/audio-examples/old-news-mastering.json`: removed `laneLabels` so default `Mix` / `Master` labels return, restored `alignment` to `0.05 / 0` (measured `+0.051s` lag across 10s to 115s with zero drift), updated `comparisonNote` for `-12.2 vs -9.4 LUFS` whole-song integrated loudness, and regenerated waveforms/loudness (`-12.23` vs `-9.44 LUFS`).
+  - `tests/golden/music-file.test.ts` and `tests/golden/fixtures/music-file.json.gz`: updated `KEYS.mix` and re-recorded strictly for the restored `mix` R2 key and digests (`pnpm run golden:diff music-file` verified zero other field changes).
+- **Lipstick & Eyelashes:** untouched.
