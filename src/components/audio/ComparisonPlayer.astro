@@ -88,13 +88,13 @@ const compactBars = (amplitudes: number[]) =>
       <label class="comparison-volume">Volume <input data-comparison-volume type="range" min="0" max="1" step="0.05" value="1" /></label>
       <div class="comparison-desk">
         <button type="button" data-loop aria-pressed="false">Loop</button>
-        <label class="comparison-loop-length">Length <span class="comparison-select-wrap"><select data-loop-length><option value="4">4 s</option><option value="8" selected>8 s</option><option value="16">16 s</option></select></span></label>
+        <label class="comparison-loop-length">Loop length <select data-loop-length><option value="4">4 s</option><option value="8" selected>8 s</option><option value="16">16 s</option></select></label>
         <label class="comparison-match comparison-loop-flip"><input type="checkbox" data-loop-flip disabled /> Flip A/B each pass</label>
       </div>
       {example.loudness && <label class="comparison-match comparison-match-level"><input type="checkbox" data-match-level checked={matchDefault} /> Match loudness</label>}
     </div>
   </div>}
-  {!compact && <p class="music-note comparison-instruction">Switch versions. Keep your place. Click or drag either waveform to seek.</p>}
+  {!compact && <p class="music-note comparison-instruction">Switch versions. Keep your place. Click, tap or drag either waveform to seek. Loop repeats a few seconds from where you are.</p>}
   <details class="comparison-about"><summary>{compact ? 'About this A/B' : 'About this comparison'}</summary><p>{example.comparisonNote}</p>{example.loudness && <p>Match loudness lowers the louder export using {example.study ? 'measured excerpt loudness' : 'measured whole-song loudness'}. Original export levels play when unchecked.</p>}</details>
   <p class="media-status" data-comparison-status role="status"></p>
 </div>
@@ -103,7 +103,8 @@ const compactBars = (amplitudes: number[]) =>
 .comparison-about{font-size:.875rem;color:var(--muted);margin-top:.35rem}
 .comparison-about summary{width:fit-content;min-height:44px;line-height:44px;margin-inline:-.5rem;padding-inline:.5rem;cursor:pointer}
 @media(hover:hover) and (pointer:fine){.comparison-about summary:hover{color:var(--accent)}}
-.comparison-match{display:inline-flex;align-items:center;gap:.5rem;font:.875rem var(--font-serif);min-height:44px;cursor:pointer;white-space:nowrap}
+.comparison-match{display:flex;align-items:center;gap:.4rem;font:.875rem var(--font-serif)}
+.comparison-match{min-height:44px;cursor:pointer;white-space:nowrap}
 .comparison-match input[type="checkbox"]{appearance:none;-webkit-appearance:none;width:1rem;height:1rem;border:1px solid var(--field-border);border-radius:3px;background:var(--paper);display:inline-grid;place-items:center;cursor:pointer;flex-shrink:0;margin:0}
 .comparison-match input[type="checkbox"]:checked{background:var(--accent);border-color:var(--accent)}
 .comparison-match input[type="checkbox"]:checked::after{content:'';width:.32rem;height:.56rem;border-right:1.75px solid var(--paper);border-bottom:1.75px solid var(--paper);transform:translateY(-1px) rotate(40deg)}
@@ -114,11 +115,12 @@ const compactBars = (amplitudes: number[]) =>
 .comparison-lane[data-lane=after]{color:var(--accent)}
 .lane-heading{display:flex;align-items:center;gap:.65rem;font-family:var(--font-serif)}
 .lane-heading h3{font-size:.95rem;font-weight:400;line-height:1.2}
-.lane-letter{font-size:.8rem;border:1px solid currentColor;display:grid;place-items:center;width:1.6rem;height:1.6rem;border-radius:50%;flex-shrink:0}
-.lane-selected{margin-left:auto;font-family:var(--font-sans);font-size:11px;font-weight:500;letter-spacing:.1em;text-transform:uppercase;opacity:0}
+.lane-letter{font-size:.875rem;border:1px solid currentColor;display:grid;place-items:center;width:1.6rem;height:1.6rem;border-radius:50%;flex-shrink:0}
+.lane-selected{margin-left:auto;font-family:var(--font-serif);font-size:.875rem;letter-spacing:.02em;opacity:0}
 .comparison-lane[data-selected=true] .lane-selected{opacity:1}
-.comparison-waveform-stage{position:relative;margin-top:.45rem}
-.comparison-waveform{display:block;width:100%;height:46px;color:var(--wave-unplayed)}
+.comparison-waveform-stage{position:relative;margin-top:.4rem}
+.comparison-waveform{display:block;width:100%}
+.comparison-waveform{height:44px;color:var(--wave-unplayed)}
 .comparison-playhead{position:absolute;left:var(--position,0%);top:0;bottom:0;border-left:1px solid var(--accent);pointer-events:none}
 .comparison-waveform-played{position:absolute;top:0;left:0;width:100%;height:100%;color:var(--accent);pointer-events:none;clip-path:inset(0 calc(100% - var(--position,0%)) 0 0)}
 .comparison-controls{display:grid;grid-template-columns:44px auto minmax(60px,1fr) auto;align-items:center;gap:.65rem .85rem;margin-top:.9rem}
@@ -130,7 +132,8 @@ const compactBars = (amplitudes: number[]) =>
 .comparison-time{font:.875rem var(--font-serif);font-variant-numeric:tabular-nums;white-space:nowrap;min-width:4.75rem}
 .comparison-seek{grid-column:3;grid-row:1;width:100%;font-size:0;color:var(--muted)}
 .comparison-seek input{appearance:none;-webkit-appearance:none;display:block;width:100%;height:44px;margin:0;padding:0;background:transparent;cursor:pointer}
-.comparison-switch{grid-column:4;grid-row:1;display:flex;width:max-content;border:1px solid var(--rule);border-radius:3px;overflow:hidden}
+.comparison-switch{display:flex;justify-self:start;width:max-content;border:1px solid var(--rule);border-radius:3px;overflow:hidden}
+.comparison-switch{grid-column:4;grid-row:1}
 .comparison-switch button{min-height:44px;padding:.45rem .8rem;font:.875rem var(--font-serif);white-space:nowrap;cursor:pointer}
 .comparison-switch button[aria-pressed=true]{background:var(--ink);color:var(--paper)}
 .comparison-switch button[data-select-version=after][aria-pressed=true]{background:var(--accent)}
@@ -144,6 +147,7 @@ const compactBars = (amplitudes: number[]) =>
 .comparison-instruction{margin-top:.55rem;font-size:.875rem}
 .comparison-controls button{cursor:pointer}
 .comparison-player [hidden]{display:none!important}
+@media(max-width:370px){.comparison-match{grid-column:1/-1;grid-row:3;justify-self:start}.comparison-seek{grid-row:4}}
 @media(max-width:600px){
   .comparison-controls{grid-template-columns:44px 1fr;gap:.5rem .75rem}
   .comparison-time{justify-self:end;text-align:right;min-width:0}
@@ -159,19 +163,18 @@ const compactBars = (amplitudes: number[]) =>
 /* Loudness meters: each version's measured loudness on one scale, so the gap shows and Match loudness closes it. */
 .lane-meter{display:flex;align-items:center;flex-wrap:wrap;gap:.2rem .65rem;margin-top:.35rem;font:.875rem var(--font-serif);font-variant-numeric:tabular-nums}
 .lane-meter-name{color:var(--muted)}
-.lane-meter-bar{position:relative;flex:1 1 84px;max-width:160px;min-width:56px;height:4px;border-radius:2px;background:color-mix(in srgb,currentColor 20%,transparent);overflow:hidden}
+.lane-meter-bar{position:relative;flex:0 0 160px;height:4px;border-radius:2px;background:color-mix(in srgb,currentColor 20%,transparent);overflow:hidden}
 .lane-meter-bar::after{content:'';position:absolute;inset:0;clip-path:inset(0 calc(100% - var(--meter,0) * 100%) 0 0 round 2px);background:currentColor}
-[data-lane-meter-value]{min-width:0;white-space:nowrap}
-@media(max-width:480px){.lane-meter-name{display:none}.lane-meter-bar{max-width:none}}
+[data-lane-meter-value]{min-width:0}
+@media(max-width:480px){.lane-meter-name{display:none}.lane-meter-bar{flex-basis:112px}}
 /* The fill is clipped, not resized, so its end stays rounded while it moves (owner choice, 2026-11-15). */
 @media(prefers-reduced-motion:no-preference){.lane-meter-bar::after{transition:clip-path 320ms var(--ease-site)}}
 /* The listening desk: loop a passage from where the visitor is, and flip A/B on each pass. The region shades both waveforms. */
 .comparison-desk{display:flex;flex-wrap:wrap;align-items:center;gap:.35rem .7rem}
 .comparison-desk [data-loop]{min-height:38px;padding:.3rem .9rem;border:1px solid var(--field-border);border-radius:3px;font:.875rem var(--font-serif);cursor:pointer;background:var(--paper)}
 .comparison-desk [data-loop][aria-pressed=true]{background:var(--ink);color:var(--paper);border-color:var(--ink)}
-.comparison-loop-length{display:inline-flex;align-items:center;gap:.4rem;font:.875rem var(--font-serif);color:var(--muted)}
-.comparison-select-wrap{position:relative;display:inline-flex;align-items:center}
-.comparison-select-wrap::after{content:'';position:absolute;right:.6rem;width:.38rem;height:.38rem;border-right:1.5px solid var(--ink);border-bottom:1.5px solid var(--ink);transform:translateY(-1px) rotate(45deg);pointer-events:none}
+.comparison-loop-length{position:relative;display:inline-flex;align-items:center;gap:.4rem;font:.875rem var(--font-serif);color:var(--muted)}
+.comparison-loop-length::after{content:'';position:absolute;right:.6rem;top:50%;width:.38rem;height:.38rem;border-right:1.5px solid var(--ink);border-bottom:1.5px solid var(--ink);transform:translateY(-65%) rotate(45deg);pointer-events:none}
 .comparison-loop-length select{appearance:none;-webkit-appearance:none;min-height:38px;padding:0 1.65rem 0 .65rem;border:1px solid var(--field-border);border-radius:3px;background:var(--paper);color:var(--ink);font:.9rem var(--font-serif);cursor:pointer;font-variant-numeric:tabular-nums}
 .comparison-loop-flip{min-height:38px;color:var(--muted)}
 .comparison-desk label:has(:disabled),.comparison-desk [data-loop]:disabled{opacity:.5;cursor:not-allowed}
