@@ -43,6 +43,7 @@ Read-only audit ran against `design.md`, `docs/design-standard.md`, changed comp
 
 - **Correctness & Security Reviewer:** zero blocking findings. Hardened `study.artistBioUrl` and `study.officialReleaseUrl` with explicit `https:` validation, trimmed `laneLabels`, clarified excerpt loudness note on `ComparisonPlayer.astro`, and expanded unit/render tests.
 - **UI, Copy & Design Reviewer:** caught the `old-news-mastering` lane-label and whole-song vs active-loudness contradiction (fixed with `laneLabels: ["Earlier master", "Revised master"]` and explicit `comparisonNote` wording), sub-14px `.case-credits` text (fixed), and external `↗` indicator (fixed). Zero em-dashes, zero buzzwords, zero private DSP recipes, zero stale OG scene text lines.
+- **Greptile v5 (PR #448, 4/5):** caught two P2 findings, both fixed: `.case-title .study-badge` specificity (so `.case-title p` no longer overrides `11px` / `--accent`) and honest SSR fallback meters in `ComparisonPlayer.astro` (render original export levels before JS/Web Audio activates `drawMeters()`).
 - **Follow-up (non-blocking):** `scripts/og-video/scenes/audio-portfolio.html` still embeds the prior Old News waveform bars and can be re-rendered in a separate PR.
 
 ## Applicable Definition of Done

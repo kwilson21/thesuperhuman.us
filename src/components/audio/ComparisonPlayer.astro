@@ -32,10 +32,6 @@ const matchDefault = Boolean(
 	example.matchLoudnessByDefault && example.loudness,
 );
 
-const quietestLoudness = example.loudness
-	? Math.min(example.loudness.before, example.loudness.after)
-	: 0;
-
 // Each waveform renders twice: a neutral base and an accent layer clipped to the playback position. Each layer reuses its variant's bar helper below.
 const fullBars = (heights: number[]) =>
 	heights
@@ -58,11 +54,7 @@ const compactBars = (amplitudes: number[]) =>
   <div class="comparison-lanes">
     {(['before', 'after'] as const).map((side, index) => <section class="comparison-lane" data-lane={side}>
       <div class="lane-heading"><span class="lane-letter">{index === 0 ? 'A' : 'B'}</span><h3>{labels[index]}</h3><span class="lane-selected" aria-hidden="true">Selected</span></div>
-      {!compact && example.loudness && (() => {
-        const played = matchDefault ? quietestLoudness : example.loudness[side];
-        const turnedDown = example.loudness[side] - played;
-        return <p class="lane-meter" data-lane-meter style={`--meter:${meterShare(played)}`}><span class="lane-meter-name">Loudness</span><span class="lane-meter-bar" aria-hidden="true"></span><span data-lane-meter-value>{meterLine(played, turnedDown)}</span></p>;
-      })()}
+      {!compact && example.loudness && <p class="lane-meter" data-lane-meter style={`--meter:${meterShare(example.loudness[side])}`}><span class="lane-meter-name">Loudness</span><span class="lane-meter-bar" aria-hidden="true"></span><span data-lane-meter-value>{meterLine(example.loudness[side])}</span></p>}
       {example.waveforms && <div class="comparison-waveform-stage"><svg class="comparison-waveform" viewBox={`0 0 ${example.waveforms[side].length * 4} 64`} preserveAspectRatio="none" aria-hidden="true" set:html={fullBars(example.waveforms[side])}></svg><svg class="comparison-waveform-played" viewBox={`0 0 ${example.waveforms[side].length * 4} 64`} preserveAspectRatio="none" aria-hidden="true" set:html={fullBars(example.waveforms[side])}></svg><span class="comparison-playhead" aria-hidden="true" hidden></span><span class="comparison-loop" data-loop-region aria-hidden="true" hidden></span></div>}
       <audio controls controlslist="nodownload" preload="none" data-version={side} data-label={labels[index]} data-offset={example.alignment[side]} data-loudness={example.loudness?.[side]} aria-label={`${recording.title}: ${labels[index]}`} src={musicFile(recording.id, example[side])}></audio>
     </section>)}

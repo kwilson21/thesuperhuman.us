@@ -116,9 +116,11 @@ it("honors matchLoudnessByDefault and custom laneLabels while preserving nodownl
 		),
 	];
 
+	// SSR renders the original export readings so no-JS / no-AudioContext fallback players stay honest;
+	// client JS applies matchLoudnessByDefault via drawMeters() once enhanced playback initializes.
 	expect(meters.map(([, share, line]) => [Number(share), line])).toEqual([
 		[(20 - 16.85) / 14, "−16.9 LUFS"],
-		[(20 - 16.85) / 14, "−16.9 LUFS, turned down 6.3 dB"],
+		[(20 - 10.51) / 14, "−10.5 LUFS"],
 	]);
 
 	// Without loudness measurements, matchLoudnessByDefault safely omits the checkbox and meters.
