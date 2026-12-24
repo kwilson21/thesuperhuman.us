@@ -45,6 +45,13 @@ const videoAsset = z.object({
 	type: z.literal("video/mp4"),
 });
 
+const httpsUrl = z
+	.string()
+	.url()
+	.refine((value) => new URL(value).protocol === "https:", {
+		message: "URL must use https://",
+	});
+
 const youtubeUrl = z
 	.string()
 	.url()
@@ -133,6 +140,20 @@ export const exampleSchema = z.object({
 	before: z.enum(["unmixed", "mix"]),
 	after: z.enum(["mix", "master"]),
 	comparisonNote: z.string().optional(),
+	matchLoudnessByDefault: z.boolean().optional(),
+	laneLabels: z
+		.tuple([z.string().trim().min(1), z.string().trim().min(1)])
+		.optional(),
+	study: z
+		.object({
+			badge: z.string().min(1),
+			disclaimer: z.string().min(1),
+			artistName: z.string().min(1),
+			artistBioUrl: httpsUrl.optional(),
+			officialReleaseUrl: httpsUrl,
+			officialReleaseLabel: z.string().min(1),
+		})
+		.optional(),
 	alignment: z
 		.object({
 			before: z.number().min(0).default(0),
