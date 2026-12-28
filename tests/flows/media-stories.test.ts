@@ -16,7 +16,7 @@ import { bytesStream } from "../helpers/r2";
 // The three media flows as stories, run against the real catalog (the old-news recording) and a bucket or assets double
 // that says what it was asked. A story names what the visitor asked for and what was read, or the named failure.
 
-const KEY = "music/old-news-recording/master-a4965a78a845178f.mp3";
+const KEY = "music/old-news-recording/master-8a7e1105785d31b6.mp3";
 const SIZE = 64;
 
 type Calls = string[];
