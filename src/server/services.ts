@@ -811,6 +811,11 @@ export class MediaObjectFailed extends Data.TaggedError("MediaObjectFailed")<{
 	readonly failure: unknown;
 }> {}
 
+/** An R2 object exists, but its ETag changed since `head` (`onlyIf.etagMatches` failed). */
+export class MediaPreconditionFailed extends Data.TaggedError(
+	"MediaPreconditionFailed",
+) {}
+
 /** A byte range of an object, as R2 takes it. */
 export type MediaRange = { readonly offset: number; readonly length: number };
 
@@ -827,10 +832,17 @@ export class MediaObjects extends Context.Service<
 		readonly get: (
 			key: string,
 			range?: MediaRange,
-			etag?: string,
 		) => Effect.Effect<
 			R2ObjectBody | null,
 			MediaBucketNotBound | MediaObjectFailed
+		>;
+		readonly getIfMatch: (
+			key: string,
+			range: MediaRange,
+			etag: string,
+		) => Effect.Effect<
+			R2ObjectBody | null,
+			MediaBucketNotBound | MediaObjectFailed | MediaPreconditionFailed
 		>;
 	}
 >()("site/MediaObjects") {}
@@ -858,7 +870,7 @@ export const liveMediaObjects = (bucketOf: () => R2Bucket | undefined) =>
 						: Effect.fail(new MediaBucketNotBound());
 				},
 			),
-		get: (key, range, etag) =>
+		get: (key, range) =>
 			Effect.suspend(
 				(): Effect.Effect<
 					R2ObjectBody | null,
@@ -868,25 +880,42 @@ export const liveMediaObjects = (bucketOf: () => R2Bucket | undefined) =>
 
 					if (!bucket) return Effect.fail(new MediaBucketNotBound());
 
-					const options: R2GetOptions = {};
-
-					if (range) options.range = range;
-
-					if (etag) options.onlyIf = { etagMatches: etag };
-
-					const hasOptions = Boolean(range || etag);
-
 					return Effect.tryPromise({
 						try: async () => {
 							const object = await bucket.get(
 								key,
-								hasOptions ? options : undefined,
+								range ? { range } : undefined,
 							);
 
 							return object && "body" in object ? object : null;
 						},
 						catch: (failure) => new MediaObjectFailed({ failure }),
 					});
+				},
+			),
+		getIfMatch: (key, range, etag) =>
+			Effect.suspend(
+				(): Effect.Effect<
+					R2ObjectBody | null,
+					MediaBucketNotBound | MediaObjectFailed | MediaPreconditionFailed
+				> => {
+					const bucket = bucketOf();
+
+					if (!bucket) return Effect.fail(new MediaBucketNotBound());
+
+					return Effect.tryPromise({
+						try: () =>
+							bucket.get(key, { range, onlyIf: { etagMatches: etag } }),
+						catch: (failure) => new MediaObjectFailed({ failure }),
+					}).pipe(
+						Effect.flatMap((object) => {
+							if (object === null) return Effect.succeed(null);
+
+							if ("body" in object) return Effect.succeed(object);
+
+							return Effect.fail(new MediaPreconditionFailed());
+						}),
+					);
 				},
 			),
 	});

@@ -19,8 +19,7 @@ import { BODY, CONDITIONALS, RANGES } from "./areas/media";
 // through the astro:content helper's seam, as tests/api/audio-file.test.ts does. The entry's schema (a key of the shape
 // tracks/<name>.mp3) is not applied to supplied entries, so a case can hold the private keys the route refuses.
 //
-// Only GET is exported. A HEAD request reaches the same function (Astro serves a HEAD from GET), so the HEAD cases
-// record what that function answers to the method.
+// GET and HEAD are both exported and share the same handler, so the HEAD cases record what it answers to the method.
 //
 // Every response branch and the cases that reach it:
 //
@@ -29,8 +28,8 @@ import { BODY, CONDITIONALS, RANGES } from "./areas/media";
 //                        not start with tracks/ (R2 is never read); the object missing from R2 (on a whole read, on a range
 //                        read at head, and between head and get)
 //   200 full body        a whole read; a missing, empty or malformed Range header; a range with a suffix, two ranges,
-//                        another unit, capitals, letters (all read as "not a range"); conditional request headers (no
-//                        etag, so no 304); cookies and authorization ignored; HEAD
+//                        another unit, capitals, letters (all read as "not a range"); non-matching conditional request
+//                        headers; cookies and authorization ignored; HEAD
 //   206 partial body     a first, middle, open-ended, one byte, last byte, closed whole-file range
 //   304 not modified     matching If-None-Match (strong, weak, star) or unmodified If-Modified-Since on GET and HEAD
 //   416 content-range    a start at or past the size, a start after the end, an end at or past the size, a number too
@@ -218,7 +217,7 @@ const cases: Case[] = [
 	ifr("If-Range matches strong ETag", ETAG),
 	ifr("If-Range weak ETag falls back to 200", `W/${ETAG}`),
 	ifr("If-Range matches exact Last-Modified", LM),
-	// HEAD, which the route does not export
+	// HEAD
 	open("HEAD", [slow({ method: "HEAD" })]),
 	open("HEAD with a Range header", [ranged("bytes=0-9", { method: "HEAD" })]),
 	open("HEAD with the object missing", [slow({ method: "HEAD" })], {

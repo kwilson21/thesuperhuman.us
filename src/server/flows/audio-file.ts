@@ -13,6 +13,7 @@ import {
 import { readAudioTracks } from "../media-store";
 import { decideAudioFile } from "../rules/audio-file";
 import { type MediaRange, MediaObjects } from "../services";
+import { readMediaBody } from "./media-range";
 
 /** The bucket has no object for a file the collection names. */
 export class AudioObjectMissing extends Data.TaggedError("AudioObjectMissing") {
@@ -92,18 +93,9 @@ export const readAudioFile = (input: {
 			} satisfies AudioFileRead;
 		}
 
-		const object = yield* objects.get(
-			key,
-			slice ?? undefined,
-			slice ? head.etag || undefined : undefined,
-		);
+		const read = yield* readMediaBody(key, head, slice);
 
-		if (object === null) return yield* Effect.fail(new AudioObjectMissing());
+		if (read === null) return yield* Effect.fail(new AudioObjectMissing());
 
-		return {
-			size: slice ? head.size : object.size,
-			slice,
-			body: object.body,
-			...(slice ? v : mediaValidators(object)),
-		} satisfies AudioFileRead;
+		return read satisfies AudioFileRead;
 	});
