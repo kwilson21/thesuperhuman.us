@@ -1,4 +1,8 @@
 /** One active player, with engagement separate from playback controls. */
+import {
+	abortAudioStreamRecovery,
+	isAudioStreamRecovering,
+} from "./audio-stream-recovery";
 import { setupAudioControls } from "./music-controls";
 import { setupVideoControls } from "./video-controls";
 
@@ -318,7 +322,12 @@ export function setupMusicPlayback() {
 	document
 		.querySelectorAll<HTMLMediaElement>("audio,video")
 		.forEach((media) => {
-			players.set(media, { pause: () => media.pause() });
+			players.set(media, {
+				pause: () => {
+					media.pause();
+					abortAudioStreamRecovery(media);
+				},
+			});
 			media.addEventListener("music-request-play", () => pauseOthers(media));
 
 			const meter = engagement(
@@ -329,7 +338,11 @@ export function setupMusicPlayback() {
 			media.addEventListener("play", () => {
 				pauseOthers(media);
 
-				if (meter.completed && media.currentTime < 0.5)
+				if (
+					meter.completed &&
+					media.currentTime < 0.5 &&
+					!isAudioStreamRecovering(media)
+				)
 					meter.restart(media.currentTime);
 				else meter.reset(media.currentTime);
 			});

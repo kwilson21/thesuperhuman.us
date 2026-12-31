@@ -1,3 +1,5 @@
+import { createAudioStreamRecovery } from "./audio-stream-recovery";
+
 /** Native media remains the source of truth for every visible control. */
 export function setupAudioControls() {
 	document.querySelectorAll<HTMLElement>("[data-player]").forEach((root) => {
@@ -40,19 +42,36 @@ export function setupAudioControls() {
 			seek.value = String(audio.currentTime);
 			seek.setAttribute("aria-valuetext", format(audio.currentTime));
 			current.textContent = format(audio.currentTime);
-			mute.setAttribute("aria-pressed", String(audio.muted));
-			mute.setAttribute(
-				"aria-label",
-				`${audio.muted ? "Unmute" : "Mute"} ${audio.getAttribute("aria-label")}`,
-			);
+
+			if (!recovery.isTemporarilyMuted()) {
+				mute.setAttribute("aria-pressed", String(audio.muted));
+				mute.setAttribute(
+					"aria-label",
+					`${audio.muted ? "Unmute" : "Mute"} ${audio.getAttribute("aria-label")}`,
+				);
+			}
 		};
+
+		const recovery = createAudioStreamRecovery(audio, {
+			onSync: () => {
+				if (!audio.paused && !recovery.isRecovering()) status.textContent = "";
+				sync();
+			},
+			onExhausted: () => {
+				requested = false;
+				status.textContent = "Audio is unavailable. Please try Play again.";
+				sync();
+			},
+		});
 
 		buttons.forEach((button) =>
 			button.addEventListener("click", async () => {
-				if (!audio.paused || requested) {
+				if (!audio.paused || requested || recovery.isRecovering()) {
 					requested = false;
 					audio.pause();
+					recovery.abort();
 					status.textContent = "";
+					sync();
 
 					return;
 				}
@@ -62,9 +81,9 @@ export function setupAudioControls() {
 				audio.dispatchEvent(new Event("music-request-play"));
 
 				try {
-					if (audio.error) audio.load();
-					await audio.play();
-					status.textContent = "";
+					await recovery.play();
+
+					if (requested && !recovery.isRecovering()) status.textContent = "";
 				} catch (error) {
 					if (
 						requested &&
@@ -83,7 +102,18 @@ export function setupAudioControls() {
 			sync();
 		});
 		mute.addEventListener("click", () => {
-			audio.muted = !audio.muted;
+			const muted = recovery.toggleMute();
+
+			if (recovery.isTemporarilyMuted()) {
+				mute.setAttribute("aria-pressed", String(muted));
+				mute.setAttribute(
+					"aria-label",
+					`${muted ? "Unmute" : "Mute"} ${audio.getAttribute("aria-label")}`,
+				);
+
+				return;
+			}
+
 			sync();
 		});
 		[
@@ -99,13 +129,15 @@ export function setupAudioControls() {
 			if (!audio.paused) status.textContent = "Buffering…";
 		});
 		audio.addEventListener("playing", () => {
-			status.textContent = "";
+			if (!recovery.isRecovering()) status.textContent = "";
 		});
 		audio.addEventListener("pause", () => {
+			if (recovery.isRecovering()) return;
 			requested = false;
 			status.textContent = "";
 		});
 		audio.addEventListener("error", () => {
+			if (recovery.handleError()) return;
 			requested = false;
 			status.textContent = "Audio is unavailable. Please try Play again.";
 			sync();
