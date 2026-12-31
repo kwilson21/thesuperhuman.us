@@ -10,6 +10,7 @@ import { liveMediaObjects } from "~/server/services";
 export const prerender = false;
 
 const ROUTE = "/audio/file/[slug]";
+const CACHE_CONTROL = "public, max-age=3600, s-maxage=3600";
 
 /** A failure the route logs once, without what it carries beyond the cause, and answers with its fixed 500. */
 const failed = loggedAnswer(ROUTE, mediaFailed);
@@ -26,21 +27,34 @@ const serve: APIRoute = ({ params, request, locals }) => {
 			slug,
 			range: request.headers.get("range"),
 			method: request.method,
+			ifNoneMatch: request.headers.get("if-none-match"),
+			ifModifiedSince: request.headers.get("if-modified-since"),
+			ifRange: request.headers.get("if-range"),
 		}).pipe(
-			Effect.map(({ size, slice, body, etag }) => {
+			Effect.map((read) => {
+				const { size, slice, body, etag, lastModified } = read;
+
+				if ("notModified" in read && read.notModified) {
+					const headers = new Headers({ "cache-control": CACHE_CONTROL });
+
+					if (etag) headers.set("etag", etag);
+
+					if (lastModified) headers.set("last-modified", lastModified);
+
+					return new Response(null, { status: 304, headers });
+				}
+
 				const headers = new Headers({
 					"content-type": "audio/mpeg",
 					"accept-ranges": "bytes",
 					"content-length": String(slice?.length ?? size),
-					"cache-control": "public, max-age=3600, s-maxage=3600",
+					"cache-control": CACHE_CONTROL,
 					"content-disposition": `inline; filename="${slug}.mp3"`,
 				});
 
-				if (etag)
-					headers.set(
-						"etag",
-						etag.startsWith('"') || etag.startsWith('W/"') ? etag : `"${etag}"`,
-					);
+				if (etag) headers.set("etag", etag);
+
+				if (lastModified) headers.set("last-modified", lastModified);
 
 				if (slice)
 					headers.set(

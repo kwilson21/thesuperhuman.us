@@ -4,7 +4,12 @@
 // 404 as one that was never there. It builds no response text; each refusal carries the sentence the route answers.
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
-import { mediaRange } from "../../lib/music-media";
+import {
+	ifRangeMatches,
+	isNotModified,
+	mediaRange,
+	mediaValidators,
+} from "../../lib/music-media";
 import { readAudioTracks } from "../media-store";
 import { decideAudioFile } from "../rules/audio-file";
 import { type MediaRange, MediaObjects } from "../services";
@@ -26,6 +31,8 @@ export type AudioFileRead = {
 	readonly slice: MediaRange | null;
 	readonly body: ReadableStream | null;
 	readonly etag?: string;
+	readonly lastModified?: string;
+	readonly notModified?: true;
 };
 
 export const readAudioFile = (input: {
@@ -33,6 +40,9 @@ export const readAudioFile = (input: {
 	readonly slug: string | null;
 	readonly range: string | null;
 	readonly method?: string;
+	readonly ifNoneMatch?: string | null;
+	readonly ifModifiedSince?: string | null;
+	readonly ifRange?: string | null;
 }) =>
 	Effect.gen(function* () {
 		// A slug that is not well formed names no track, so the collection is not read for it.
@@ -40,8 +50,10 @@ export const readAudioFile = (input: {
 		const key = yield* decideAudioFile.decide({ slug: input.slug }, tracks);
 		const objects = yield* MediaObjects;
 		const isHead = input.method === "HEAD";
+		const inm = input.ifNoneMatch ?? null;
+		const ims = input.ifModifiedSince ?? null;
 
-		if (!isHead && !input.range) {
+		if (!isHead && !input.range && inm === null && ims === null) {
 			const full = yield* objects.get(key);
 
 			if (full === null) return yield* Effect.fail(new AudioObjectMissing());
@@ -50,7 +62,7 @@ export const readAudioFile = (input: {
 				size: full.size,
 				slice: null,
 				body: full.body,
-				etag: full.etag,
+				...mediaValidators(full),
 			} satisfies AudioFileRead;
 		}
 
@@ -58,7 +70,22 @@ export const readAudioFile = (input: {
 
 		if (head === null) return yield* Effect.fail(new AudioObjectMissing());
 
-		const slice = isHead ? null : mediaRange(input.range, head.size);
+		const v = mediaValidators(head);
+
+		if (isNotModified(v, inm, ims)) {
+			return {
+				size: head.size,
+				slice: null,
+				body: null,
+				...v,
+				notModified: true,
+			} satisfies AudioFileRead;
+		}
+
+		const slice =
+			isHead || !input.range || !ifRangeMatches(input.ifRange ?? null, v)
+				? null
+				: mediaRange(input.range, head.size);
 
 		if (slice === "invalid") {
 			return yield* Effect.fail(new AudioRangeOutsideFile({ size: head.size }));
@@ -69,7 +96,7 @@ export const readAudioFile = (input: {
 				size: head.size,
 				slice: null,
 				body: null,
-				etag: head.etag,
+				...v,
 			} satisfies AudioFileRead;
 		}
 
@@ -85,6 +112,6 @@ export const readAudioFile = (input: {
 			size: head.size,
 			slice,
 			body: object.body,
-			etag: head.etag,
+			...v,
 		} satisfies AudioFileRead;
 	});

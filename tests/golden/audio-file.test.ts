@@ -32,6 +32,7 @@ import { BODY, CONDITIONALS, RANGES } from "./areas/media";
 //                        another unit, capitals, letters (all read as "not a range"); conditional request headers (no
 //                        etag, so no 304); cookies and authorization ignored; HEAD
 //   206 partial body     a first, middle, open-ended, one byte, last byte, closed whole-file range
+//   304 not modified     matching If-None-Match (strong, weak, star) or unmodified If-Modified-Since on GET and HEAD
 //   416 content-range    a start at or past the size, a start after the end, an end at or past the size, a number too
 //                        large to be exact, any range on an empty object
 //   R2 outage            get throws on a whole read, head throws on a range, get throws on a range, no AUDIO binding
@@ -40,6 +41,9 @@ import { BODY, CONDITIONALS, RANGES } from "./areas/media";
 const SLUG = "slow-burn";
 const KEY = "tracks/slow-burn.mp3";
 const SEED: R2Seed = { [KEY]: { body: BODY } };
+const ETAG = '"a8ae6e6ee929abea3afcfc5258c8ccd6"';
+const LM = "Fri, 13 Nov 2026 12:00:00 GMT";
+const NEXT = "Sat, 14 Nov 2026 00:00:00 GMT";
 
 afterEach(() => clearSuppliedEntries());
 
@@ -67,6 +71,12 @@ const slow = (extra: Partial<Step> = {}) => read(SLUG, extra);
 
 const ranged = (range: string, extra: Partial<Step> = {}) =>
 	slow({ headers: { range }, ...extra });
+
+const hdr = (name: string, headers: { [k: string]: string }, method = "GET") =>
+	open(`header: ${name}`, [slow({ method, headers })]);
+
+const ifr = (name: string, v: string) =>
+	hdr(name, { range: "bytes=0-9", "if-range": v });
 
 const open = (
 	name: string,
@@ -197,6 +207,18 @@ const cases: Case[] = [
 	...CONDITIONALS.map(([name, headers]) =>
 		open(`header: ${name}`, [slow({ headers })]),
 	),
+	hdr("If-None-Match matches strong ETag", { "if-none-match": ETAG }),
+	hdr("If-None-Match matches weak ETag", { "if-none-match": `W/${ETAG}` }),
+	hdr("If-None-Match mismatch overrides If-Modified-Since", {
+		"if-none-match": '"stale"',
+		"if-modified-since": NEXT,
+	}),
+	hdr("If-Modified-Since matches Last-Modified", { "if-modified-since": LM }),
+	hdr("HEAD If-None-Match matches", { "if-none-match": ETAG }, "HEAD"),
+	hdr("HEAD If-Modified-Since matches", { "if-modified-since": LM }, "HEAD"),
+	ifr("If-Range matches strong ETag", ETAG),
+	ifr("If-Range weak ETag falls back to 200", `W/${ETAG}`),
+	ifr("If-Range matches exact Last-Modified", LM),
 	// HEAD, which the route does not export
 	open("HEAD", [slow({ method: "HEAD" })]),
 	open("HEAD with a Range header", [ranged("bytes=0-9", { method: "HEAD" })]),
