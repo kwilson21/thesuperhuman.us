@@ -30,10 +30,11 @@ import { BODY, CONDITIONALS, RANGES } from "./areas/media";
 //                            prototype name; a draft recording in production
 //   404 "Media unavailable"  the object is missing from R2 (head finds nothing), the object vanishes between head and get
 //   200 full body            master, mix and video, from the real catalog; the media type is the catalog's, never R2's;
-//                            cookies, authorization and conditional request headers are ignored (there is no etag, so no 304)
-//   206 partial body        a first, middle, open-ended, suffix, one byte, last byte, an end past the size
-//   416 content-range */n   a start at or past the size, a start after the end, a zero suffix, "bytes=-", another unit,
-//                            two ranges, capitals, a space, letters, an empty object asked for any range
+//                            cookies and authorization are ignored; ETag and Last-Modified are emitted; malformed
+//                            ranges, unknown units, multi-range headers, and mismatched/weak If-Range serve 200
+//   206 partial body         a first, middle, open-ended, suffix, one byte, last byte, an end past the size
+//   304 not modified         matching If-None-Match (strong, weak, star) or unmodified If-Modified-Since on GET and HEAD
+//   416 content-range */n    a start at or past the size, a start after the end, a zero suffix, an empty object asked for a range
 //   HEAD                     headers only, content-length of the whole file, Range ignored, missing object 404
 //   draft in development     a draft recording is served by a development build
 //   R2 outage                head throws, get throws (with and without a range), head throws on HEAD, no AUDIO binding
@@ -51,6 +52,9 @@ const SEED: R2Seed = {
 	[KEYS.mix]: { body: BODY },
 	[KEYS.video]: { body: BODY },
 };
+
+const ETAG = '"a8ae6e6ee929abea3afcfc5258c8ccd6"';
+const LM = "Fri, 13 Nov 2026 12:00:00 GMT";
 
 /** Runs the route as production does: draft catalog entries are hidden. */
 const production =
@@ -84,6 +88,12 @@ const master = (extra: Partial<Step> = {}) =>
 
 const ranged = (range: string, extra: Partial<Step> = {}) =>
 	master({ headers: { range }, ...extra });
+
+const hdr = (name: string, headers: { [k: string]: string }, method = "GET") =>
+	open(`header: ${name}`, [master({ method, headers })]);
+
+const ifr = (name: string, v: string) =>
+	hdr(name, { range: "bytes=0-9", "if-range": v });
 
 const open = (
 	name: string,
@@ -192,6 +202,18 @@ const cases: Case[] = [
 	...CONDITIONALS.map(([name, headers]) =>
 		open(`header: ${name}`, [master({ headers })]),
 	),
+	hdr("If-None-Match matches strong ETag", { "if-none-match": ETAG }),
+	hdr("If-None-Match matches weak ETag", { "if-none-match": `W/${ETAG}` }),
+	hdr("If-None-Match mismatch overrides If-Modified-Since", {
+		"if-none-match": '"stale"',
+		"if-modified-since": "Sat, 14 Nov 2026 00:00:00 GMT",
+	}),
+	hdr("If-Modified-Since matches Last-Modified", { "if-modified-since": LM }),
+	hdr("HEAD If-None-Match matches", { "if-none-match": ETAG }, "HEAD"),
+	hdr("HEAD If-Modified-Since matches", { "if-modified-since": LM }, "HEAD"),
+	ifr("If-Range matches strong ETag", ETAG),
+	ifr("If-Range weak ETag falls back to 200", `W/${ETAG}`),
+	ifr("If-Range matches exact Last-Modified", LM),
 	// HEAD
 	open("HEAD", [master({ method: "HEAD" })]),
 	open("HEAD of the video", [
