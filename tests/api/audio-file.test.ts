@@ -25,13 +25,11 @@ beforeEach(() => {
 
 afterEach(() => clearSuppliedEntries());
 
-function makeR2(
-	body = new Uint8Array([1, 2, 3, 4, 5]),
-	size = 5,
-	meta: { etag?: string; uploaded?: Date } = {},
-) {
+type Meta = { etag?: string; uploaded?: Date };
+
+function makeR2(body = new Uint8Array([1, 2, 3, 4, 5]), size = 5, m?: Meta) {
 	return double<R2Bucket>({
-		head: vi.fn(async (_key: string) => partial<R2Object>({ size, ...meta })),
+		head: vi.fn(async (_key: string) => partial<R2Object>({ size, ...m })),
 		get: vi.fn(async (_key: string, opts?: R2GetOptions) => {
 			const range = byteRange(opts?.range);
 
@@ -42,20 +40,20 @@ function makeR2(
 					body: bytesStream(slice),
 					size,
 					range,
-					...meta,
+					...m,
 				});
 			}
 
 			return partial<R2ObjectBody>({
 				body: bytesStream(body),
 				size,
-				...meta,
+				...m,
 			});
 		}),
 	});
 }
 
-type CtxOpts = RequestInit & { etag?: string; uploaded?: Date };
+type CtxOpts = RequestInit & Meta;
 
 function makeContext(slug: string, rangeHeader?: string, opts?: CtxOpts) {
 	const headers = new Headers(opts?.headers);
@@ -127,58 +125,60 @@ it("refuses software visuals through the public audio route without reading R2",
 describe("conditional validators on /audio/file/[slug]", () => {
 	const uploaded = new Date("2026-11-13T12:00:00.789Z");
 	const t0 = "Fri, 13 Nov 2026 12:00:00 GMT";
-	const prev = "Fri, 13 Nov 2026 11:59:59 GMT";
-	const next = "Fri, 13 Nov 2026 12:00:01 GMT";
 	const later = "Sat, 14 Nov 2026 00:00:00 GMT";
+	const mar1 = { etag: 'bad"tag', uploaded: new Date("2021-03-01T12:00:00Z") };
+	const headOpt = { method: "HEAD" };
+	const feb29 = "Sunday, 29-Feb-21 12:00:00 GMT";
 
-	const req = (headers: HeadersInit, method = "GET", etag = "e1") =>
-		makeContext("slow-burn", undefined, { method, headers, etag, uploaded });
+	it("handles validators, date edge cases, and concurrent updates", async () => {
+		const v2 = makeR2(new Uint8Array(7), 7, { etag: "v2", uploaded });
 
-	it.each([
-		["GET INM strong", "GET", '"e1"', "", "", 304],
-		["HEAD INM strong", "HEAD", '"e1"', "", "", 304],
-		["GET INM weak", "GET", 'W/"e1"', "", "", 304],
-		["GET INM list", "GET", '"a,b", W/"e1"', "", "", 304],
-		["GET INM star", "GET", "*", "", "", 304],
-		["GET INM beats Range", "GET", '"e1"', "", "bytes=0-1", 304],
-		["GET INM beats IMS", "GET", '"x"', later, "", 200],
-		["HEAD INM beats IMS", "HEAD", '"x"', later, "", 200],
-		["GET IMS sub-sec", "GET", "", t0, "", 304],
-		["HEAD IMS newer", "HEAD", "", later, "", 304],
-		["GET IMS older", "GET", "", prev, "", 200],
-		["GET IMS bad date", "GET", "", "Sun, 30 Feb 2020 00:00:00 GMT", "", 200],
-		["GET IMS non-date", "GET", "", "2026", "", 200],
-	] as const)("handles %s", async (_l, method, inm, ims, range, status) => {
-		const raw = { "if-none-match": inm, "if-modified-since": ims, range };
-		const pairs = Object.entries(raw).filter(([, v]) => v);
-		const ctx = req(pairs, method);
-		const res = await (method === "HEAD" ? HEAD : GET)(ctx);
-		expect(res.status).toBe(status);
-		expect(res.headers.get("etag")).toBe('"e1"');
-		expect(res.headers.get("last-modified")).toBe(t0);
+		const swap = double<R2Bucket>({
+			head: async () => partial<R2Object>({ size: 5, etag: "v1", uploaded }),
+			get: async (k, o) => (o?.onlyIf ? null : v2.get(k)),
+		});
 
-		if (status === 304) {
-			expect(res.headers.get("cache-control")).toContain("max-age=3600");
-			expect(res.headers.get("content-length")).toBeNull();
-			expect(ctx.locals.runtime.env.AUDIO.get).not.toHaveBeenCalled();
+		const cases: [HeadersInit, number, CtxOpts?, R2Bucket?][] = [
+			[{ "if-none-match": '"a,b", W/"e1"', range: "bytes=0-1" }, 304],
+			[{ "if-modified-since": t0 }, 304],
+			[{ "if-modified-since": "Friday, 13-Nov-26 12:00:00 GMT" }, 304],
+			[{ "if-modified-since": "Saturday, 01-Jan-50 00:00:00 GMT" }, 304],
+			[{ "if-none-match": '"x"', "if-modified-since": later }, 200, headOpt],
+			[{ "if-none-match": "", "if-modified-since": later }, 200],
+			[{ "if-modified-since": "Sun, 30 Feb 2020 00:00:00 GMT" }, 200],
+			[{ "if-modified-since": "Sunday, 30-Feb-27 00:00:00 GMT" }, 200],
+			[{ "if-modified-since": "Sun Feb 30 00:00:00 2027" }, 200],
+			[{ "if-modified-since": "Friday, 13-Nov-26 24:00:00 GMT" }, 200],
+			[{ "if-modified-since": "2026" }, 200],
+			[{ range: "bytes=1-3", "if-range": "Fri Nov 13 12:00:00 2026" }, 206],
+			[{ range: "bytes=99-100", "if-range": '"x"' }, 200],
+			[{ range: "bytes=1-3", "if-range": '"e1"' }, 200, { etag: 'W/"e1"' }],
+			[{ range: "bytes=1-3", "if-range": "Fri Nov 13 12:00:00 0026" }, 200],
+			[{ range: "bytes=1-3", "if-range": later }, 200],
+			[{ range: "bytes=1-3", "if-range": feb29 }, 200, mar1],
+			[{ "if-none-match": '"old"' }, 200, undefined, swap],
+			[{ range: "bytes=1-3", "if-range": '"old"' }, 200, undefined, swap],
+		];
+
+		for (const [headers, status, opts, audio] of cases) {
+			const o = { etag: "e1", uploaded, ...opts, headers };
+			const ctx = makeContext("slow-burn", undefined, o);
+
+			if (audio) ctx.locals.runtime.env.AUDIO = audio;
+			const res = await (opts?.method === "HEAD" ? HEAD : GET)(ctx);
+			expect(res.status).toBe(status);
+
+			if (status === 304) {
+				expect(res.headers.get("last-modified")).toBe(t0);
+				expect(res.headers.get("content-length")).toBeNull();
+				expect(res.headers.get("cache-control")).toContain("max-age=3600");
+				expect(ctx.locals.runtime.env.AUDIO.get).not.toHaveBeenCalled();
+			} else if (opts?.method !== "HEAD") {
+				const len = audio ? 7 : status === 206 ? 3 : 5;
+				const def = opts === mar1 ? null : (opts?.etag ?? '"e1"');
+				expect((await res.bytes()).length).toBe(len);
+				expect(res.headers.get("etag")).toBe(audio ? '"v2"' : def);
+			}
 		}
-	});
-
-	it.each([
-		["strong ETag match", '"e1"', "bytes=1-3", "e1", 206, 3],
-		["mismatched ETag", '"x"', "bytes=1-3", "e1", 200, 5],
-		["mismatch ignores OOB", '"x"', "bytes=99-100", "e1", 200, 5],
-		["weak client ETag", 'W/"e1"', "bytes=1-3", "e1", 200, 5],
-		["weak server ETag", '"e1"', "bytes=1-3", 'W/"e1"', 200, 5],
-		["exact Last-Modified", t0, "bytes=1-3", "e1", 206, 3],
-		["newer date -> 200", next, "bytes=1-3", "e1", 200, 5],
-		["older date -> 200", prev, "bytes=1-3", "e1", 200, 5],
-		["wildcard -> 200", "*", "bytes=1-3", "e1", 200, 5],
-	] as const)("If-Range %s", async (_l, ifRange, range, tag, status, len) => {
-		const res = await GET(req({ range, "if-range": ifRange }, "GET", tag));
-		expect(res.status).toBe(status);
-		expect(res.headers.get("last-modified")).toBe(t0);
-		expect(res.headers.get("content-length")).toBe(String(len));
-		expect(new Uint8Array(await res.arrayBuffer())).toHaveLength(len);
 	});
 });

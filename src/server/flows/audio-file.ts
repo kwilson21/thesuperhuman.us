@@ -50,8 +50,7 @@ export const readAudioFile = (input: {
 		const key = yield* decideAudioFile.decide({ slug: input.slug }, tracks);
 		const objects = yield* MediaObjects;
 		const isHead = input.method === "HEAD";
-		const inm = input.ifNoneMatch ?? null;
-		const ims = input.ifModifiedSince ?? null;
+		const { ifNoneMatch: inm = null, ifModifiedSince: ims = null } = input;
 
 		if (!isHead && !input.range && inm === null && ims === null) {
 			const full = yield* objects.get(key);
@@ -71,16 +70,9 @@ export const readAudioFile = (input: {
 		if (head === null) return yield* Effect.fail(new AudioObjectMissing());
 
 		const v = mediaValidators(head);
+		const empty = { size: head.size, slice: null, body: null, ...v };
 
-		if (isNotModified(v, inm, ims)) {
-			return {
-				size: head.size,
-				slice: null,
-				body: null,
-				...v,
-				notModified: true,
-			} satisfies AudioFileRead;
-		}
+		if (isNotModified(v, inm, ims)) return { ...empty, notModified: true };
 
 		const slice =
 			isHead || !input.range || !ifRangeMatches(input.ifRange ?? null, v)
@@ -103,15 +95,15 @@ export const readAudioFile = (input: {
 		const object = yield* objects.get(
 			key,
 			slice ?? undefined,
-			head.etag || undefined,
+			slice ? head.etag || undefined : undefined,
 		);
 
 		if (object === null) return yield* Effect.fail(new AudioObjectMissing());
 
 		return {
-			size: head.size,
+			size: slice ? head.size : object.size,
 			slice,
 			body: object.body,
-			...v,
+			...(slice ? v : mediaValidators(object)),
 		} satisfies AudioFileRead;
 	});

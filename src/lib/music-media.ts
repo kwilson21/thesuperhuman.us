@@ -45,11 +45,13 @@ const ETAG_MATCH_RE = /(?:W\/)?"[\x21\x23-\x7e\x80-\xff]*"/g;
 const ETAG_LIST_RE =
 	/^(?:,[ \t]*)*(?:W\/)?"[\x21\x23-\x7e\x80-\xff]*"[ \t]*(?:,[ \t]*(?:(?:W\/)?"[\x21\x23-\x7e\x80-\xff]*"[ \t]*)?)*$/;
 
-const IMF_RE =
-	/^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun), \d{2} (?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \d{4} \d{2}:\d{2}:\d{2} GMT$/;
+const MONTHS = "JanFebMarAprMayJunJulAugSepOctNovDec";
 
-const OBS_RE =
-	/^(?:(?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day, \d{2}-(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)-\d{2} \d{2}:\d{2}:\d{2} GMT|(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun) (?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) (?: \d|\d{2}) \d{2}:\d{2}:\d{2} \d{4})$/;
+const DATE_RES = [
+	/^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun), (?<d>\d{2}) (?<m>Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) (?<y>\d{4}) (?<t>\d{2}:\d{2}:\d{2}) GMT$/,
+	/^(?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day, (?<d>\d{2})-(?<m>Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)-(?<y>\d{2}) (?<t>\d{2}:\d{2}:\d{2}) GMT$/,
+	/^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun) (?<m>Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) (?<d> \d|\d{2}) (?<t>\d{2}:\d{2}:\d{2}) (?<y>\d{4})$/,
+];
 
 const opaqueOf = (tag: string) => (tag.startsWith("W/") ? tag.slice(2) : tag);
 
@@ -58,7 +60,8 @@ export function mediaValidators(meta: {
 	readonly uploaded?: Date;
 }) {
 	const raw = meta.etag?.trim();
-	const etag = raw ? (ETAG_RE.test(raw) ? raw : `"${raw}"`) : undefined;
+	const quoted = raw && ETAG_RE.test(`"${raw}"`) ? `"${raw}"` : undefined;
+	const etag = raw && ETAG_RE.test(raw) ? raw : quoted;
 	const ms = meta.uploaded instanceof Date ? meta.uploaded.getTime() : NaN;
 
 	const lastModified = Number.isFinite(ms)
@@ -70,26 +73,33 @@ export function mediaValidators(meta: {
 
 export type MediaValidators = ReturnType<typeof mediaValidators>;
 
-function parseHttpDate(value: string): number | null {
-	const s = value.trim();
-	const imf = IMF_RE.test(s);
+function parseHttpDate(value: string | null | undefined) {
+	const s = value?.trim() ?? "";
+	const g = DATE_RES.map((r) => r.exec(s)).find(Boolean)?.groups;
 
-	if (!imf && !OBS_RE.test(s)) return null;
-	const ms = Date.parse(imf || s.endsWith(" GMT") ? s : `${s} GMT`);
+	if (!g) return null;
+	const [hh, mm, ss] = g.t.split(":").map(Number);
 
-	if (Number.isNaN(ms)) return null;
+	if (hh > 23 || mm > 59 || ss > 59) return null;
+	const now = new Date().getUTCFullYear();
+	let y = +g.y + (g.y.length === 2 ? Math.floor(now / 100) * 100 : 0);
 
-	return !imf || new Date(ms).toUTCString().slice(5) === s.slice(5) ? ms : null;
+	if (g.y.length === 2) y += y - now > 50 ? -100 : now - y > 50 ? 100 : 0;
+	const [mon, day] = [MONTHS.indexOf(g.m) / 3, +g.d];
+	const d = new Date(Date.UTC(y, mon, day, hh, mm, ss));
+	const ok = d.getUTCFullYear() === y && d.getUTCMonth() === mon;
+
+	return ok && d.getUTCDate() === day ? d.getTime() : null;
 }
 
 /** RFC 9110 §13.1.2, §13.1.3, §13.2.2: If-None-Match takes precedence over If-Modified-Since. */
 export function isNotModified(
 	v: MediaValidators,
-	ifNoneMatch: string | null,
-	ifModifiedSince: string | null,
-): boolean {
-	if (ifNoneMatch !== null) {
-		const s = ifNoneMatch.trim();
+	inm: string | null,
+	ims: string | null,
+) {
+	if (inm !== null) {
+		const s = inm.trim();
 
 		if (s === "*") return true;
 
@@ -99,10 +109,9 @@ export function isNotModified(
 		return (s.match(ETAG_MATCH_RE) ?? []).some((t) => opaqueOf(t) === current);
 	}
 
-	if (!ifModifiedSince || !v.lastModified) return false;
-	const sinceMs = parseHttpDate(ifModifiedSince);
+	const [since, last] = [parseHttpDate(ims), parseHttpDate(v.lastModified)];
 
-	return sinceMs !== null && Date.parse(v.lastModified) <= sinceMs;
+	return since !== null && last !== null && last <= since;
 }
 
 /** RFC 9110 §13.1.5: true only on a strong ETag match or an exact HTTP-date match. */
@@ -110,12 +119,8 @@ export function ifRangeMatches(header: string | null, v: MediaValidators) {
 	if (header === null) return true;
 	const s = header.trim();
 
-	if (!s) return false;
-
 	if (ETAG_RE.test(s)) return !s.startsWith("W/") && v.etag === s;
+	const lastMs = parseHttpDate(v.lastModified);
 
-	return (
-		Boolean(v.lastModified) &&
-		parseHttpDate(s) === Date.parse(v.lastModified ?? "")
-	);
+	return lastMs !== null && parseHttpDate(s) === lastMs;
 }

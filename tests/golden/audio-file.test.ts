@@ -43,7 +43,6 @@ const KEY = "tracks/slow-burn.mp3";
 const SEED: R2Seed = { [KEY]: { body: BODY } };
 const ETAG = '"a8ae6e6ee929abea3afcfc5258c8ccd6"';
 const LM = "Fri, 13 Nov 2026 12:00:00 GMT";
-const NEXT = "Sat, 14 Nov 2026 00:00:00 GMT";
 
 afterEach(() => clearSuppliedEntries());
 
@@ -211,7 +210,7 @@ const cases: Case[] = [
 	hdr("If-None-Match matches weak ETag", { "if-none-match": `W/${ETAG}` }),
 	hdr("If-None-Match mismatch overrides If-Modified-Since", {
 		"if-none-match": '"stale"',
-		"if-modified-since": NEXT,
+		"if-modified-since": "Sat, 14 Nov 2026 00:00:00 GMT",
 	}),
 	hdr("If-Modified-Since matches Last-Modified", { "if-modified-since": LM }),
 	hdr("HEAD If-None-Match matches", { "if-none-match": ETAG }, "HEAD"),
