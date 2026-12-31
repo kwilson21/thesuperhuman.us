@@ -53,23 +53,25 @@ export function setupAudioControls() {
 			}
 		};
 
+		const fail = () => {
+			activeRequest = 0;
+			status.textContent = "Audio is unavailable. Please try Play again.";
+			sync();
+		};
+
 		const recovery = createAudioStreamRecovery(audio, {
 			onSync: (aborted) => {
 				if (aborted) activeRequest = 0;
 
-				if (!recovery.isRecovering()) status.textContent = "";
+				if (activeRequest === 0 && !recovery.isBusy()) status.textContent = "";
 				sync();
 			},
-			onExhausted: () => {
-				activeRequest = 0;
-				status.textContent = "Audio is unavailable. Please try Play again.";
-				sync();
-			},
+			onExhausted: fail,
 		});
 
 		buttons.forEach((button) =>
 			button.addEventListener("click", async () => {
-				if (!audio.paused || activeRequest !== 0 || recovery.isRecovering()) {
+				if (!audio.paused || activeRequest !== 0 || recovery.isBusy()) {
 					activeRequest = 0;
 					audio.pause();
 					recovery.abort();
@@ -87,7 +89,7 @@ export function setupAudioControls() {
 				try {
 					await recovery.play();
 
-					if (activeRequest === id && !recovery.isRecovering())
+					if (activeRequest === id && !recovery.isBusy())
 						status.textContent = "";
 				} catch (error) {
 					if (
@@ -109,14 +111,10 @@ export function setupAudioControls() {
 		mute.addEventListener("click", () => {
 			const muted = recovery.toggleMute();
 
-			if (recovery.isTemporarilyMuted()) {
-				mute.setAttribute("aria-pressed", String(muted));
-				mute.setAttribute("aria-label", muteLabel(muted));
+			if (!recovery.isTemporarilyMuted()) return sync();
 
-				return;
-			}
-
-			sync();
+			mute.setAttribute("aria-pressed", String(muted));
+			mute.setAttribute("aria-label", muteLabel(muted));
 		});
 		[
 			"play",
@@ -139,10 +137,7 @@ export function setupAudioControls() {
 			status.textContent = "";
 		});
 		audio.addEventListener("error", () => {
-			if (recovery.handleError()) return;
-			activeRequest = 0;
-			status.textContent = "Audio is unavailable. Please try Play again.";
-			sync();
+			if (!recovery.handleError()) fail();
 		});
 		controls.hidden = false;
 		audio.controls = false;
