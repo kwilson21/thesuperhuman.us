@@ -2,6 +2,7 @@
 import {
 	abortAudioStreamRecovery,
 	isRestoringAudioPosition,
+	setAudioResumePosition,
 } from "./audio-stream-recovery";
 import { setupAudioControls } from "./music-controls";
 import { setupVideoControls } from "./video-controls";
@@ -380,11 +381,16 @@ export function setupMusicPlayback() {
 
 			if (linkedAudio) {
 				const restoreAudio = () => {
-					if (lastMedium === "video")
-						linkedAudio.currentTime =
+					if (lastMedium === "video") {
+						const next =
 							native?.currentTime ??
 							(youtubeIsReady ? youtubePlayer?.getCurrentTime() : undefined) ??
 							linkedAudio.currentTime;
+
+						setAudioResumePosition(linkedAudio, next);
+						linkedAudio.currentTime = next;
+					}
+
 					lastMedium = "audio";
 				};
 

@@ -16,6 +16,7 @@ export function setupAudioControls() {
 
 		let requestId = 0;
 		let activeRequest = 0;
+		let failed = false;
 
 		const format = (value: number) =>
 			`${Math.floor(value / 60)}:${String(Math.floor(value % 60)).padStart(2, "0")}`;
@@ -53,9 +54,14 @@ export function setupAudioControls() {
 			}
 		};
 
+		const setStatus = (text: string, isError = false) => {
+			failed = isError;
+			status.textContent = text;
+		};
+
 		const fail = () => {
 			activeRequest = 0;
-			status.textContent = "Audio is unavailable. Please try Play again.";
+			setStatus("Audio is unavailable. Please try Play again.", true);
 			sync();
 		};
 
@@ -63,7 +69,7 @@ export function setupAudioControls() {
 			onSync: (aborted) => {
 				if (aborted) activeRequest = 0;
 
-				if (activeRequest === 0 && !recovery.isBusy()) status.textContent = "";
+				if (!recovery.isBusy() && !failed) status.textContent = "";
 				sync();
 			},
 			onExhausted: fail,
@@ -75,7 +81,7 @@ export function setupAudioControls() {
 					activeRequest = 0;
 					audio.pause();
 					recovery.abort();
-					status.textContent = "";
+					setStatus("");
 					sync();
 
 					return;
@@ -83,7 +89,7 @@ export function setupAudioControls() {
 
 				const id = ++requestId;
 				activeRequest = id;
-				status.textContent = "Loading the song…";
+				setStatus("Loading the song…");
 				audio.dispatchEvent(new Event("music-request-play"));
 
 				try {
@@ -94,10 +100,9 @@ export function setupAudioControls() {
 				} catch (error) {
 					if (
 						activeRequest === id &&
-						!(error instanceof DOMException && error.name === "AbortError")
+						!(error instanceof Error && error.name === "AbortError")
 					)
-						status.textContent =
-							"The song couldn’t start. Please try Play again.";
+						setStatus("The song couldn’t start. Please try Play again.", true);
 				} finally {
 					if (activeRequest === id) activeRequest = 0;
 					sync();
@@ -105,7 +110,10 @@ export function setupAudioControls() {
 			}),
 		);
 		seek.addEventListener("input", () => {
-			audio.currentTime = Number(seek.value);
+			const target = Number(seek.value);
+			recovery.setPosition(target);
+
+			if (!recovery.isRecovering()) audio.currentTime = target;
 			sync();
 		});
 		mute.addEventListener("click", () => {
@@ -126,15 +134,21 @@ export function setupAudioControls() {
 			"volumechange",
 		].forEach((event) => audio.addEventListener(event, sync));
 		audio.addEventListener("waiting", () => {
-			if (!audio.paused) status.textContent = "Buffering…";
+			if (!audio.paused) setStatus("Buffering…");
 		});
 		audio.addEventListener("playing", () => {
-			if (!recovery.isRecovering()) status.textContent = "";
+			if (!recovery.isBusy()) setStatus("");
+		});
+		audio.addEventListener("ended", () => {
+			activeRequest = 0;
+
+			if (!failed) status.textContent = "";
 		});
 		audio.addEventListener("pause", () => {
-			if (recovery.isRecovering() || !audio.paused) return;
+			if (recovery.isBusy() || !audio.paused) return;
 			activeRequest = 0;
-			status.textContent = "";
+
+			if (!failed) status.textContent = "";
 		});
 		audio.addEventListener("error", () => {
 			if (!recovery.handleError()) fail();

@@ -19,6 +19,7 @@ type FakeAudio = HTMLAudioElement & {
 	seekable: TimeRanges;
 	playImpl?: () => Promise<void>;
 	onLoad?: () => void;
+	asyncPause?: boolean;
 };
 
 type RecoveryOpts = Parameters<typeof createAudioStreamRecovery>[1];
@@ -59,18 +60,29 @@ function fakeAudio(init: Partial<FakeAudio> = {}) {
 		getAttribute: (n: string) => (n === "src" ? audio.src : "Old News"),
 		load: vi.fn(() => {
 			loads.push(audio.src);
+			const wasPlaying = !audio.paused;
 			audio.currentTime = 0;
 			audio.readyState = 0;
 			audio.error = null;
 			rejectPending?.(new DOMException("Aborted", "AbortError"));
 			rejectPending = undefined;
+
+			if (wasPlaying && audio.asyncPause) {
+				audio.paused = true;
+				setTimeout(() => target.dispatchEvent(new Event("pause")), 0);
+			}
+
 			audio.onLoad?.();
 		}),
 		pause: vi.fn(() => {
 			const playing = !audio.paused;
 			audio.paused = true;
 
-			if (playing) target.dispatchEvent(new Event("pause"));
+			if (!playing) return;
+
+			if (audio.asyncPause)
+				setTimeout(() => target.dispatchEvent(new Event("pause")), 0);
+			else target.dispatchEvent(new Event("pause"));
 		}),
 		play: vi.fn(() => {
 			if (audio.playImpl) return audio.playImpl();
@@ -119,52 +131,85 @@ function makeRecovery(init: Partial<FakeAudio> = {}, opts?: RecoveryOpts) {
 	return { ...f, recovery };
 }
 
-function mountControls(audio: FakeAudio) {
-	const el = () =>
+function mountControls(audio: FakeAudio, withVideo = false) {
+	const el = (hidden = true, videoTrigger?: string) =>
 		Object.assign(new EventTarget(), {
 			disabled: false,
 			max: "100",
 			value: "0",
 			textContent: "",
-			hidden: true,
+			hidden,
 			setAttribute: vi.fn(),
 			querySelector: () => null,
 			dataset: {
 				audioToggle: audio.id,
 				playLabel: "Play",
 				pauseLabel: "Pause",
+				videoTrigger: videoTrigger ?? "",
 			},
 		});
 
 	const button = el();
+	const seek = el();
 	const status = el();
 	const mute = el();
 
-	const root = {
-		querySelector: (s: string) =>
-			s === "audio"
-				? audio
-				: s === "[data-media-status]"
-					? status
-					: s === "[data-mute]"
-						? mute
-						: el(),
-	};
+	const rootNodes = new Map<string, EventTarget>([
+		["audio", audio],
+		["[data-seek]", seek],
+		["[data-media-status]", status],
+		["[data-mute]", mute],
+	]);
+
+	const root = { querySelector: (s: string) => rootNodes.get(s) ?? el() };
+
+	const video = withVideo
+		? fakeAudio({ id: "video-el", tagName: "VIDEO", dataset: {}, hidden: true })
+				.audio
+		: null;
+
+	const videoTrigger = el(true, "video-old-news");
+
+	const stageNodes = new Map<string, EventTarget | null>([
+		["video", video],
+		["audio", audio],
+		["[data-poster]", el(false)],
+		["[data-video-status]", el(false)],
+	]);
+
+	const stage = video
+		? {
+				id: "video-old-news",
+				getBoundingClientRect: () => ({ bottom: 0 }),
+				scrollIntoView: vi.fn(),
+				querySelector: (s: string) => stageNodes.get(s) ?? null,
+			}
+		: null;
+
+	const docLists = new Map<
+		string,
+		Array<EventTarget | typeof root | NonNullable<typeof stage>>
+	>([
+		["audio,video", video ? [audio, video] : [audio]],
+		["audio", [audio]],
+		["[data-player]", [root]],
+		["[data-audio-toggle]", [button]],
+		["[data-video-stage]", stage ? [stage] : []],
+		["[data-video-trigger]", stage ? [videoTrigger] : []],
+	]);
 
 	Object.assign(doc, {
-		querySelectorAll: (s: string) =>
-			s === "audio,video"
-				? [audio]
-				: s === "[data-player]"
-					? [root]
-					: s === "[data-audio-toggle]"
-						? [button]
-						: [],
+		querySelectorAll: (s: string) => docLists.get(s) ?? [],
 	});
 
 	const click = () => button.dispatchEvent(new Event("click"));
 
-	return { button, status, mute, click };
+	const scrub = (seconds: number) => {
+		seek.value = String(seconds);
+		seek.dispatchEvent(new Event("input"));
+	};
+
+	return { button, seek, status, mute, click, scrub, video, videoTrigger };
 }
 
 beforeEach(() => {
@@ -223,7 +268,7 @@ describe("audio stream recovery", () => {
 		expect(recovery.lastKnownTime()).toBe(0);
 	});
 
-	it("recovers evicted streams with empty/progressive seekable deferral, temporary mute, and online retry", async () => {
+	it("recovers evicted streams with empty/progressive/unknown-duration seekable deferral, temporary mute, and online retry", async () => {
 		const { audio, loads, fire, evict, recovery } = makeRecovery(
 			{ currentTime: 55 },
 			{ now: () => 1000 },
@@ -231,6 +276,7 @@ describe("audio stream recovery", () => {
 
 		evict();
 		audio.seekable = ranges([]);
+		audio.duration = Number.NaN;
 		audio.onLoad = () => {
 			audio.readyState = 1;
 			fire("loadedmetadata");
@@ -241,8 +287,12 @@ describe("audio stream recovery", () => {
 		expect(isRestoringAudioPosition(audio)).toBe(true);
 		expect(audio.muted).toBe(true);
 
+		// Partial seekable with unknown duration (NaN) or known duration must defer instead of seeking to 10s.
 		audio.seekable = ranges([[0, 10]]);
 		fire("progress");
+		expect(audio.currentTime).toBe(0);
+		audio.duration = 100;
+		fire("durationchange");
 		expect(audio.currentTime).toBe(0);
 
 		expect(recovery.toggleMute()).toBe(true);
@@ -259,7 +309,7 @@ describe("audio stream recovery", () => {
 		expect(loads).toHaveLength(2);
 	});
 
-	it("bounds retries with monotonic stamps, preserves position and mute on exhaustion, and handles missing src", async () => {
+	it("bounds retries, preserves mute/position on exhaustion, and notifies exhaustion on background load errors", async () => {
 		for (const muted of [false, true]) {
 			const onExhausted = vi.fn();
 			// SAFETY: recovery checks MediaError truthiness only.
@@ -292,6 +342,24 @@ describe("audio stream recovery", () => {
 			expect(f.recovery.lastKnownTime()).toBe(30);
 		}
 
+		// Background retry whose audio.load() throws calls onExhausted cleanly instead of swallowing.
+		const bgExhausted = vi.fn();
+
+		const bg = makeRecovery(
+			{ currentTime: 20, paused: false },
+			{ stallTimeoutMs: 200, onExhausted: bgExhausted },
+		);
+
+		bg.audio.onLoad = () => {
+			throw new Error("Load failed");
+		};
+
+		bg.fire("stalled");
+		await vi.advanceTimersByTimeAsync(200);
+		expect(bgExhausted).toHaveBeenCalledOnce();
+		expect(bg.recovery.isRecovering()).toBe(false);
+		expect(bg.audio.muted).toBe(false);
+
 		const noSrcExhausted = vi.fn();
 
 		const empty = makeRecovery(
@@ -303,7 +371,7 @@ describe("audio stream recovery", () => {
 		expect(noSrcExhausted).toHaveBeenCalledOnce();
 	});
 
-	it("re-arms seek budget, checks stall progress from stallOrigin, and preserves unresolved resume targets", async () => {
+	it("re-arms seek budget, checks stallOrigin progress, preserves unresolved targets, and honors user scrubs", async () => {
 		const f = makeRecovery(
 			{ readyState: 3, currentTime: 64 },
 			{ stallTimeoutMs: 500, now: () => 2000 },
@@ -349,22 +417,26 @@ describe("audio stream recovery", () => {
 		expect(f.audio.muted).toBe(false);
 		expect(f.loads).toHaveLength(3);
 
-		// Deliberate user seek while paused with an unresolved target clears it.
+		// User scrub during active recovery replaces resumeTarget instead of yanking back to 64s.
 		f.evict();
 		f.audio.seekable = ranges([]);
 		await f.recovery.play();
-		f.audio.readyState = 3;
-		f.audio.currentTime = 0.8;
-		f.audio.pause();
-		f.audio.currentTime = 20;
-		f.fire("seeking");
-		expect(f.recovery.lastKnownTime()).toBe(20);
-		const loadsBefore = f.loads.length;
-		await f.recovery.play();
-		expect(f.loads).toHaveLength(loadsBefore);
+		f.recovery.setPosition(22);
+		f.ready();
+		expect(f.audio.currentTime).toBe(22);
+		f.fire("seeked");
+		expect(f.recovery.isRecovering()).toBe(false);
+
+		// Non-recovering seeked during active stall watchdog refreshes full 500ms budget.
+		f.fire("waiting");
+		await vi.advanceTimersByTimeAsync(400);
+		f.audio.currentTime = 30;
+		f.fire("seeked");
+		await vi.advanceTimersByTimeAsync(300);
+		expect(f.loads).toHaveLength(4);
 	});
 
-	it("retries instead of dropping saved position when seekable stays empty, and enforces cleanup invariants", async () => {
+	it("retries empty seekable without losing position and enforces all cleanup invariants", async () => {
 		const onExhausted = vi.fn();
 
 		const u = makeRecovery(
@@ -430,11 +502,24 @@ describe("audio stream recovery", () => {
 		expect(syncAbort.audio.play).not.toHaveBeenCalled();
 		expect(syncAbort.recovery.isRecovering()).toBe(false);
 		expect(syncAbort.audio.muted).toBe(false);
+
+		// Initial preload="none" failure marks element loaded so next Play reloads freshly.
+		const cold = makeRecovery({ readyState: 0 }, { maxRetries: 1 });
+		cold.audio.playImpl = () => Promise.reject(new Error("Offline"));
+		await expect(cold.recovery.play()).rejects.toThrow("Offline");
+		expect(cold.loads).toHaveLength(1);
+		cold.audio.playImpl = undefined;
+		await cold.recovery.play();
+		expect(cold.loads).toHaveLength(2);
 	});
 
-	it("keeps stall watchdog and loading status active when seeked fires before play() resolves, and guards stale plays", async () => {
-		const { audio, loads, fire, ready } = fakeAudio({ currentTime: 48 });
-		const { status, click } = mountControls(audio);
+	it("preserves loading/error status across early seeked, out-of-order retry settle, seek scrub, and async browser pause", async () => {
+		const { audio, loads, fire, ready } = fakeAudio({
+			currentTime: 48,
+			asyncPause: true,
+		});
+
+		const { status, click, scrub } = mountControls(audio);
 
 		const pending: Array<{
 			resolve: () => void;
@@ -460,55 +545,99 @@ describe("audio stream recovery", () => {
 		expect(audio.muted).toBe(false);
 		expect(status.textContent).toBe("Loading the song…");
 
+		// Retry completing BEFORE superseded pending[0] settles still clears loading status immediately.
 		await vi.advanceTimersByTimeAsync(4000);
 		expect(loads).toHaveLength(2);
-		pending[0].reject(new DOMException("Aborted", "AbortError"));
-		await Promise.resolve();
 		ready();
 		fire("seeked");
 		expect(status.textContent).toBe("Loading the song…");
 		audio.paused = false;
 		pending[1].resolve();
-		await vi.advanceTimersByTimeAsync(0);
+		await Promise.resolve();
 		expect(status.textContent).toBe("");
+		pending[0].reject(new DOMException("Aborted", "AbortError"));
+		await Promise.resolve();
 
-		// Play -> Pause -> Play while the first play() rejects late must not clear the new request.
-		audio.pause();
+		// Exhausting retries with spec-compliant async pause preserves "Audio is unavailable..." status.
+		audio.playImpl = () => {
+			audio.paused = false;
+
+			return Promise.resolve();
+		};
+
+		audio.seekable = ranges([]);
 		audio.readyState = 0;
 		audio.currentTime = 0;
+		fire("stalled");
+		await vi.advanceTimersByTimeAsync(4000);
+		await vi.advanceTimersByTimeAsync(4000);
+		await vi.advanceTimersByTimeAsync(4000);
+		expect(status.textContent).toBe(
+			"Audio is unavailable. Please try Play again.",
+		);
+		// Queued async pause event fires on next timer tick and must not erase the error status.
+		await vi.advanceTimersByTimeAsync(10);
+		expect(status.textContent).toBe(
+			"Audio is unavailable. Please try Play again.",
+		);
+
+		// Dragging the seek slider while evicted updates the resume target before Play.
+		audio.readyState = 0;
+		audio.currentTime = 0;
+		scrub(15);
+		audio.playImpl = undefined;
+		click();
+		await vi.advanceTimersByTimeAsync(0);
+		ready();
+		expect(audio.currentTime).toBe(15);
+		fire("seeked");
+		expect(status.textContent).toBe("");
+
+		// Background retry where load() queues async pause before NotAllowedError keeps unavailable status.
+		audio.playImpl = () =>
+			Promise.reject(new DOMException("Blocked", "NotAllowedError"));
+		fire("error");
+		await vi.advanceTimersByTimeAsync(10);
+		expect(status.textContent).toBe(
+			"Audio is unavailable. Please try Play again.",
+		);
+
+		// Direct Play NotAllowedError keeps start-failed status even if an async pause fires after.
+		click();
+		await vi.advanceTimersByTimeAsync(0);
+		fire("pause");
+		expect(status.textContent).toBe(
+			"The song couldn’t start. Please try Play again.",
+		);
+
+		// Play -> Pause -> Play while old play() rejects late must not clobber the new request.
+		audio.playImpl = () =>
+			new Promise<void>((resolve, reject) => {
+				audio.paused = true;
+				pending.push({ resolve, reject });
+			});
 		click();
 		click();
 		expect(status.textContent).toBe("");
 		click();
 		expect(status.textContent).toBe("Loading the song…");
-
 		pending[2].reject(new DOMException("Aborted", "AbortError"));
 		await Promise.resolve();
 		await Promise.resolve();
 		ready([]);
 		expect(status.textContent).toBe("Loading the song…");
 		expect(isRestoringAudioPosition(audio)).toBe(true);
-
 		abortAudioStreamRecovery(audio);
 		expect(status.textContent).toBe("");
 		expect(isRestoringAudioPosition(audio)).toBe(false);
-
-		pending[3].reject(new DOMException("Aborted", "AbortError"));
-		await vi.advanceTimersByTimeAsync(0);
-		audio.playImpl = () =>
-			Promise.reject(new DOMException("Blocked", "NotAllowedError"));
-		click();
-		await vi.advanceTimersByTimeAsync(0);
-		expect(status.textContent).toBe(
-			"The song couldn’t start. Please try Play again.",
-		);
 	});
 
-	it("suppresses false meter.restart(0) replay telemetry during recovery and emits genuine replays including post-eviction", async () => {
+	it("suppresses false replay telemetry, counts genuine post-eviction replays, and keeps video-to-audio switch position", async () => {
 		const events: Array<{ event: string; playthroughId: string }> = [];
 		let clock = 0;
 		vi.stubGlobal("performance", { now: () => clock });
 		vi.stubGlobal("location", { search: "" });
+		vi.stubGlobal("innerHeight", 800);
 		vi.stubGlobal(
 			"fetch",
 			vi.fn(async (_u: string, init?: { body?: string }) => {
@@ -518,8 +647,12 @@ describe("audio stream recovery", () => {
 			}),
 		);
 
-		const { audio, fire, ready } = fakeAudio({ currentTime: 0, duration: 100 });
-		const { click } = mountControls(audio);
+		const { audio, loads, fire, ready } = fakeAudio({
+			currentTime: 0,
+			duration: 100,
+		});
+
+		const { click, video, videoTrigger } = mountControls(audio, true);
 		setupMusicPlayback();
 
 		click();
@@ -549,6 +682,39 @@ describe("audio stream recovery", () => {
 		fire("timeupdate");
 		await vi.advanceTimersByTimeAsync(0);
 		expect(events.filter((e) => e.event === "replay")).toHaveLength(0);
+
+		// Switching to lyric video during deferred audio recovery and returning keeps the video's position (Greptile P1).
+		click();
+		audio.readyState = 0;
+		audio.currentTime = 0;
+		audio.seekable = ranges([]);
+		click();
+		await Promise.resolve();
+		audio.readyState = 3;
+		audio.currentTime = 0.8;
+
+		videoTrigger.dispatchEvent(new Event("click"));
+		await Promise.resolve();
+		expect(isRestoringAudioPosition(audio)).toBe(false);
+		video!.currentTime = 75;
+
+		const loadsBeforeReturn = loads.length;
+		click();
+		await Promise.resolve();
+		expect(loads).toHaveLength(loadsBeforeReturn);
+		expect(audio.currentTime).toBe(75);
+
+		// Returning from video after audio was evicted reloads to the video's 82s position, not the old 95s target.
+		videoTrigger.dispatchEvent(new Event("click"));
+		await Promise.resolve();
+		video!.currentTime = 82;
+		audio.readyState = 0;
+		audio.currentTime = 0;
+		click();
+		await Promise.resolve();
+		ready();
+		expect(audio.currentTime).toBe(82);
+		fire("seeked");
 
 		// Ended song followed by eviction still emits a genuine replay when restarted from 0:00.
 		audio.currentTime = 100;
