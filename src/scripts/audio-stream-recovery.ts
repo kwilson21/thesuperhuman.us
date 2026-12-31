@@ -1,31 +1,42 @@
-const recoveringMedia = new WeakSet<HTMLMediaElement>();
-const recoveryAborters = new WeakMap<HTMLMediaElement, () => void>();
+type RecoveryEntry = { abort: () => void; isRestoring: () => boolean };
+
+const activeRecoveries = new WeakMap<HTMLMediaElement, RecoveryEntry>();
 
 type Options = {
 	maxRetries?: number;
 	stallTimeoutMs?: number;
 	now?: () => number;
-	onSync?: () => void;
+	onSync?: (aborted: boolean) => void;
 	onExhausted?: () => void;
 };
 
-/** True while stream recovery owns an audio.load() cycle on this element. */
-export const isAudioStreamRecovering = (media: HTMLMediaElement) =>
-	recoveringMedia.has(media);
+/** True while stream recovery is restoring a non-zero position across reload. */
+export const isRestoringAudioPosition = (media: HTMLMediaElement) =>
+	Boolean(activeRecoveries.get(media)?.isRestoring());
 
 /** Abort any in-flight stream recovery on this element and restore mute state. */
 export const abortAudioStreamRecovery = (media: HTMLMediaElement) =>
-	recoveryAborters.get(media)?.();
+	activeRecoveries.get(media)?.abort();
 
 /** Replace or add a monotonic cache-busting `?r=<stamp>` query parameter. */
 export function cacheBustedSrc(baseSrc: string, stamp: number): string {
-	const abs = /^[a-z][a-z0-9+.-]*:/i.test(baseSrc);
-	const url = new URL(baseSrc, abs ? undefined : "https://audio.local");
-	url.searchParams.set("r", String(stamp));
+	if (/^(?:blob|data):/i.test(baseSrc)) return baseSrc;
 
-	return abs
-		? url.toString()
-		: `${baseSrc.startsWith("//") ? `//${url.host}` : ""}${url.pathname}${url.search}${url.hash}`;
+	const abs = /^[a-z][a-z0-9+.-]*:/i.test(baseSrc);
+
+	try {
+		const url = new URL(baseSrc, abs ? undefined : "https://audio.local");
+		url.searchParams.set("r", String(stamp));
+
+		if (abs) return url.toString();
+
+		const prefix = baseSrc.startsWith("//") ? `//${url.host}` : "";
+		const path = baseSrc.startsWith("/") ? url.pathname : url.pathname.slice(1);
+
+		return `${prefix}${path}${url.search}${url.hash}`;
+	} catch {
+		return baseSrc;
+	}
 }
 
 /** Position-preserving stream recovery for evicted, errored, or stalled audio. */
@@ -45,19 +56,44 @@ export function createAudioStreamRecovery(
 	let lastStamp = 0;
 	let gen = 0;
 	let recovering = false;
-	let reloading = false;
+	let suppressPause = false;
 	let playPending = false;
 	let pendingSeek: number | null = null;
 	let savedMuted: boolean | null = null;
 	let stallTimer: ReturnType<typeof setTimeout> | undefined;
 	let stallOrigin = 0;
 
-	const finish = () => {
+	const sourceUrl = () =>
+		audio.getAttribute("src") || audio.currentSrc || audio.src;
+
+	const isPlaying = () => !audio.paused && !audio.ended;
+
+	const clearStall = () => {
 		clearTimeout(stallTimer);
 		stallTimer = undefined;
+	};
+
+	const ignoringPause = (fn: () => void) => {
+		suppressPause = true;
+
+		try {
+			fn();
+		} finally {
+			suppressPause = false;
+		}
+	};
+
+	const finish = (forceSync = false, aborted = false) => {
+		const active =
+			forceSync ||
+			recovering ||
+			pendingSeek !== null ||
+			savedMuted !== null ||
+			stallTimer !== undefined;
+
+		clearStall();
 		pendingSeek = null;
 		recovering = false;
-		recoveringMedia.delete(audio);
 
 		if (savedMuted !== null) {
 			const original = savedMuted;
@@ -65,18 +101,25 @@ export function createAudioStreamRecovery(
 			audio.muted = original;
 		}
 
-		options.onSync?.();
+		if (active) options.onSync?.(aborted);
 	};
 
-	const stop = (exhausted = false) => {
-		gen += 1;
-		playPending = false;
+	const completeRecovery = () => {
 		finish();
 
-		if (!exhausted) return;
+		if (isPlaying()) armStall(gen);
+	};
 
-		audio.pause();
-		options.onExhausted?.();
+	const stop = (exhausted = false, aborted = false) => {
+		const wasPending = playPending;
+		gen += 1;
+		playPending = false;
+
+		if (exhausted) ignoringPause(() => audio.pause());
+
+		finish(wasPending, aborted);
+
+		if (exhausted) options.onExhausted?.();
 	};
 
 	const savePos = (allowZero = false) => {
@@ -112,22 +155,25 @@ export function createAudioStreamRecovery(
 
 		if (!Number.isFinite(min) || !Number.isFinite(end) || end <= min) return;
 
+		const wanted = pendingSeek;
 		const dur = Number.isFinite(audio.duration) ? audio.duration : 0;
 		const cap = dur > 0 ? Math.min(end, dur) : end;
-		const target = Math.max(min, Math.min(pendingSeek, cap));
+		const target = Math.max(min, Math.min(wanted, cap));
 		pendingSeek = null;
 
-		if (Math.abs(audio.currentTime - target) <= 0.05) return finish();
+		if (Math.abs(audio.currentTime - target) <= 0.05) return completeRecovery();
 
 		try {
 			audio.currentTime = target;
+
+			if (recovering || isPlaying()) armStall(gen);
 		} catch {
-			pendingSeek = target;
+			pendingSeek = wanted;
 		}
 	};
 
 	const retry = (): boolean => {
-		if (attempts >= maxRetries) {
+		if (attempts >= maxRetries || !sourceUrl()) {
 			stop(true);
 
 			return false;
@@ -141,7 +187,7 @@ export function createAudioStreamRecovery(
 	};
 
 	const armStall = (id: number) => {
-		clearTimeout(stallTimer);
+		clearStall();
 		stallOrigin = audio.currentTime;
 		stallTimer = setTimeout(() => {
 			stallTimer = undefined;
@@ -167,11 +213,10 @@ export function createAudioStreamRecovery(
 
 	const attempt = async (reload: boolean): Promise<void> => {
 		const id = ++gen;
-		clearTimeout(stallTimer);
-		stallTimer = undefined;
+		clearStall();
 
 		if (reload) {
-			const src = audio.getAttribute("src") || audio.currentSrc || audio.src;
+			const src = sourceUrl();
 
 			if (attempts >= maxRetries || !src) {
 				stop(Boolean(src));
@@ -181,8 +226,8 @@ export function createAudioStreamRecovery(
 
 			attempts += 1;
 			lastStamp = Math.max(now(), lastStamp + 1);
+			const nextSrc = cacheBustedSrc(src, lastStamp);
 			recovering = true;
-			recoveringMedia.add(audio);
 			pendingSeek = lastKnown > 0 ? lastKnown : null;
 
 			if (pendingSeek !== null) {
@@ -191,14 +236,19 @@ export function createAudioStreamRecovery(
 			}
 
 			playPending = true;
-			reloading = true;
 
 			try {
-				audio.src = cacheBustedSrc(src, lastStamp);
-				audio.load();
-			} finally {
-				reloading = false;
+				ignoringPause(() => {
+					audio.src = nextSrc;
+					audio.load();
+				});
+			} catch (error) {
+				stop();
+
+				throw error;
 			}
+
+			if (id !== gen) return;
 		}
 
 		armStall(id);
@@ -206,17 +256,17 @@ export function createAudioStreamRecovery(
 
 		try {
 			await audio.play();
-			playPending = false;
 
 			if (id !== gen) return;
 
-			if (recovering && savedMuted === null) finish();
+			playPending = false;
+
+			if (recovering && savedMuted === null) completeRecovery();
 			else if (recovering) trySeek();
 		} catch (error) {
-			playPending = false;
-
 			if (id !== gen) return;
 
+			playPending = false;
 			const name = error instanceof Error ? error.name : "";
 
 			if (name === "AbortError" || name === "NotAllowedError") {
@@ -254,21 +304,21 @@ export function createAudioStreamRecovery(
 		savePos();
 
 		if (stallTimer && Math.abs(audio.currentTime - stallOrigin) >= 0.05) {
-			clearTimeout(stallTimer);
-			stallTimer = undefined;
+			clearStall();
 			attempts = 0;
 		}
 	});
+	on(audio, "seeking", () => savePos(true));
 	on(audio, "seeked", () => {
 		if (!recovering || pendingSeek !== null) return savePos(true);
 
 		finish();
 		savePos();
 
-		if (!audio.paused && !audio.ended) armStall(gen);
+		if (isPlaying()) armStall(gen);
 	});
 	on(audio, "pause", () => {
-		if (reloading || !audio.paused) return;
+		if (suppressPause || !audio.paused) return;
 
 		savePos();
 
@@ -282,10 +332,11 @@ export function createAudioStreamRecovery(
 
 	for (const t of ["waiting", "stalled"])
 		on(audio, t, () => {
-			if (!audio.paused && !audio.ended && !stallTimer) armStall(gen);
+			if (isPlaying() && !stallTimer) armStall(gen);
 		});
 
 	on(globalThis.document, "visibilitychange", () => savePos());
+	on(globalThis.window, "pagehide", () => savePos());
 	on(globalThis.window, "pageshow", (e) => {
 		savePos();
 
@@ -295,26 +346,31 @@ export function createAudioStreamRecovery(
 		savePos();
 		attempts = 0;
 
-		if (!audio.paused && !audio.ended && (audio.error || audio.readyState < 3))
-			retry();
+		if (isPlaying() && (audio.error || audio.readyState < 3)) retry();
 	});
 
-	const abort = () => stop();
-	recoveryAborters.set(audio, abort);
+	const abort = () => stop(false, true);
+	activeRecoveries.set(audio, {
+		abort,
+		isRestoring: () => recovering && savedMuted !== null,
+	});
 
 	return {
-		play: async () => {
+		play: () => {
 			savePos();
 			attempts = 0;
 			const evicted = audio.readyState === 0 && (hasLoaded || lastKnown > 0);
 			const broken = Boolean(audio.error) || audio.networkState === 3;
-			await attempt(
+
+			return attempt(
 				evicted || broken || (lastKnown >= 0.5 && audio.currentTime < 0.5),
 			);
 		},
 		abort,
 		handleError: () =>
-			!playPending && !recovering && audio.paused ? false : retry(),
+			suppressPause || (!playPending && !recovering && audio.paused)
+				? false
+				: retry(),
 		toggleMute: () => {
 			if (savedMuted !== null) return (savedMuted = !savedMuted);
 
@@ -327,7 +383,7 @@ export function createAudioStreamRecovery(
 		lastKnownTime: () => lastKnown,
 		destroy: () => {
 			abort();
-			recoveryAborters.delete(audio);
+			activeRecoveries.delete(audio);
 			controller.abort();
 		},
 	};

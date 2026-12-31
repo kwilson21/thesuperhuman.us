@@ -1,7 +1,7 @@
 /** One active player, with engagement separate from playback controls. */
 import {
 	abortAudioStreamRecovery,
-	isAudioStreamRecovering,
+	isRestoringAudioPosition,
 } from "./audio-stream-recovery";
 import { setupAudioControls } from "./music-controls";
 import { setupVideoControls } from "./video-controls";
@@ -341,7 +341,7 @@ export function setupMusicPlayback() {
 				if (
 					meter.completed &&
 					media.currentTime < 0.5 &&
-					!isAudioStreamRecovering(media)
+					!isRestoringAudioPosition(media)
 				)
 					meter.restart(media.currentTime);
 				else meter.reset(media.currentTime);

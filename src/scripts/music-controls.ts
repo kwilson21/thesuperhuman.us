@@ -14,10 +14,14 @@ export function setupAudioControls() {
 			...document.querySelectorAll<HTMLButtonElement>("[data-audio-toggle]"),
 		].filter((b) => b.dataset.audioToggle === audio.id);
 
-		let requested = false;
+		let requestId = 0;
+		let activeRequest = 0;
 
 		const format = (value: number) =>
 			`${Math.floor(value / 60)}:${String(Math.floor(value % 60)).padStart(2, "0")}`;
+
+		const muteLabel = (muted: boolean) =>
+			`${muted ? "Unmute" : "Mute"} ${audio.getAttribute("aria-label")}`;
 
 		const sync = () => {
 			for (const button of buttons) {
@@ -45,20 +49,19 @@ export function setupAudioControls() {
 
 			if (!recovery.isTemporarilyMuted()) {
 				mute.setAttribute("aria-pressed", String(audio.muted));
-				mute.setAttribute(
-					"aria-label",
-					`${audio.muted ? "Unmute" : "Mute"} ${audio.getAttribute("aria-label")}`,
-				);
+				mute.setAttribute("aria-label", muteLabel(audio.muted));
 			}
 		};
 
 		const recovery = createAudioStreamRecovery(audio, {
-			onSync: () => {
-				if (!audio.paused && !recovery.isRecovering()) status.textContent = "";
+			onSync: (aborted) => {
+				if (aborted) activeRequest = 0;
+
+				if (!recovery.isRecovering()) status.textContent = "";
 				sync();
 			},
 			onExhausted: () => {
-				requested = false;
+				activeRequest = 0;
 				status.textContent = "Audio is unavailable. Please try Play again.";
 				sync();
 			},
@@ -66,8 +69,8 @@ export function setupAudioControls() {
 
 		buttons.forEach((button) =>
 			button.addEventListener("click", async () => {
-				if (!audio.paused || requested || recovery.isRecovering()) {
-					requested = false;
+				if (!audio.paused || activeRequest !== 0 || recovery.isRecovering()) {
+					activeRequest = 0;
 					audio.pause();
 					recovery.abort();
 					status.textContent = "";
@@ -76,23 +79,25 @@ export function setupAudioControls() {
 					return;
 				}
 
-				requested = true;
+				const id = ++requestId;
+				activeRequest = id;
 				status.textContent = "Loading the song…";
 				audio.dispatchEvent(new Event("music-request-play"));
 
 				try {
 					await recovery.play();
 
-					if (requested && !recovery.isRecovering()) status.textContent = "";
+					if (activeRequest === id && !recovery.isRecovering())
+						status.textContent = "";
 				} catch (error) {
 					if (
-						requested &&
+						activeRequest === id &&
 						!(error instanceof DOMException && error.name === "AbortError")
 					)
 						status.textContent =
 							"The song couldn’t start. Please try Play again.";
 				} finally {
-					requested = false;
+					if (activeRequest === id) activeRequest = 0;
 					sync();
 				}
 			}),
@@ -106,10 +111,7 @@ export function setupAudioControls() {
 
 			if (recovery.isTemporarilyMuted()) {
 				mute.setAttribute("aria-pressed", String(muted));
-				mute.setAttribute(
-					"aria-label",
-					`${muted ? "Unmute" : "Mute"} ${audio.getAttribute("aria-label")}`,
-				);
+				mute.setAttribute("aria-label", muteLabel(muted));
 
 				return;
 			}
@@ -132,13 +134,13 @@ export function setupAudioControls() {
 			if (!recovery.isRecovering()) status.textContent = "";
 		});
 		audio.addEventListener("pause", () => {
-			if (recovery.isRecovering()) return;
-			requested = false;
+			if (recovery.isRecovering() || !audio.paused) return;
+			activeRequest = 0;
 			status.textContent = "";
 		});
 		audio.addEventListener("error", () => {
 			if (recovery.handleError()) return;
-			requested = false;
+			activeRequest = 0;
 			status.textContent = "Audio is unavailable. Please try Play again.";
 			sync();
 		});
