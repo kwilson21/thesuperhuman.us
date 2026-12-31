@@ -1,4 +1,10 @@
 /** One active player, with engagement separate from playback controls. */
+import {
+	abortAudioStreamRecovery,
+	getAudioResumePosition,
+	isRestoringAudioPosition,
+	setAudioResumePosition,
+} from "./audio-stream-recovery";
 import { setupAudioControls } from "./music-controls";
 import { setupVideoControls } from "./video-controls";
 
@@ -318,7 +324,12 @@ export function setupMusicPlayback() {
 	document
 		.querySelectorAll<HTMLMediaElement>("audio,video")
 		.forEach((media) => {
-			players.set(media, { pause: () => media.pause() });
+			players.set(media, {
+				pause: () => {
+					media.pause();
+					abortAudioStreamRecovery(media);
+				},
+			});
 			media.addEventListener("music-request-play", () => pauseOthers(media));
 
 			const meter = engagement(
@@ -329,7 +340,11 @@ export function setupMusicPlayback() {
 			media.addEventListener("play", () => {
 				pauseOthers(media);
 
-				if (meter.completed && media.currentTime < 0.5)
+				if (
+					meter.completed &&
+					media.currentTime < 0.5 &&
+					!isRestoringAudioPosition(media)
+				)
 					meter.restart(media.currentTime);
 				else meter.reset(media.currentTime);
 			});
@@ -367,17 +382,30 @@ export function setupMusicPlayback() {
 
 			if (linkedAudio) {
 				const restoreAudio = () => {
-					if (lastMedium === "video")
-						linkedAudio.currentTime =
+					if (lastMedium === "video") {
+						const next =
 							native?.currentTime ??
 							(youtubeIsReady ? youtubePlayer?.getCurrentTime() : undefined) ??
-							linkedAudio.currentTime;
+							getAudioResumePosition(linkedAudio);
+
+						setAudioResumePosition(linkedAudio, next);
+
+						try {
+							linkedAudio.currentTime = next;
+						} catch {
+							/* Evicted media restores target after reload. */
+						}
+					}
+
 					lastMedium = "audio";
 				};
 
 				linkedAudio.addEventListener("music-request-play", restoreAudio);
 				linkedAudio.addEventListener("play", restoreAudio);
 				linkedAudio.addEventListener("seeking", () => {
+					lastMedium = "audio";
+				});
+				linkedAudio.addEventListener("music-seek", () => {
 					lastMedium = "audio";
 				});
 			}
@@ -433,7 +461,7 @@ export function setupMusicPlayback() {
 			if (native) {
 				native.addEventListener("play", () => {
 					if (linkedAudio && lastMedium === "audio")
-						native.currentTime = linkedAudio.currentTime;
+						native.currentTime = getAudioResumePosition(linkedAudio);
 					lastMedium = "video";
 					videoState(true);
 				});
@@ -474,7 +502,9 @@ export function setupMusicPlayback() {
 					if (loading) return;
 					youtubeStart =
 						lastMedium === "audio"
-							? (linkedAudio?.currentTime ?? 0)
+							? linkedAudio
+								? getAudioResumePosition(linkedAudio)
+								: 0
 							: (native?.currentTime ??
 								(youtubeIsReady
 									? youtubePlayer?.getCurrentTime()
