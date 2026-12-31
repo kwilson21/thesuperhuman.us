@@ -120,4 +120,44 @@ describe("conditional validators on /music/file/[id]/[version]", () => {
 			}
 		}
 	});
+
+	it("falls back to fresh 200 on ranged precondition mismatch and 404 on vanish", async () => {
+		const v2 = makeR2(new Uint8Array(7), { etag: "v2", uploaded });
+		const stale = partial<R2Object>({ size: 7, etag: "v2", uploaded });
+
+		const stub = (
+			get: (
+				k: string,
+				o?: R2GetOptions,
+			) => Promise<R2Object | R2ObjectBody | null>,
+		) =>
+			// SAFETY: R2Bucket.get is overloaded; this double returns R2Object on onlyIf mismatch and R2ObjectBody or null otherwise.
+			double<R2Bucket>({
+				head: async () => partial<R2Object>({ size: 5, etag: "v1", uploaded }),
+				get: get as R2Bucket["get"],
+			});
+
+		const race = stub(async (k, o) => (o?.onlyIf ? stale : v2.get(k)));
+		const gone = stub(async () => null);
+		const doubleVanish = stub(async (_k, o) => (o?.onlyIf ? stale : null));
+
+		const ranges: HeadersInit[] = [
+			{ range: "bytes=1-3", "if-range": '"v1"' },
+			{ range: "bytes=1-3" },
+		];
+
+		for (const rangeHeaders of ranges) {
+			const res = await GET(makeCtx(rangeHeaders, undefined, race));
+			expect(res.status).toBe(200);
+			expect((await res.bytes()).length).toBe(7);
+			expect(res.headers.get("etag")).toBe('"v2"');
+			expect(res.headers.get("content-range")).toBeNull();
+		}
+
+		for (const audio of [gone, doubleVanish]) {
+			expect(
+				(await GET(makeCtx({ range: "bytes=1-3" }, undefined, audio))).status,
+			).toBe(404);
+		}
+	});
 });
