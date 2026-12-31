@@ -3,6 +3,7 @@ import {
 	abortAudioStreamRecovery,
 	cacheBustedSrc,
 	createAudioStreamRecovery,
+	getAudioResumePosition,
 	isRestoringAudioPosition,
 } from "~/scripts/audio-stream-recovery";
 import { setupAudioControls } from "~/scripts/music-controls";
@@ -519,7 +520,7 @@ describe("audio stream recovery", () => {
 			asyncPause: true,
 		});
 
-		const { status, click, scrub } = mountControls(audio);
+		const { seek, status, click, scrub } = mountControls(audio);
 
 		const pending: Array<{
 			resolve: () => void;
@@ -539,6 +540,9 @@ describe("audio stream recovery", () => {
 		// Early seeked before play() resolves keeps loading status and re-arms stall watchdog.
 		click();
 		expect(status.textContent).toBe("Loading the song…");
+		audio.currentTime = 0.4;
+		fire("timeupdate");
+		expect(seek.value).toBe("48");
 		ready();
 		fire("seeked");
 		expect(audio.currentTime).toBe(48);
@@ -581,10 +585,11 @@ describe("audio stream recovery", () => {
 			"Audio is unavailable. Please try Play again.",
 		);
 
-		// Dragging the seek slider while evicted updates the resume target before Play.
+		// Dragging the seek slider while evicted updates the resume target and keeps slider position visible before Play.
 		audio.readyState = 0;
 		audio.currentTime = 0;
 		scrub(15);
+		expect(seek.value).toBe("15");
 		audio.playImpl = undefined;
 		click();
 		await vi.advanceTimersByTimeAsync(0);
@@ -652,7 +657,7 @@ describe("audio stream recovery", () => {
 			duration: 100,
 		});
 
-		const { click, video, videoTrigger } = mountControls(audio, true);
+		const { click, scrub, video, videoTrigger } = mountControls(audio, true);
 		setupMusicPlayback();
 
 		click();
@@ -695,6 +700,7 @@ describe("audio stream recovery", () => {
 
 		videoTrigger.dispatchEvent(new Event("click"));
 		await Promise.resolve();
+		expect(video!.currentTime).toBe(95);
 		expect(isRestoringAudioPosition(audio)).toBe(false);
 		video!.currentTime = 75;
 
@@ -716,6 +722,31 @@ describe("audio stream recovery", () => {
 		expect(audio.currentTime).toBe(82);
 		fire("seeked");
 
+		// Scrubbing evicted audio while video was last active overrides video's position on Play.
+		videoTrigger.dispatchEvent(new Event("click"));
+		await Promise.resolve();
+		video!.currentTime = 88;
+		audio.readyState = 0;
+		audio.currentTime = 0;
+		scrub(18);
+		click();
+		await Promise.resolve();
+		ready();
+		expect(audio.currentTime).toBe(18);
+		fire("seeked");
+
+		// Direct hardware Play on a completed evicted track restores position without emitting a false replay.
+		click();
+		audio.readyState = 0;
+		audio.currentTime = 0;
+		audio.paused = false;
+		fire("play");
+		await Promise.resolve();
+		ready();
+		expect(audio.currentTime).toBe(18);
+		fire("seeked");
+		expect(events.filter((e) => e.event === "replay")).toHaveLength(0);
+
 		// Ended song followed by eviction still emits a genuine replay when restarted from 0:00.
 		audio.currentTime = 100;
 		audio.ended = true;
@@ -734,5 +765,115 @@ describe("audio stream recovery", () => {
 		const replays = events.filter((e) => e.event === "replay");
 		expect(replays).toHaveLength(1);
 		expect(replays[0].playthroughId).not.toBe(firstId);
+	});
+
+	it("preserves seeks during zero-start reloads, resets mute on zero-scrub retry, absorbs async load pause, handles cross-realm errors, and recovers direct play", async () => {
+		// Greptile P1 (r5111622329): dragging seek to a nonzero target during a reload starting at 0 must mute and defer until seekable.
+		const zero = makeRecovery(
+			{ readyState: 0, currentTime: 0, seekable: ranges([]) },
+			{ now: () => 6000 },
+		);
+
+		zero.audio.readyState = 3;
+		zero.fire("loadedmetadata");
+		zero.evict();
+
+		let resolvePlay!: () => void;
+		zero.audio.playImpl = () =>
+			new Promise<void>((resolve) => {
+				zero.audio.paused = false;
+				resolvePlay = resolve;
+			});
+
+		const zeroPlay = zero.recovery.play();
+		expect(zero.loads).toEqual(["/music/file/old-news/master?r=6000"]);
+		expect(zero.audio.muted).toBe(false);
+
+		// User scrubs to 35s while play() is pending and seekable is empty.
+		zero.recovery.setPosition(35);
+		expect(zero.audio.muted).toBe(true);
+		expect(zero.recovery.isRecovering()).toBe(true);
+		expect(isRestoringAudioPosition(zero.audio)).toBe(true);
+		expect(zero.recovery.displayTime()).toBe(35);
+
+		// play() resolves before seekable populates: must stay recovering and muted instead of dropping 35s.
+		resolvePlay();
+		await zeroPlay;
+		expect(zero.recovery.isRecovering()).toBe(true);
+		expect(zero.audio.muted).toBe(true);
+		expect(zero.recovery.lastKnownTime()).toBe(35);
+
+		zero.ready([[0, 100]]);
+		expect(zero.audio.currentTime).toBe(35);
+		zero.fire("seeked");
+		expect(zero.recovery.isRecovering()).toBe(false);
+		expect(zero.audio.muted).toBe(false);
+
+		// Symmetric case: scrubbing to 0 mid-recovery while currentTime > 0.05 restores mute when retry reloads at 0.
+		zero.evict();
+		zero.audio.seekable = ranges([]);
+		zero.audio.playImpl = undefined;
+		await zero.recovery.play();
+		zero.audio.readyState = 3;
+		zero.audio.currentTime = 0.4;
+		zero.recovery.setPosition(0);
+		await vi.advanceTimersByTimeAsync(4000);
+		expect(zero.audio.muted).toBe(false);
+		expect(zero.recovery.isRecovering()).toBe(false);
+
+		// Async browser pause queued by audio.load() must not abort retry before an async play() failure settles.
+		const bgExhausted = vi.fn();
+
+		const asyncFail = makeRecovery(
+			{ currentTime: 40, paused: false, asyncPause: true },
+			{ maxRetries: 1, stallTimeoutMs: 200, onExhausted: bgExhausted },
+		);
+
+		asyncFail.audio.playImpl = () =>
+			new Promise<void>((_resolve, reject) => {
+				setTimeout(() => reject({ name: "NotAllowedError" }), 20);
+			});
+
+		asyncFail.fire("stalled");
+		await vi.advanceTimersByTimeAsync(200);
+		// Tick 0 fires queued pause from audio.load(); tick 20 rejects play() with cross-realm NotAllowedError.
+		await vi.advanceTimersByTimeAsync(50);
+		expect(asyncFail.loads).toHaveLength(1);
+		expect(bgExhausted).toHaveBeenCalledOnce();
+		expect(asyncFail.recovery.isRecovering()).toBe(false);
+		expect(asyncFail.audio.muted).toBe(false);
+
+		// Cross-realm AbortError and NotAllowedError (non-Error objects) do not trigger extra retries or start-failed status.
+		const cross = fakeAudio({ currentTime: 20 });
+		const crossUi = mountControls(cross.audio);
+		setupAudioControls();
+		cross.evict();
+		cross.audio.playImpl = () => Promise.reject({ name: "AbortError" });
+		crossUi.click();
+		await Promise.resolve();
+		await Promise.resolve();
+		expect(cross.loads).toHaveLength(1);
+		expect(crossUi.status.textContent).toBe("");
+		expect(cross.audio.muted).toBe(false);
+
+		// Direct browser play() (e.g. hardware media key) on an evicted track recovers saved position instead of wiping it.
+		const direct = makeRecovery({ currentTime: 52 }, { now: () => 9000 });
+		direct.evict();
+		expect(getAudioResumePosition(direct.audio)).toBe(52);
+		direct.audio.paused = false;
+		direct.fire("play");
+		expect(direct.loads).toEqual(["/music/file/old-news/master?r=9000"]);
+		expect(direct.audio.muted).toBe(true);
+		direct.ready([[0, 100]]);
+		expect(direct.audio.currentTime).toBe(52);
+		direct.fire("seeked");
+		expect(direct.audio.muted).toBe(false);
+		expect(direct.recovery.isRecovering()).toBe(false);
+
+		// Visibility return while active and unready arms the stall watchdog and recovers cleanly.
+		direct.audio.readyState = 1;
+		doc.dispatchEvent(new Event("visibilitychange"));
+		await vi.advanceTimersByTimeAsync(4000);
+		expect(direct.loads).toHaveLength(2);
 	});
 });

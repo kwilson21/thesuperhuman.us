@@ -1,3 +1,4 @@
+import { isObject, isText } from "~/lib/type-guards";
 import { createAudioStreamRecovery } from "./audio-stream-recovery";
 
 /** Native media remains the source of truth for every visible control. */
@@ -44,9 +45,10 @@ export function setupAudioControls() {
 				seek.disabled = false;
 			}
 
-			seek.value = String(audio.currentTime);
-			seek.setAttribute("aria-valuetext", format(audio.currentTime));
-			current.textContent = format(audio.currentTime);
+			const time = recovery.displayTime();
+			seek.value = String(time);
+			seek.setAttribute("aria-valuetext", format(time));
+			current.textContent = format(time);
 
 			if (!recovery.isTemporarilyMuted()) {
 				mute.setAttribute("aria-pressed", String(audio.muted));
@@ -98,10 +100,12 @@ export function setupAudioControls() {
 					if (activeRequest === id && !recovery.isBusy())
 						status.textContent = "";
 				} catch (error) {
-					if (
-						activeRequest === id &&
-						!(error instanceof Error && error.name === "AbortError")
-					)
+					const name =
+						isObject(error) && "name" in error && isText(error.name)
+							? error.name
+							: "";
+
+					if (activeRequest === id && name !== "AbortError")
 						setStatus("The song couldn’t start. Please try Play again.", true);
 				} finally {
 					if (activeRequest === id) activeRequest = 0;
@@ -112,8 +116,16 @@ export function setupAudioControls() {
 		seek.addEventListener("input", () => {
 			const target = Number(seek.value);
 			recovery.setPosition(target);
+			audio.dispatchEvent(new Event("music-seek"));
 
-			if (!recovery.isRecovering()) audio.currentTime = target;
+			if (!recovery.isRecovering() && audio.readyState > 0) {
+				try {
+					audio.currentTime = target;
+				} catch {
+					/* Evicted media restores target after reload. */
+				}
+			}
+
 			sync();
 		});
 		mute.addEventListener("click", () => {

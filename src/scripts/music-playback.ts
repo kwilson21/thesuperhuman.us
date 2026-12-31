@@ -1,6 +1,7 @@
 /** One active player, with engagement separate from playback controls. */
 import {
 	abortAudioStreamRecovery,
+	getAudioResumePosition,
 	isRestoringAudioPosition,
 	setAudioResumePosition,
 } from "./audio-stream-recovery";
@@ -385,10 +386,15 @@ export function setupMusicPlayback() {
 						const next =
 							native?.currentTime ??
 							(youtubeIsReady ? youtubePlayer?.getCurrentTime() : undefined) ??
-							linkedAudio.currentTime;
+							getAudioResumePosition(linkedAudio);
 
 						setAudioResumePosition(linkedAudio, next);
-						linkedAudio.currentTime = next;
+
+						try {
+							linkedAudio.currentTime = next;
+						} catch {
+							/* Evicted media restores target after reload. */
+						}
 					}
 
 					lastMedium = "audio";
@@ -397,6 +403,9 @@ export function setupMusicPlayback() {
 				linkedAudio.addEventListener("music-request-play", restoreAudio);
 				linkedAudio.addEventListener("play", restoreAudio);
 				linkedAudio.addEventListener("seeking", () => {
+					lastMedium = "audio";
+				});
+				linkedAudio.addEventListener("music-seek", () => {
 					lastMedium = "audio";
 				});
 			}
@@ -452,7 +461,7 @@ export function setupMusicPlayback() {
 			if (native) {
 				native.addEventListener("play", () => {
 					if (linkedAudio && lastMedium === "audio")
-						native.currentTime = linkedAudio.currentTime;
+						native.currentTime = getAudioResumePosition(linkedAudio);
 					lastMedium = "video";
 					videoState(true);
 				});
@@ -493,7 +502,9 @@ export function setupMusicPlayback() {
 					if (loading) return;
 					youtubeStart =
 						lastMedium === "audio"
-							? (linkedAudio?.currentTime ?? 0)
+							? linkedAudio
+								? getAudioResumePosition(linkedAudio)
+								: 0
 							: (native?.currentTime ??
 								(youtubeIsReady
 									? youtubePlayer?.getCurrentTime()
