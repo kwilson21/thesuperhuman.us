@@ -4,6 +4,11 @@
 // It builds no response text; each refusal carries the sentence the route answers.
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import {
+	ifRangeMatches,
+	isNotModified,
+	mediaValidators,
+} from "../../lib/music-media";
 import { readRecordings } from "../media-store";
 import { decideMusicFile, type MusicVersion } from "../rules/music-file";
 import { type MediaRange, MediaObjects } from "../services";
@@ -23,6 +28,9 @@ export type MusicFileRead = {
 	readonly slice: MediaRange | null;
 	/** The bytes; `null` for HEAD, which reads none. */
 	readonly body: ReadableStream | null;
+	readonly etag?: string;
+	readonly lastModified?: string;
+	readonly notModified?: true;
 };
 
 export const readMusicFile = (input: {
@@ -30,6 +38,9 @@ export const readMusicFile = (input: {
 	readonly version: MusicVersion | null;
 	readonly method: string;
 	readonly range: string | null;
+	readonly ifNoneMatch?: string | null;
+	readonly ifModifiedSince?: string | null;
+	readonly ifRange?: string | null;
 }) =>
 	Effect.gen(function* () {
 		const recordings = yield* readRecordings();
@@ -44,8 +55,26 @@ export const readMusicFile = (input: {
 
 		if (head === null) return yield* Effect.fail(new MusicObjectMissing());
 
+		const v = mediaValidators(head);
+		const { ifNoneMatch: inm = null, ifModifiedSince: ims = null } = input;
+
+		if (isNotModified(v, inm, ims))
+			return {
+				type: asset.type,
+				size: head.size,
+				slice: null,
+				body: null,
+				...v,
+				notModified: true,
+			} satisfies MusicFileRead;
+
+		const effectiveRange =
+			input.range && ifRangeMatches(input.ifRange ?? null, v)
+				? input.range
+				: null;
+
 		const slice = yield* sliceOf(
-			{ method: input.method, range: input.range },
+			{ method: input.method, range: effectiveRange },
 			head.size,
 		);
 
@@ -53,22 +82,24 @@ export const readMusicFile = (input: {
 			return {
 				type: asset.type,
 				size: head.size,
-				slice,
+				slice: null,
 				body: null,
+				...v,
 			} satisfies MusicFileRead;
 
 		const object = yield* objects.get(
 			asset.key,
 			slice ?? undefined,
-			head.etag || undefined,
+			slice ? head.etag || undefined : undefined,
 		);
 
 		if (object === null) return yield* Effect.fail(new MusicObjectMissing());
 
 		return {
 			type: asset.type,
-			size: head.size,
+			size: slice ? head.size : object.size,
 			slice,
 			body: object.body,
+			...(slice ? v : mediaValidators(object)),
 		} satisfies MusicFileRead;
 	});
