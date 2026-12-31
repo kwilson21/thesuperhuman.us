@@ -876,4 +876,30 @@ describe("audio stream recovery", () => {
 		await vi.advanceTimersByTimeAsync(4000);
 		expect(direct.loads).toHaveLength(2);
 	});
+
+	it("clears prior failure status when direct hardware play recovers across an evicted stream", async () => {
+		const directErr = fakeAudio({ currentTime: 42 });
+		const directErrUi = mountControls(directErr.audio);
+		setupAudioControls();
+
+		directErr.fire("loadedmetadata");
+		directErr.fire("error");
+		expect(directErrUi.status.textContent).toBe(
+			"Audio is unavailable. Please try Play again.",
+		);
+
+		directErr.evict();
+		directErr.audio.seekable = ranges([]);
+		directErr.audio.paused = false;
+		directErr.fire("play");
+		directErr.fire("playing");
+		await Promise.resolve();
+
+		directErr.ready([[0, 100]]);
+		directErr.fire("seeked");
+
+		expect(directErr.audio.currentTime).toBe(42);
+		expect(directErr.audio.muted).toBe(false);
+		expect(directErrUi.status.textContent).toBe("");
+	});
 });

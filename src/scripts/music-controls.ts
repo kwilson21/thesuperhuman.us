@@ -71,7 +71,7 @@ export function setupAudioControls() {
 			onSync: (aborted) => {
 				if (aborted) activeRequest = 0;
 
-				if (!recovery.isBusy() && !failed) status.textContent = "";
+				if (!recovery.isBusy() && (!failed || !audio.paused)) setStatus("");
 				sync();
 			},
 			onExhausted: fail,
