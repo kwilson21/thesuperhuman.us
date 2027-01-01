@@ -318,14 +318,15 @@ export function setupComparisonPlayers() {
 						}, 1000)
 					: undefined;
 
-				if (!document.hidden && transport?.playing) {
+				if (!document.hidden && transport?.playing && context) {
 					if (isDeadContext(context)) pause();
-					else if (contextState(context) === "suspended") {
-						const active = context!;
+					else {
+						const active = context;
 
-						void active.resume().catch(() => {
-							if (context === active && transport?.playing) pause();
-						});
+						if (contextState(active) === "suspended")
+							void active.resume().catch(() => {
+								if (context === active && transport?.playing) pause();
+							});
 						armClockWatchdog(operation, active);
 					}
 				}
@@ -402,6 +403,7 @@ export function setupComparisonPlayers() {
 				if (transport) {
 					position = transport.position;
 					transport.pause();
+					followFlip();
 				}
 
 				transport = undefined;
@@ -589,11 +591,18 @@ export function setupComparisonPlayers() {
 					});
 				};
 
+				let resumeFailed = false;
+
 				try {
 					if (isDeadContext(context)) disposeContext();
 					const activeContext = context ?? createContext();
 					setPlaybackAudioSession(navigator);
-					const resumed = resumeContext(activeContext);
+
+					const resumed = resumeContext(activeContext).catch((resumeError) => {
+						resumeFailed = true;
+						throw resumeError;
+					});
+
 					const ready = ensureTransport(activeContext);
 					await Promise.all([resumed, ready]);
 
@@ -608,12 +617,14 @@ export function setupComparisonPlayers() {
 				} catch (error) {
 					if (request !== operation) return;
 
-					if (!rebuilt && context && decodedBuffers) {
+					if (!rebuilt && context && (decodedBuffers || resumeFailed)) {
 						disposeContext();
-						const fresh = createContext();
+						let fresh: AudioContext | undefined;
 
 						try {
-							if (await launch(fresh)) return;
+							fresh = createContext();
+
+							if ((await launch(fresh)) || request !== operation) return;
 						} catch (retryError) {
 							if (request !== operation) return;
 
@@ -625,24 +636,27 @@ export function setupComparisonPlayers() {
 									: "";
 
 							if (retryName === "NotAllowedError") {
-								disposeContext();
+								if (!fresh || context === fresh) disposeContext();
 								status.textContent =
 									"Playback was interrupted. Press Play to resume.";
 
 								return;
 							}
 
-							const state = contextState(fresh);
+							if (fresh && context === fresh) {
+								const state = contextState(fresh);
 
-							if (!state || state === "running") {
-								try {
-									if (await launch(fresh, true)) return;
-								} catch {
-									/* Fall through to dispose and fallback below. */
+								if (!state || state === "running") {
+									try {
+										if ((await launch(fresh, true)) || request !== operation)
+											return;
+									} catch {
+										if (request !== operation) return;
+									}
 								}
-							}
 
-							disposeContext();
+								if (context === fresh) disposeContext();
+							}
 						}
 					}
 

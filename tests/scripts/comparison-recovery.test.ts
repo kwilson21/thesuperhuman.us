@@ -63,6 +63,7 @@ class StandInContext extends EventTarget {
 	gains: Array<Array<[number, number]>> = [];
 	resumeImpl?: () => Promise<void>;
 	decodeImpl?: () => Promise<{ duration: number }>;
+	failCreateBufferSource?: boolean;
 
 	constructor(hooks: ContextHooks) {
 		super();
@@ -108,6 +109,11 @@ class StandInContext extends EventTarget {
 	}
 
 	createBufferSource() {
+		if (this.failCreateBufferSource) {
+			this.failCreateBufferSource = false;
+			throw new Error("Incompatible buffer");
+		}
+
 		const source: Source = { started: false, stopped: false };
 		this.sources.push(source);
 
@@ -144,6 +150,13 @@ type ContextHooks = {
 
 function mountComparison(
 	configureContext?: (ctx: StandInContext, index: number) => void,
+	options: {
+		beforeConstruct?: (index: number) => void;
+		fetchImpl?: (
+			url: string,
+			callIndex: number,
+		) => Promise<{ ok: boolean; arrayBuffer: () => Promise<ArrayBuffer> }>;
+	} = {},
 ) {
 	const mix = new StandInAudio({
 		version: "before",
@@ -209,11 +222,14 @@ function mountComparison(
 
 	const contexts: StandInContext[] = [];
 	const fetched: string[] = [];
+	let constructAttempts = 0;
 	let fetchOk = true;
 
 	const win = Object.assign(new EventTarget(), {
 		AudioContext: class extends StandInContext {
 			constructor() {
+				const attempt = constructAttempts++;
+				options.beforeConstruct?.(attempt);
 				super({
 					onCreate: (ctx) => {
 						contexts.push(ctx);
@@ -238,7 +254,10 @@ function mountComparison(
 	vi.stubGlobal(
 		"fetch",
 		vi.fn(async (url: string) => {
+			const callIndex = fetched.length;
 			fetched.push(url);
+
+			if (options.fetchImpl) return options.fetchImpl(url, callIndex);
 
 			return {
 				ok: fetchOk,
@@ -543,5 +562,170 @@ describe("comparison player AudioContext recovery", () => {
 			"/music/file/after?r=1",
 		]);
 		expect(ab.playing(ab.contexts[0])).toBe(true);
+	});
+
+	it("arms clock watchdog on foreground return even when context reports running", async () => {
+		const ab = mountComparison();
+		ab.seekTo(12);
+		ab.play.click();
+		await ab.flush();
+		expect(ab.playing(ab.contexts[0])).toBe(true);
+
+		// Pass the initial 2000ms watchdog with normal clock progress.
+		ab.contexts[0].currentTime = 2.03;
+		await vi.advanceTimersByTimeAsync(2000);
+		expect(ab.contexts).toHaveLength(1);
+
+		// Background and return while state stays "running" with a frozen clock.
+		ab.doc.hidden = true;
+		ab.doc.dispatchEvent(new Event("visibilitychange"));
+		ab.doc.hidden = false;
+		ab.doc.dispatchEvent(new Event("visibilitychange"));
+
+		await vi.advanceTimersByTimeAsync(2000);
+		await ab.flush();
+		expect(ab.contexts).toHaveLength(2);
+		expect(ab.contexts[0].closed).toBe(true);
+		expect(ab.playing(ab.contexts[1])).toBe(true);
+		expect(ab.lastOffset(ab.contexts[1])).toBeCloseTo(14, 2);
+	});
+
+	it("does not let a canceled refetch recovery dispose a newer Play context", async () => {
+		let releaseStaleRefetch!: () => void;
+
+		const staleRefetch = new Promise<void>((resolve) => {
+			releaseStaleRefetch = resolve;
+		});
+
+		const ab = mountComparison(
+			(ctx, index) => {
+				if (index === 1) ctx.failCreateBufferSource = true;
+			},
+			{
+				fetchImpl: async (_url, callIndex) => {
+					if (callIndex === 2 || callIndex === 3) await staleRefetch;
+
+					return {
+						ok: true,
+						arrayBuffer: async () => new ArrayBuffer(0),
+					};
+				},
+			},
+		);
+
+		ab.play.click();
+		await ab.flush();
+		const first = ab.contexts[0];
+		expect(ab.playing(first)).toBe(true);
+
+		// Pause and wedge first context; retry on contexts[1] fails cached play and blocks on refetch.
+		first.currentTime = 10.03;
+		ab.play.click();
+		first.state = "suspended";
+		first.resumeImpl = () => new Promise<void>(() => {});
+		ab.play.click();
+		await vi.advanceTimersByTimeAsync(2500);
+		await ab.flush();
+		expect(ab.contexts).toHaveLength(2);
+		expect(ab.fetched).toHaveLength(4);
+
+		// Cancel stale retry, interrupt contexts[1], and start a new healthy Play on contexts[2].
+		ab.play.click();
+		ab.contexts[1].setState("interrupted");
+		ab.play.click();
+		await ab.flush();
+		expect(ab.contexts).toHaveLength(3);
+		expect(ab.playing(ab.contexts[2])).toBe(true);
+
+		// Resolve stale refetch: old launch returns false and must not close contexts[2].
+		releaseStaleRefetch();
+		await ab.flush();
+		expect(ab.contexts[2].closed).toBe(false);
+		expect(ab.playing(ab.contexts[2])).toBe(true);
+		expect(ab.status.textContent).toBe("");
+	});
+
+	it("rebuilds on first-Play resume failure before decode completes and preserves Loop", async () => {
+		const ab = mountComparison(
+			(ctx, index) => {
+				if (index === 0) {
+					ctx.resumeImpl = () => Promise.reject(new Error("Resume failed"));
+				}
+			},
+			{
+				fetchImpl: async (_url, callIndex) => {
+					if (callIndex < 2) return new Promise(() => {});
+
+					return {
+						ok: true,
+						arrayBuffer: async () => new ArrayBuffer(0),
+					};
+				},
+			},
+		);
+
+		ab.loopToggle.click();
+		ab.play.click();
+		await ab.flush();
+
+		expect(ab.contexts).toHaveLength(2);
+		expect(ab.contexts[0].closed).toBe(true);
+		expect(ab.root.dataset.audioFallback).toBeUndefined();
+		expect(ab.loopToggle.getAttribute("aria-pressed")).toBe("true");
+		expect(ab.playing(ab.contexts[1])).toBe(true);
+		expect(ab.status.textContent).toBe("");
+	});
+
+	it("falls back cleanly when rebuilding AudioContext throws during construction", async () => {
+		const ab = mountComparison(undefined, {
+			beforeConstruct: (attempt) => {
+				if (attempt === 1) throw new Error("Too many AudioContexts");
+			},
+		});
+
+		ab.play.click();
+		await ab.flush();
+		const first = ab.contexts[0];
+		expect(ab.playing(first)).toBe(true);
+
+		first.currentTime = 6.03;
+		ab.play.click();
+		first.state = "suspended";
+		first.resumeImpl = () => new Promise<void>(() => {});
+		ab.play.click();
+		await vi.advanceTimersByTimeAsync(2500);
+		await ab.flush();
+
+		expect(ab.root.dataset.audioFallback).toBe("true");
+		expect(ab.mix.hidden).toBe(false);
+		expect(ab.master.hidden).toBe(false);
+		expect(ab.play.getAttribute("aria-busy")).toBe("false");
+		expect(ab.status.textContent).toBe(
+			"The comparison couldn’t load. Use either audio player below.",
+		);
+	});
+
+	it("preserves flipped A/B version when watchdog rebuilds after a wrap between frames", async () => {
+		const ab = mountComparison();
+		ab.loopToggle.click();
+		ab.loopFlip.checked = true;
+		ab.loopFlip.dispatchEvent(new Event("change"));
+		ab.play.click();
+		await ab.flush();
+		expect(ab.levelsNow(ab.contexts[0])).toEqual([1, 0]);
+
+		// Advance past the 8s loop wrap to "after" without calling render().
+		ab.contexts[0].currentTime = 9.03;
+		await vi.advanceTimersByTimeAsync(2000);
+		ab.doc.hidden = true;
+		ab.doc.dispatchEvent(new Event("visibilitychange"));
+		ab.doc.hidden = false;
+		ab.doc.dispatchEvent(new Event("visibilitychange"));
+
+		await vi.advanceTimersByTimeAsync(2000);
+		await ab.flush();
+		expect(ab.contexts).toHaveLength(2);
+		expect(ab.playing(ab.contexts[1])).toBe(true);
+		expect(ab.levelsNow(ab.contexts[1])).toEqual([0, 1]);
 	});
 });
