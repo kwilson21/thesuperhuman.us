@@ -1,7 +1,9 @@
+import { cacheBustedSrc } from "./audio-stream-recovery";
 import { ComparisonTransport, type LoopRegion } from "./comparison-transport";
 import { ComparisonSignal } from "./comparison-signal";
 import { meterLine, meterShare } from "~/lib/loudness-meter";
 import { registerMusicPlayer } from "./music-playback";
+import { isObject, isText } from "~/lib/type-guards";
 import {
 	isWaveformScrub,
 	waveformGeometry,
@@ -14,8 +16,49 @@ export {
 	waveformSeekSeconds,
 } from "~/lib/waveform";
 
+const RESUME_TIMEOUT_MS = 2500;
+const CLOCK_STALL_MS = 2000;
+
 /** Load the comparison pair on demand; A/B and loudness never restart playback. */
 type AudioContextConstructor = new () => AudioContext;
+
+/** Return a string state when exposed by real or stand-in AudioContexts (including Safari's "interrupted"). */
+function contextState(ctx: AudioContext | undefined): string | undefined {
+	return ctx && isText(ctx.state) ? ctx.state : undefined;
+}
+
+function isDeadContext(ctx: AudioContext | undefined): boolean {
+	const state = contextState(ctx);
+
+	return state === "closed" || state === "interrupted";
+}
+
+function resumeContext(
+	ctx: AudioContext,
+	timeoutMs = RESUME_TIMEOUT_MS,
+): Promise<void> {
+	const resumed = ctx.resume();
+
+	if (!contextState(ctx)) return resumed;
+	resumed.catch(() => {});
+	let timer: ReturnType<typeof setTimeout> | undefined;
+
+	const timeout = new Promise<never>((_resolve, reject) => {
+		timer = setTimeout(
+			() => reject(new Error("AudioContext resume timed out")),
+			timeoutMs,
+		);
+	});
+
+	return Promise.race([resumed, timeout])
+		.finally(() => clearTimeout(timer))
+		.then(() => {
+			const state = contextState(ctx);
+
+			if (state && state !== "running")
+				throw new Error("AudioContext not running");
+		});
+}
 
 export function getAudioContextConstructor(scope: {
 	AudioContext?: AudioContextConstructor;
@@ -124,6 +167,16 @@ export function setupComparisonPlayers() {
 
 			let position = 0;
 			let loop: LoopRegion | undefined;
+			let decodedBuffers: AudioBuffer[] | undefined;
+			let decodedSampleRate: number | undefined;
+			let fetchAttempt = 0;
+			let contextController: AbortController | undefined;
+			let stallTimer: ReturnType<typeof setTimeout> | undefined;
+
+			const clearStall = () => {
+				clearTimeout(stallTimer);
+				stallTimer = undefined;
+			};
 
 			const format = (n: number) =>
 				`${Math.floor(n / 60)}:${String(Math.floor(n % 60)).padStart(2, "0")}`;
@@ -264,11 +317,26 @@ export function setupComparisonPlayers() {
 							if (loop) render();
 						}, 1000)
 					: undefined;
+
+				if (!document.hidden && transport?.playing && context) {
+					if (isDeadContext(context)) pause();
+					else {
+						const active = context;
+
+						if (contextState(active) === "suspended")
+							void active.resume().catch(() => {
+								if (context === active && transport?.playing) pause();
+							});
+						armClockWatchdog(operation, active);
+					}
+				}
 			});
 
 			function render() {
 				cancelAnimationFrame(frame);
 				followLoop();
+
+				if (!transport?.playing) clearStall();
 
 				const duration = transport?.duration ?? Number(root.dataset.duration);
 				const current = transport?.position ?? position;
@@ -319,17 +387,170 @@ export function setupComparisonPlayers() {
 
 			function pause() {
 				operation++;
+				clearStall();
 				pending = false;
+
+				if (transport) position = transport.position;
 				transport?.pause();
 				followFlip();
 				status.textContent = "";
 				render();
 			}
 
+			function disposeContext() {
+				clearStall();
+
+				if (transport) {
+					position = transport.position;
+					transport.pause();
+					followFlip();
+				}
+
+				transport = undefined;
+				loading = undefined;
+				contextController?.abort();
+				contextController = undefined;
+				const stale = context;
+				context = undefined;
+
+				if (stale && contextState(stale) !== "closed") {
+					try {
+						void stale.close?.()?.catch?.(() => {});
+					} catch {
+						/* Ignore close failures on a dying context. */
+					}
+				}
+			}
+
+			function createContext() {
+				const next = new AudioContextConstructor!();
+				context = next;
+				contextController?.abort();
+				contextController = new AbortController();
+				next.addEventListener?.(
+					"statechange",
+					() => {
+						if (context !== next) return;
+						const state = contextState(next);
+
+						if (
+							transport?.playing &&
+							(state === "interrupted" ||
+								state === "closed" ||
+								(state === "suspended" && document.hidden))
+						)
+							pause();
+					},
+					{ signal: contextController.signal },
+				);
+
+				return next;
+			}
+
+			function buildTransport(
+				activeContext: AudioContext,
+				buffers: AudioBuffer[],
+			) {
+				transport = new ComparisonTransport(
+					activeContext,
+					buffers,
+					media.map((audio) => Number(audio.dataset.offset ?? 0)),
+					Number(root.dataset.duration),
+					render,
+				);
+
+				// The decoded versions can end a little before the catalog's duration: fit the loop to them.
+				if (loop) {
+					loop = loopFrom(loop.start);
+					drawLoop();
+				}
+
+				transport.setLoop(loop, position);
+			}
+
+			function ensureTransport(
+				activeContext: AudioContext,
+				forceRefetch = false,
+			): Promise<void> {
+				if (
+					!forceRefetch &&
+					decodedBuffers &&
+					decodedSampleRate === activeContext.sampleRate
+				) {
+					if (!transport) buildTransport(activeContext, decodedBuffers);
+
+					return Promise.resolve();
+				}
+
+				if (forceRefetch) {
+					decodedBuffers = undefined;
+					decodedSampleRate = undefined;
+					loading = undefined;
+				}
+
+				const bust = fetchAttempt;
+
+				loading ??= Promise.all(
+					media.map(async (audio) => {
+						const base = audio.currentSrc || audio.src;
+						const src = bust > 0 ? cacheBustedSrc(base, bust) : base;
+						const response = await fetch(src);
+
+						if (!response.ok) throw new Error("Audio unavailable");
+
+						return activeContext.decodeAudioData(await response.arrayBuffer());
+					}),
+				)
+					.then((buffers) => {
+						if (context !== activeContext) return;
+						decodedBuffers = buffers;
+						decodedSampleRate = activeContext.sampleRate;
+						buildTransport(activeContext, buffers);
+					})
+					.catch((error) => {
+						if (context === activeContext) {
+							loading = undefined;
+							fetchAttempt += 1;
+						}
+
+						throw error;
+					});
+
+				return loading;
+			}
+
+			function armClockWatchdog(request: number, activeContext: AudioContext) {
+				clearStall();
+
+				if (!contextState(activeContext)) return;
+				const origin = activeContext.currentTime;
+
+				stallTimer = setTimeout(() => {
+					stallTimer = undefined;
+
+					if (
+						request !== operation ||
+						context !== activeContext ||
+						!transport?.playing ||
+						document.hidden
+					)
+						return;
+					const state = contextState(activeContext);
+
+					if (state === "running" && activeContext.currentTime - origin >= 0.01)
+						return;
+
+					position = transport.position;
+					disposeContext();
+					void start(true);
+				}, CLOCK_STALL_MS);
+			}
+
 			const claimPlayback = registerMusicPlayer(root, { pause });
 
-			async function start() {
+			async function start(rebuilt = false) {
 				const request = ++operation;
+				clearStall();
 				media.forEach((audio) => {
 					audio.pause();
 					audio.controls = false;
@@ -345,60 +566,124 @@ export function setupComparisonPlayers() {
 				drawMeters();
 				render();
 
-				try {
+				const launch = (
+					activeContext: AudioContext,
+					forceRefetch = false,
+				): Promise<boolean> => {
 					setPlaybackAudioSession(navigator);
-					context ??= new AudioContextConstructor!();
 					// Resume during the click gesture, before network work (mobile autoplay rules).
-					const resumed = context.resume();
-					loading ??= Promise.all(
-						media.map(async (audio) => {
-							const response = await fetch(audio.currentSrc || audio.src);
+					const resumed = resumeContext(activeContext);
+					const ready = ensureTransport(activeContext, forceRefetch);
 
-							if (!response.ok) throw new Error("Audio unavailable");
+					return Promise.all([resumed, ready]).then(() => {
+						if (
+							request !== operation ||
+							context !== activeContext ||
+							!transport
+						)
+							return false;
+						transport.seek(position);
+						applyVolume();
+						transport.play();
+						status.textContent = "";
 
-							return context!.decodeAudioData(await response.arrayBuffer());
-						}),
-					)
-						.then((buffers) => {
-							transport = new ComparisonTransport(
-								context!,
-								buffers,
-								media.map((audio) => Number(audio.dataset.offset ?? 0)),
-								Number(root.dataset.duration),
-								render,
-							);
+						return true;
+					});
+				};
 
-							// The decoded versions can end a little before the catalog's duration: fit the loop to them.
-							if (loop) {
-								loop = loopFrom(loop.start);
-								drawLoop();
+				let resumeFailed = false;
+
+				try {
+					if (isDeadContext(context)) disposeContext();
+					const activeContext = context ?? createContext();
+					setPlaybackAudioSession(navigator);
+
+					const resumed = resumeContext(activeContext).catch((resumeError) => {
+						resumeFailed = true;
+						throw resumeError;
+					});
+
+					const ready = ensureTransport(activeContext);
+					await Promise.all([resumed, ready]);
+
+					if (request !== operation || context !== activeContext || !transport)
+						return;
+					transport.seek(position);
+					applyVolume();
+					transport.play();
+					status.textContent = "";
+
+					if (!rebuilt) armClockWatchdog(request, activeContext);
+				} catch (error) {
+					if (request !== operation) return;
+
+					if (!rebuilt && context && (decodedBuffers || resumeFailed)) {
+						disposeContext();
+						let fresh: AudioContext | undefined;
+
+						try {
+							fresh = createContext();
+
+							if ((await launch(fresh)) || request !== operation) return;
+						} catch (retryError) {
+							if (request !== operation) return;
+
+							const retryName =
+								isObject(retryError) &&
+								"name" in retryError &&
+								isText(retryError.name)
+									? retryError.name
+									: "";
+
+							if (retryName === "NotAllowedError") {
+								if (!fresh || context === fresh) disposeContext();
+								status.textContent =
+									"Playback was interrupted. Press Play to resume.";
+
+								return;
 							}
 
-							transport.setLoop(loop, position);
-						})
-						.catch((error) => {
-							loading = undefined;
-							throw error;
-						});
-					await Promise.all([resumed, loading]);
+							if (fresh && context === fresh) {
+								const state = contextState(fresh);
+
+								if (!state || state === "running") {
+									try {
+										if ((await launch(fresh, true)) || request !== operation)
+											return;
+									} catch {
+										if (request !== operation) return;
+									}
+								}
+
+								if (context === fresh) disposeContext();
+							}
+						}
+					}
 
 					if (request !== operation) return;
-					transport!.seek(position);
-					applyVolume();
-					transport!.play();
-					status.textContent = "";
-				} catch {
-					if (request === operation) {
-						root.dataset.audioFallback = "true";
-						media.forEach((audio) => {
-							audio.controls = true;
-							audio.hidden = false;
-						});
-						offerDesk(false);
-						drawMeters();
+
+					const name =
+						isObject(error) && "name" in error && isText(error.name)
+							? error.name
+							: "";
+
+					if (rebuilt && name === "NotAllowedError") {
+						disposeContext();
 						status.textContent =
-							"The comparison couldn’t load. Use either audio player below.";
+							"Playback was interrupted. Press Play to resume.";
+
+						return;
 					}
+
+					root.dataset.audioFallback = "true";
+					media.forEach((audio) => {
+						audio.controls = true;
+						audio.hidden = false;
+					});
+					offerDesk(false);
+					drawMeters();
+					status.textContent =
+						"The comparison couldn’t load. Use either audio player below.";
 				} finally {
 					if (request === operation) {
 						pending = false;
@@ -667,6 +952,13 @@ export function setupComparisonPlayers() {
 			});
 			root.addEventListener("music-pause", pause);
 			window.addEventListener("pagehide", pause);
+			window.addEventListener("pageshow", (event) => {
+				if ("persisted" in event && Boolean(event.persisted)) {
+					if (transport?.playing) pause();
+
+					if (isDeadContext(context)) disposeContext();
+				}
+			});
 
 			const standardControls = root.querySelector<HTMLElement>(
 				".comparison-controls",
