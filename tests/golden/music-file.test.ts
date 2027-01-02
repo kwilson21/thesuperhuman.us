@@ -42,7 +42,7 @@ import { BODY, CONDITIONALS, RANGES } from "./areas/media";
 //   sequences                two reads, a range read after a whole read, another actor's cookie
 
 const KEYS = {
-	master: "music/old-news-recording/master-314e366c6b693e5e.mp3",
+	master: "music/old-news-recording/master-4682fd2a0048f59b.mp3",
 	mix: "music/old-news-recording/mix-e0df4fabd704edc5.mp3",
 	video: "music/old-news-recording/video-44555c710ec8f444.mp4",
 } as const;
